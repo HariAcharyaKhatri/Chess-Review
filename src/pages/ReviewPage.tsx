@@ -17,6 +17,7 @@ import { ImprovementPlanModal } from '../components/ImprovementPlan/ImprovementP
 import { analyzeOpening, OpeningAnalysisResult } from '../chess/openings';
 import { ImprovementService, PersonalizedImprovementPlan } from '../services/improvementService';
 import { soundService } from '../services/soundService';
+import { PositionService } from '../chess/positionService';
 import {
   Download,
   FileJson,
@@ -30,6 +31,14 @@ import {
   Lightbulb,
   ExternalLink,
   ChevronRight,
+  RotateCcw,
+  Eye,
+  EyeOff,
+  Volume2,
+  VolumeX,
+  Copy,
+  Check,
+  FileCode,
 } from 'lucide-react';
 
 type ReviewTab = 'insight' | 'moves' | 'report' | 'opening' | 'drills';
@@ -43,7 +52,10 @@ export const ReviewPage: React.FC = () => {
   const [analysisResult, setAnalysisResult] = useState<GameAnalysisResult | null>(null);
   const [currentPly, setCurrentPly] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown'>('green');
+  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
+  const [showArrows, setShowArrows] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [isFenCopied, setIsFenCopied] = useState(false);
 
   // Active tab in review panel: 'insight' | 'moves' | 'report' | 'opening' | 'drills'
   const [activeTab, setActiveTab] = useState<ReviewTab>('insight');
@@ -184,6 +196,24 @@ export const ReviewPage: React.FC = () => {
       }
     }
   }, [currentPly, activeMove]);
+
+  const handleCopyFen = () => {
+    navigator.clipboard.writeText(currentFen);
+    setIsFenCopied(true);
+    setTimeout(() => setIsFenCopied(false), 2000);
+  };
+
+  const handleExportAnnotatedPgn = () => {
+    if (!activeGame || !analysisResult) return;
+    const annotated = PositionService.generateAnnotatedPgn(activeGame, analysisResult);
+    const blob = new Blob([annotated], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${activeGame.white}_vs_${activeGame.black}_annotated.pgn`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleExportPgn = () => {
     if (!activeGame) return;
@@ -336,6 +366,85 @@ export const ReviewPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch flex-1 min-h-0">
         {/* Left Column: Board + Eval Bar + Navigation Controls + Advantage Curve */}
         <div className="lg:col-span-7 flex flex-col items-center justify-between gap-2.5 min-h-0">
+          {/* Interactive Board Utility Bar */}
+          <div className="w-full max-w-[480px] flex items-center justify-between text-xs px-2.5 py-1.5 bg-slate-900/90 border border-slate-800 rounded-xl shrink-0">
+            <div className="flex items-center gap-1.5">
+              {/* Flip */}
+              <button
+                onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
+                className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                title="Flip Board Orientation"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span className="text-[11px]">Flip</span>
+              </button>
+
+              {/* Toggle Arrows */}
+              <button
+                onClick={() => setShowArrows((v) => !v)}
+                className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
+                  showArrows ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-950 text-slate-500'
+                }`}
+                title="Toggle Stockfish Best Move & Mistake Arrows"
+              >
+                {showArrows ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                <span className="text-[11px] hidden sm:inline">Arrows</span>
+              </button>
+
+              {/* Sound Toggle */}
+              <button
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  soundService.setEnabled(next);
+                }}
+                className={`p-1.5 rounded-lg transition-colors flex items-center cursor-pointer ${
+                  soundEnabled ? 'bg-slate-950 text-emerald-400' : 'bg-slate-950 text-slate-500'
+                }`}
+                title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
+              >
+                {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              </button>
+
+              {/* Theme Picker */}
+              <select
+                value={boardTheme}
+                onChange={(e) => setBoardTheme(e.target.value as any)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+                title="Board Visual Theme"
+              >
+                <option value="green">Green</option>
+                <option value="blue">Blue</option>
+                <option value="brown">Brown</option>
+                <option value="slate">Midnight</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {/* Copy FEN */}
+              <button
+                onClick={handleCopyFen}
+                className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                title="Copy current position FEN to clipboard"
+              >
+                {isFenCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                <span className="text-[11px]">{isFenCopied ? 'Copied!' : 'FEN'}</span>
+              </button>
+
+              {/* Export Annotated PGN */}
+              {analysisResult && (
+                <button
+                  onClick={handleExportAnnotatedPgn}
+                  className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-400 hover:text-emerald-300 transition-colors flex items-center gap-1 cursor-pointer"
+                  title="Download Annotated PGN with NAGs & Stockfish evaluations"
+                >
+                  <FileCode className="h-3 w-3" />
+                  <span className="text-[11px] hidden sm:inline">Annotated PGN</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Board Container with Side Eval Bar */}
           <div className="w-full flex items-stretch justify-center gap-2.5 min-h-0">
             {/* Vertical Eval Bar (Tablet / PC) */}
@@ -353,9 +462,16 @@ export const ReviewPage: React.FC = () => {
                   fen={currentFen}
                   orientation={orientation}
                   lastMove={lastMove}
-                  bestMove={bestMove}
+                  bestMove={showArrows ? bestMove : undefined}
+                  playedErrorMove={
+                    showArrows &&
+                    activeMove &&
+                    ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
+                      ? activeMove.uci
+                      : undefined
+                  }
                   theme={boardTheme}
-                  showBestMoveArrow={true}
+                  showBestMoveArrow={showArrows}
                 />
               </div>
             </div>
@@ -521,6 +637,8 @@ export const ReviewPage: React.FC = () => {
                       result={analysisResult}
                       whitePlayer={activeGame.white}
                       blackPlayer={activeGame.black}
+                      whiteElo={activeGame.whiteElo}
+                      blackElo={activeGame.blackElo}
                     />
 
                     <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">

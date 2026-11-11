@@ -36,6 +36,14 @@ class SoundService {
     return this.ctx;
   }
 
+  public setEnabled(enabled: boolean) {
+    this.soundEnabled = enabled;
+  }
+
+  public isEnabled(): boolean {
+    return this.soundEnabled;
+  }
+
   /**
    * Soft, organic wooden move sound
    */

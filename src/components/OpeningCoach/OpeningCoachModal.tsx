@@ -9,7 +9,7 @@ interface OpeningCoachModalProps {
   isOpen: boolean;
   onClose: () => void;
   openingAnalysis?: OpeningAnalysisResult;
-  theme?: 'green' | 'blue' | 'brown';
+  theme?: 'green' | 'blue' | 'brown' | 'slate';
 }
 
 export const OpeningCoachModal: React.FC<OpeningCoachModalProps> = ({

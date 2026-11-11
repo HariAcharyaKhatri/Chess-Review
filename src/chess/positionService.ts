@@ -1,4 +1,5 @@
 import { Chess, Square, Move } from 'chess.js';
+import { GameMetadata, GameAnalysisResult } from '../types/chess';
 
 export interface BoardSquare {
   square: Square;
@@ -222,5 +223,106 @@ export class PositionService {
     } catch {
       return { isOver: false };
     }
+  }
+
+  /**
+   * Determines game phase (opening, middlegame, endgame) based on ply count and piece density.
+   */
+  static getGamePhase(fen: string, ply: number): 'opening' | 'middlegame' | 'endgame' {
+    if (ply <= 16) return 'opening';
+    try {
+      const chess = new Chess(fen);
+      const board = chess.board();
+      let nonPawnPieces = 0;
+      let queens = 0;
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = board[r][c];
+          if (p && p.type !== 'p' && p.type !== 'k') {
+            nonPawnPieces++;
+            if (p.type === 'q') queens++;
+          }
+        }
+      }
+
+      // Endgame: Queens traded and <= 4 minor/rook pieces, or <= 3 pieces total
+      if (queens === 0 && nonPawnPieces <= 6) return 'endgame';
+      if (nonPawnPieces <= 3) return 'endgame';
+      return 'middlegame';
+    } catch {
+      if (ply <= 20) return 'opening';
+      if (ply > 60) return 'endgame';
+      return 'middlegame';
+    }
+  }
+
+  /**
+   * Generates a fully annotated PGN string with NAG symbols ($1, $2, $3, $4)
+   * and [%eval] Stockfish engine comments compatible with Chess.com & Lichess.
+   */
+  static generateAnnotatedPgn(game: GameMetadata, result: GameAnalysisResult): string {
+    const headers = [
+      `[Event "${game.event || 'Chess Review Analysis'}"]`,
+      `[Site "${game.site || 'Chess Review System'}"]`,
+      `[Date "${game.date || '????.??.??'}"]`,
+      `[White "${game.white}"]`,
+      `[Black "${game.black}"]`,
+      `[Result "${game.result}"]`,
+      `[WhiteElo "${game.whiteElo || '?'}"]`,
+      `[BlackElo "${game.blackElo || '?'}"]`,
+      `[WhiteAccuracy "${result.whiteAccuracy}"]`,
+      `[BlackAccuracy "${result.blackAccuracy}"]`,
+      `[WhiteAcpl "${result.whiteAcpl}"]`,
+      `[BlackAcpl "${result.blackAcpl}"]`,
+      result.whitePerformanceRating ? `[WhitePerfRating "${result.whitePerformanceRating}"]` : '',
+      result.blackPerformanceRating ? `[BlackPerfRating "${result.blackPerformanceRating}"]` : '',
+      game.eco ? `[ECO "${game.eco}"]` : '',
+      game.openingName ? `[Opening "${game.openingName}"]` : '',
+    ].filter(Boolean).join('\n');
+
+    const nagMap: Record<string, string> = {
+      brilliant: '$3', // !!
+      great: '$1', // !
+      best: '',
+      excellent: '',
+      good: '',
+      book: '',
+      inaccuracy: '$6', // ?!
+      mistake: '$2', // ?
+      missed_win: '$4', // ??
+      blunder: '$4', // ??
+      forced: '',
+    };
+
+    let moveText = '';
+    result.moves.forEach((m) => {
+      const moveNumber = Math.floor((m.ply - 1) / 2) + 1;
+      const isWhite = m.turn === 'w';
+
+      if (isWhite) {
+        moveText += `${moveNumber}. `;
+      } else if (moveText === '') {
+        moveText += `${moveNumber}... `;
+      }
+
+      moveText += m.san;
+
+      const nag = nagMap[m.classification];
+      if (nag) {
+        moveText += ` ${nag}`;
+      }
+
+      const evalScore = m.evalAfter.score;
+      const evalStr = evalScore.type === 'mate'
+        ? `#${evalScore.value}`
+        : `${evalScore.value >= 0 ? '+' : ''}${(evalScore.value / 100).toFixed(2)}`;
+
+      moveText += ` { [%eval ${evalStr}] ${m.commentary} } `;
+    });
+
+    moveText += game.result;
+
+    return `${headers}\n\n${moveText}\n`;
   }
 }

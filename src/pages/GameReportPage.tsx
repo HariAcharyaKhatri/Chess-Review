@@ -6,6 +6,7 @@ import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
 import { analyzeOpening } from '../chess/openings';
 import { PgnParser } from '../chess/pgnParser';
+import { PositionService } from '../chess/positionService';
 import {
   AreaChart,
   Area,
@@ -27,6 +28,8 @@ import {
   ListOrdered,
   Activity,
   Layers,
+  Trophy,
+  FileCode,
 } from 'lucide-react';
 
 export const GameReportPage: React.FC = () => {
@@ -90,6 +93,42 @@ export const GameReportPage: React.FC = () => {
       setMovePage(1);
     }
   };
+
+  const handleExportAnnotatedPgn = () => {
+    if (!activeGame || !analysisResult) return;
+    const annotated = PositionService.generateAnnotatedPgn(activeGame, analysisResult);
+    const blob = new Blob([annotated], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${activeGame.white}_vs_${activeGame.black}_report.pgn`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const whitePerf = useMemo(() => {
+    if (!analysisResult) return 1500;
+    return (
+      analysisResult.whitePerformanceRating ||
+      AccuracyService.calculatePerformanceRating(
+        analysisResult.whiteAccuracy,
+        analysisResult.whiteAcpl,
+        activeGame?.blackElo
+      )
+    );
+  }, [analysisResult, activeGame]);
+
+  const blackPerf = useMemo(() => {
+    if (!analysisResult) return 1500;
+    return (
+      analysisResult.blackPerformanceRating ||
+      AccuracyService.calculatePerformanceRating(
+        analysisResult.blackAccuracy,
+        analysisResult.blackAcpl,
+        activeGame?.whiteElo
+      )
+    );
+  }, [analysisResult, activeGame]);
 
   // Turning points (blunders, mistakes, missed wins)
   const turningPoints = useMemo(() => {
@@ -223,6 +262,15 @@ export const GameReportPage: React.FC = () => {
           </Link>
 
           <button
+            onClick={handleExportAnnotatedPgn}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-emerald-400 hover:text-emerald-300 font-bold text-xs transition-colors cursor-pointer"
+            title="Download Annotated PGN with NAGs & Stockfish evaluations"
+          >
+            <FileCode className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Annotated PGN</span>
+          </button>
+
+          <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
             title="Print or export as PDF"
@@ -318,15 +366,19 @@ export const GameReportPage: React.FC = () => {
                   </div>
 
                   <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex items-center justify-between">
-                    <span>Performance Standard:</span>
+                    <span className="flex items-center gap-1.5">
+                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Est. Performance:</span>
+                      <strong className="text-emerald-400 font-mono">~{whitePerf} Elo</strong>
+                    </span>
                     <span className="font-bold text-slate-200">
                       {analysisResult.whiteAccuracy >= 90
-                        ? 'Grandmaster Quality'
+                        ? 'Grandmaster Standard'
                         : analysisResult.whiteAccuracy >= 80
-                        ? 'Master / Expert Standard'
+                        ? 'Master Standard'
                         : analysisResult.whiteAccuracy >= 70
                         ? 'Club Competitor'
-                        : 'Tactical Room for Growth'}
+                        : 'Room for Growth'}
                     </span>
                   </div>
                 </div>
@@ -370,19 +422,87 @@ export const GameReportPage: React.FC = () => {
                   </div>
 
                   <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex items-center justify-between">
-                    <span>Performance Standard:</span>
+                    <span className="flex items-center gap-1.5">
+                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Est. Performance:</span>
+                      <strong className="text-teal-400 font-mono">~{blackPerf} Elo</strong>
+                    </span>
                     <span className="font-bold text-slate-200">
                       {analysisResult.blackAccuracy >= 90
-                        ? 'Grandmaster Quality'
+                        ? 'Grandmaster Standard'
                         : analysisResult.blackAccuracy >= 80
-                        ? 'Master / Expert Standard'
+                        ? 'Master Standard'
                         : analysisResult.blackAccuracy >= 70
                         ? 'Club Competitor'
-                        : 'Tactical Room for Growth'}
+                        : 'Room for Growth'}
                     </span>
                   </div>
                 </div>
               </div>
+
+              {/* Game Phase Accuracy Breakdown */}
+              {analysisResult.phaseMetrics && (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                        <Layers className="h-4 w-4 text-emerald-400" />
+                        <span>Game Phase Accuracy Breakdown</span>
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Accuracy comparison across the opening, middlegame, and endgame stages.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {/* Opening */}
+                    <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-200 text-xs">Opening Stage</span>
+                        <span className="text-[11px] text-slate-500 font-mono">{analysisResult.phaseMetrics.opening.plies} plies</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
+                        <span className="text-emerald-400 font-bold">W: {analysisResult.phaseMetrics.opening.whiteAccuracy}%</span>
+                        <span className="text-slate-600">|</span>
+                        <span className="text-teal-400 font-bold">B: {analysisResult.phaseMetrics.opening.blackAccuracy}%</span>
+                      </div>
+                    </div>
+
+                    {/* Middlegame */}
+                    <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-200 text-xs">Middlegame Stage</span>
+                        <span className="text-[11px] text-slate-500 font-mono">{analysisResult.phaseMetrics.middlegame.plies} plies</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
+                        <span className="text-emerald-400 font-bold">W: {analysisResult.phaseMetrics.middlegame.whiteAccuracy}%</span>
+                        <span className="text-slate-600">|</span>
+                        <span className="text-teal-400 font-bold">B: {analysisResult.phaseMetrics.middlegame.blackAccuracy}%</span>
+                      </div>
+                    </div>
+
+                    {/* Endgame */}
+                    <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-200 text-xs">Endgame Stage</span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {analysisResult.phaseMetrics.endgame.plies > 0 ? `${analysisResult.phaseMetrics.endgame.plies} plies` : 'Not reached'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
+                        <span className="text-emerald-400 font-bold">
+                          W: {analysisResult.phaseMetrics.endgame.plies > 0 ? `${analysisResult.phaseMetrics.endgame.whiteAccuracy}%` : '—'}
+                        </span>
+                        <span className="text-slate-600">|</span>
+                        <span className="text-teal-400 font-bold">
+                          B: {analysisResult.phaseMetrics.endgame.plies > 0 ? `${analysisResult.phaseMetrics.endgame.blackAccuracy}%` : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Classification Breakdown & Comparison Table */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">

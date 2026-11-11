@@ -183,4 +183,87 @@ describe('AccuracyService', () => {
     expect(legalMoves.length).toBe(1);
     expect(PositionService.isForcedMove(forcedFen)).toBe(true);
   });
+
+  it('calculates realistic performance ratings across skill tiers', () => {
+    // Grandmaster level (98.5% accuracy, 7 ACPL)
+    const gmPerf = AccuracyService.calculatePerformanceRating(98.5, 7);
+    expect(gmPerf).toBeGreaterThanOrEqual(2600);
+
+    // Master level (92% accuracy, 25 ACPL)
+    const masterPerf = AccuracyService.calculatePerformanceRating(92, 25);
+    expect(masterPerf).toBeGreaterThanOrEqual(2100);
+    expect(masterPerf).toBeLessThan(2600);
+
+    // Intermediate level (78% accuracy, 65 ACPL)
+    const intermediatePerf = AccuracyService.calculatePerformanceRating(78, 65);
+    expect(intermediatePerf).toBeGreaterThanOrEqual(1400);
+    expect(intermediatePerf).toBeLessThan(1800);
+
+    // Beginner level (60% accuracy, 120 ACPL)
+    const beginnerPerf = AccuracyService.calculatePerformanceRating(60, 120);
+    expect(beginnerPerf).toBeGreaterThanOrEqual(800);
+    expect(beginnerPerf).toBeLessThan(1200);
+  });
+
+  it('correctly classifies game phases and generates annotated PGN', () => {
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    expect(PositionService.getGamePhase(startFen, 4)).toBe('opening');
+
+    // Late endgame FEN (only kings and 1 pawn each)
+    const endgameFen = '4k3/8/8/4p3/4P3/8/8/4K3 w - - 0 45';
+    expect(PositionService.getGamePhase(endgameFen, 45)).toBe('endgame');
+
+    const sampleGame = {
+      id: 'g-test',
+      platform: 'chesscom' as const,
+      white: 'Magnus',
+      black: 'Hikaru',
+      result: '1-0' as const,
+      date: '2024.01.01',
+      timeClass: 'blitz' as const,
+      pgn: '1. e4 e5 1-0',
+      plyCount: 2,
+    };
+
+    const sampleResult = {
+      gameId: 'g-test',
+      analyzedAt: '2024-01-01T00:00:00Z',
+      engineVersion: 'Stockfish 16.1',
+      targetDepth: 12,
+      whiteAccuracy: 95,
+      blackAccuracy: 90,
+      whiteAcpl: 15,
+      blackAcpl: 25,
+      totalPlies: 2,
+      whiteClassifications: { brilliant: 0, great: 0, best: 1, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, forced: 0, missed_win: 0, blunder: 0 },
+      blackClassifications: { brilliant: 0, great: 0, best: 0, excellent: 1, good: 0, book: 0, inaccuracy: 0, mistake: 0, forced: 0, missed_win: 0, blunder: 0 },
+      moves: [
+        {
+          ply: 1,
+          turn: 'w' as const,
+          san: 'e4',
+          uci: 'e2e4',
+          fenBefore: startFen,
+          fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+          evalBefore: { depth: 12, bestMove: 'e2e4', score: { type: 'cp' as const, value: 20 }, pv: ['e2e4'] },
+          evalAfter: { depth: 12, bestMove: 'e7e5', score: { type: 'cp' as const, value: 25 }, pv: ['e7e5'] },
+          bestMove: 'e2e4',
+          bestMoveSan: 'e4',
+          centipawnLoss: 0,
+          winProbabilityBefore: 52,
+          winProbabilityAfter: 53,
+          accuracy: 100,
+          classification: 'best' as const,
+          commentary: 'Best move.',
+          phase: 'opening' as const,
+        },
+      ],
+    };
+
+    const pgn = PositionService.generateAnnotatedPgn(sampleGame, sampleResult);
+    expect(pgn).toContain('[White "Magnus"]');
+    expect(pgn).toContain('[Black "Hikaru"]');
+    expect(pgn).toContain('1. e4');
+    expect(pgn).toContain('[%eval +0.25]');
+  });
 });

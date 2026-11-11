@@ -1,7 +1,8 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { GameMetadata, MoveAnalysis } from '../../types/chess';
 import { ClassificationService } from '../../chess/classification';
-import { Lightbulb, Swords, AlertTriangle, ArrowRight } from 'lucide-react';
+import { Lightbulb, Swords, AlertTriangle, ArrowRight, Target, Sparkles, Compass } from 'lucide-react';
 
 interface ReviewSummaryProps {
   game: GameMetadata;
@@ -70,6 +71,9 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
   } else if (activeMove.classification === 'brilliant') {
     lessonText =
       'Superb calculation! Sacrificing material for decisive positional or tactical superiority.';
+  } else if (activeMove.classification === 'great') {
+    lessonText =
+      'Critical finding! You navigated a sharp line where all other candidate options dropped the advantage.';
   } else {
     lessonText = 'High quality move that maintains solid position and maximizes piece activity.';
   }
@@ -93,11 +97,20 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
           </span>
         </div>
 
-        {activeMove.centipawnLoss > 0 && (
-          <span className="text-xs font-mono font-medium text-rose-400">
-            -{activeMove.centipawnLoss} cp
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {activeMove.phase && (
+            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1">
+              <Compass className="h-3 w-3" />
+              <span>{activeMove.phase}</span>
+            </span>
+          )}
+
+          {activeMove.centipawnLoss > 0 && (
+            <span className="text-xs font-mono font-medium text-rose-400">
+              -{activeMove.centipawnLoss} cp
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Main Tactical Commentary Box */}
@@ -111,12 +124,34 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
         </div>
       </div>
 
+      {/* Special Celebration Card for Brilliant or Great moves */}
+      {(activeMove.classification === 'brilliant' || activeMove.classification === 'great') && (
+        <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-950/40 via-teal-950/40 to-cyan-950/40 border border-emerald-500/40 flex items-center justify-between text-xs">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-emerald-400 animate-pulse" />
+            <span className="font-bold text-emerald-300">
+              {activeMove.classification === 'brilliant' ? 'Masterful Piece Sacrifice!' : 'Only Move Preserving Victory!'}
+            </span>
+          </div>
+          <span className="font-mono text-emerald-400 font-bold">100% Accuracy</span>
+        </div>
+      )}
+
       {/* Structured Move Comparison for Mistakes & Blunders */}
       {isMistakeOrBlunder && activeMove.bestMoveSan && activeMove.san !== activeMove.bestMoveSan && (
         <div className="space-y-2 pt-1 border-t border-slate-800/80">
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-            <span>Mistake Analysis &amp; Engine Alternative</span>
+          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+              <span>Mistake Analysis &amp; Engine Alternative</span>
+            </div>
+            <Link
+              to={`/drills?gameId=${encodeURIComponent(game.id)}`}
+              className="text-rose-400 hover:text-rose-300 font-bold flex items-center gap-1 normal-case tracking-normal text-[11px]"
+            >
+              <Target className="h-3 w-3" />
+              <span>Practice in Drills</span>
+            </Link>
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-xs">

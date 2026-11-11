@@ -19,7 +19,7 @@ export const OpeningsPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<'ALL' | 'A' | 'B' | 'C' | 'D' | 'E'>('ALL');
   const [selectedOpening, setSelectedOpening] = useState<OpeningInfo>((openingsList as OpeningInfo[])[0]);
   const [currentPly, setCurrentPly] = useState(0);
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown'>('green');
+  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
 
   useEffect(() => {

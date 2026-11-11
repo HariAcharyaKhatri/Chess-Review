@@ -16,6 +16,9 @@ export interface MoveContext {
   isCapture: boolean;
   pieceType?: string;
   isBook?: boolean;
+  isSacrifice?: boolean;
+  isOnlyMove?: boolean;
+  phase?: 'opening' | 'middlegame' | 'endgame';
 }
 
 export class ClassificationService {
@@ -61,24 +64,38 @@ export class ClassificationService {
     // 4. Brilliant move check: sacrifice piece (or decisive quiet move) with strong winning eval
     if (
       isEngineFirstChoice &&
-      evalBefore.type === 'cp' &&
-      evalAfter.type === 'cp' &&
-      winProbAfter >= 75 &&
-      context.isCapture === false &&
-      (context.pieceType === 'q' || context.pieceType === 'r' || context.pieceType === 'b' || context.pieceType === 'n') &&
-      centipawnLoss <= 5
+      (context.isSacrifice ||
+        (context.pieceType &&
+          ['q', 'r', 'b', 'n'].includes(context.pieceType) &&
+          !context.isCapture &&
+          winProbAfter >= 75 &&
+          centipawnLoss <= 5 &&
+          evalBefore.type === 'cp' &&
+          evalAfter.type === 'cp'))
     ) {
       return {
         classification: 'brilliant',
-        commentary: 'Brilliant move! A tactical masterstroke that cements decisive victory.',
+        commentary: `Brilliant move! A tactical piece sacrifice (${san}) that dismantles the opponent's defense.`,
       };
     }
 
-    // 5. Best move: matches top engine line or has virtually zero loss
+    // 5. Great move check: the only good continuation in a sharp or contested position
+    if (
+      isEngineFirstChoice &&
+      (context.isOnlyMove ||
+        (context.legalMoveCount >= 3 && winProbBefore <= 35 && winProbAfter >= 50 && centipawnLoss <= 5))
+    ) {
+      return {
+        classification: 'great',
+        commentary: `Great move! The critical continuation in this position that turns the tables (${san}).`,
+      };
+    }
+
+    // 6. Best move: matches top engine line or has virtually zero loss
     if (isEngineFirstChoice || centipawnLoss <= 10) {
       return {
         classification: 'best',
-        commentary: "Best move. Finds the engine's top continuation.",
+        commentary: `Best move. Finds Stockfish's top continuation (${san}).`,
       };
     }
 
@@ -89,7 +106,7 @@ export class ClassificationService {
 
     const bestTxt = bestMoveSan ? ` Best was ${bestMoveSan}.` : '';
 
-    // 6. Missed win: player was winning comfortably, but surrendered advantage back to equal or losing
+    // 7. Missed win: player was winning comfortably, but surrendered advantage back to equal or losing
     if (wasWinning && nowEqualOrLosing && (deltaWinProb >= 20 || centipawnLoss >= 180)) {
       return {
         classification: 'missed_win',
@@ -97,7 +114,7 @@ export class ClassificationService {
       };
     }
 
-    // 7. Decisive Advantage Handling (Winning Simplification)
+    // 8. Decisive Advantage Handling (Winning Simplification)
     // If the player remains overwhelmingly winning (winProbAfter >= 80%),
     // selecting a safe simplification or slightly slower winning path is NEVER a blunder or mistake.
     if (winProbBefore >= 85 && winProbAfter >= 80) {
@@ -119,27 +136,31 @@ export class ClassificationService {
       };
     }
 
-    // 8. Blunder: massive drop in win probability or high damage error
+    // 9. Blunder: massive drop in win probability or high damage error
     if (deltaWinProb >= 25 || (centipawnLoss >= 250 && winProbAfter <= 65)) {
+      const isMateThreat = evalAfter.type === 'mate' && evalAfter.value < 0;
+      const commentary = isMateThreat
+        ? `Blunder. ${san} allows a forced checkmating sequence.${bestTxt}`
+        : `Blunder. ${san} severely damages the position, conceding critical material or initiative.${bestTxt}`;
       return {
         classification: 'blunder',
-        commentary: `Blunder. This move severely damages the position, losing significant material or tactical balance.${bestTxt}`,
+        commentary,
       };
     }
 
-    // 9. Mistake: substantial error
+    // 10. Mistake: substantial error
     if (deltaWinProb >= 12 || (centipawnLoss >= 130 && winProbAfter <= 75)) {
       return {
         classification: 'mistake',
-        commentary: `Mistake. This gives away the initiative or concessions.${bestTxt}`,
+        commentary: `Mistake. ${san} surrenders the initiative and lets the opponent counterattack.${bestTxt}`,
       };
     }
 
-    // 10. Inaccuracy: minor mistake
+    // 11. Inaccuracy: minor mistake
     if (deltaWinProb >= 6 || centipawnLoss >= 60) {
       return {
         classification: 'inaccuracy',
-        commentary: `Inaccuracy. A slightly suboptimal choice that cedes minor ground.${bestTxt}`,
+        commentary: `Inaccuracy. ${san} is slightly suboptimal and releases some positional pressure.${bestTxt}`,
       };
     }
 

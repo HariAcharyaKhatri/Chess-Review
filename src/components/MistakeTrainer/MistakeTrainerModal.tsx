@@ -9,7 +9,7 @@ interface MistakeTrainerModalProps {
   isOpen: boolean;
   onClose: () => void;
   positions: PracticePosition[];
-  theme?: 'green' | 'blue' | 'brown';
+  theme?: 'green' | 'blue' | 'brown' | 'slate';
 }
 
 export const MistakeTrainerModal: React.FC<MistakeTrainerModalProps> = ({

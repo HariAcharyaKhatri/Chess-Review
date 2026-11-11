@@ -122,6 +122,7 @@ export class ReviewPipeline {
 
       const isCapture = move.san.includes('x');
       const pieceType = move.uci.length >= 2 ? move.san.match(/^[NBRQK]/)?.[0]?.toLowerCase() : 'p';
+      const phase = PositionService.getGamePhase(move.fenBefore, move.ply);
 
       const classificationResult = ClassificationService.classifyMove({
         san: move.san,
@@ -139,6 +140,7 @@ export class ReviewPipeline {
         isCapture,
         pieceType,
         isBook,
+        phase,
       });
 
       const moveAnalysis: MoveAnalysis = {
@@ -158,6 +160,7 @@ export class ReviewPipeline {
         accuracy: moveAccuracy,
         classification: classificationResult.classification,
         commentary: classificationResult.commentary,
+        phase,
       };
 
       analyzedMoves.push(moveAnalysis);
@@ -178,6 +181,10 @@ export class ReviewPipeline {
     const whiteMetrics = AccuracyService.calculateAggregateMetrics(whiteAccuracies, whiteCpls);
     const blackMetrics = AccuracyService.calculateAggregateMetrics(blackAccuracies, blackCpls);
 
+    const whitePerf = AccuracyService.calculatePerformanceRating(whiteMetrics.accuracy, whiteMetrics.acpl, game.blackElo);
+    const blackPerf = AccuracyService.calculatePerformanceRating(blackMetrics.accuracy, blackMetrics.acpl, game.whiteElo);
+    const phaseMetrics = AccuracyService.calculatePhaseMetrics(analyzedMoves);
+
     return {
       gameId: game.id,
       analyzedAt: new Date().toISOString(),
@@ -191,6 +198,9 @@ export class ReviewPipeline {
       whiteClassifications,
       blackClassifications,
       totalPlies: analyzedMoves.length,
+      whitePerformanceRating: whitePerf,
+      blackPerformanceRating: blackPerf,
+      phaseMetrics,
     };
   }
 }

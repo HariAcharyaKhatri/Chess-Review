@@ -1,4 +1,4 @@
-import { EngineScore } from '../types/chess';
+import { EngineScore, MoveAnalysis, GamePhaseMetrics, PhaseAccuracy } from '../types/chess';
 
 /**
  * Accuracy and Win-Probability Transformation Service
@@ -111,5 +111,74 @@ export class AccuracyService {
     const acpl = Math.round((totalCpl / centipawnLosses.length) * 10) / 10;
 
     return { accuracy, acpl };
+  }
+
+  /**
+   * Calculates estimated Elo performance rating based on accuracy, ACPL, and optional opponent rating.
+   */
+  static calculatePerformanceRating(accuracy: number, acpl: number, opponentElo?: number): number {
+    let baseRating: number;
+
+    if (accuracy >= 98) {
+      baseRating = 2650 + Math.min(250, (accuracy - 98) * 100 - Math.max(0, acpl - 10) * 5);
+    } else if (accuracy >= 90) {
+      baseRating = 2100 + (accuracy - 90) * 68 - Math.min(100, Math.max(0, acpl - 20) * 2.5);
+    } else if (accuracy >= 80) {
+      baseRating = 1600 + (accuracy - 80) * 50 - Math.min(80, Math.max(0, acpl - 35) * 2);
+    } else if (accuracy >= 70) {
+      baseRating = 1200 + (accuracy - 70) * 40 - Math.min(60, Math.max(0, acpl - 55) * 1.5);
+    } else if (accuracy >= 55) {
+      baseRating = 800 + (accuracy - 55) * 26.6;
+    } else {
+      baseRating = Math.max(400, 800 - (55 - accuracy) * 12);
+    }
+
+    if (opponentElo && opponentElo >= 600 && opponentElo <= 3200) {
+      // Blend 70% intrinsic move performance with 30% opponent level adjustment
+      const expectedShift = accuracy >= 85 ? 120 : accuracy >= 70 ? 0 : -120;
+      const opponentScaled = opponentElo + expectedShift;
+      baseRating = 0.65 * baseRating + 0.35 * opponentScaled;
+    }
+
+    const clamped = Math.max(400, Math.min(2950, Math.round(baseRating / 10) * 10));
+    return clamped;
+  }
+
+  /**
+   * Calculates breakdown of accuracy and ACPL across Opening, Middlegame, and Endgame.
+   */
+  static calculatePhaseMetrics(moves: MoveAnalysis[]): GamePhaseMetrics {
+    const calcPhase = (phaseMoves: MoveAnalysis[]): PhaseAccuracy => {
+      const whiteMoves = phaseMoves.filter((m) => m.turn === 'w');
+      const blackMoves = phaseMoves.filter((m) => m.turn === 'b');
+
+      const whiteRes = this.calculateAggregateMetrics(
+        whiteMoves.map((m) => m.accuracy),
+        whiteMoves.map((m) => m.centipawnLoss)
+      );
+
+      const blackRes = this.calculateAggregateMetrics(
+        blackMoves.map((m) => m.accuracy),
+        blackMoves.map((m) => m.centipawnLoss)
+      );
+
+      return {
+        whiteAccuracy: whiteRes.accuracy,
+        blackAccuracy: blackRes.accuracy,
+        whiteAcpl: whiteRes.acpl,
+        blackAcpl: blackRes.acpl,
+        plies: phaseMoves.length,
+      };
+    };
+
+    const openingMoves = moves.filter((m) => m.phase === 'opening');
+    const middlegameMoves = moves.filter((m) => m.phase === 'middlegame');
+    const endgameMoves = moves.filter((m) => m.phase === 'endgame');
+
+    return {
+      opening: calcPhase(openingMoves.length > 0 ? openingMoves : moves.slice(0, 16)),
+      middlegame: calcPhase(middlegameMoves.length > 0 ? middlegameMoves : moves.slice(16, 40)),
+      endgame: calcPhase(endgameMoves.length > 0 ? endgameMoves : moves.slice(40)),
+    };
   }
 }

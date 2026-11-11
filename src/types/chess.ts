@@ -91,6 +91,21 @@ export interface MoveAnalysis {
   accuracy: number; // 0 to 100
   classification: MoveClassification;
   commentary: string;
+  phase?: 'opening' | 'middlegame' | 'endgame';
+}
+
+export interface PhaseAccuracy {
+  whiteAccuracy: number;
+  blackAccuracy: number;
+  whiteAcpl: number;
+  blackAcpl: number;
+  plies: number;
+}
+
+export interface GamePhaseMetrics {
+  opening: PhaseAccuracy;
+  middlegame: PhaseAccuracy;
+  endgame: PhaseAccuracy;
 }
 
 export interface GameAnalysisResult {
@@ -106,6 +121,9 @@ export interface GameAnalysisResult {
   whiteClassifications: Record<MoveClassification, number>;
   blackClassifications: Record<MoveClassification, number>;
   totalPlies: number;
+  whitePerformanceRating?: number;
+  blackPerformanceRating?: number;
+  phaseMetrics?: GamePhaseMetrics;
 }
 
 export interface AnalysisQueueItem {
@@ -129,7 +147,7 @@ export interface EngineSettings {
   threads: number;
   hashMb: number;
   sessionTimeLimitMinutes: number; // 0 = unlimited
-  boardTheme: 'green' | 'blue' | 'brown';
+  boardTheme: 'green' | 'blue' | 'brown' | 'slate';
   soundEnabled: boolean;
 }
 

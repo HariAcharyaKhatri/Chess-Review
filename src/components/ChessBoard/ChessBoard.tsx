@@ -8,8 +8,9 @@ export interface ChessBoardProps {
   orientation?: 'white' | 'black';
   lastMove?: { from: string; to: string };
   bestMove?: string; // UCI format e.g. "e2e4"
+  playedErrorMove?: { from: string; to: string } | string; // UCI format or object
   showBestMoveArrow?: boolean;
-  theme?: 'green' | 'blue' | 'brown';
+  theme?: 'green' | 'blue' | 'brown' | 'slate';
   interactive?: boolean;
   onMove?: (from: Square, to: Square, promotion?: string) => void;
   className?: string;
@@ -20,6 +21,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   orientation = 'white',
   lastMove,
   bestMove,
+  playedErrorMove,
   showBestMoveArrow = true,
   theme = 'green',
   interactive = false,
@@ -42,7 +44,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     green: { light: 'bg-[#ebecd0]', dark: 'bg-[#739552]', textLight: 'text-[#739552]', textDark: 'text-[#ebecd0]' },
     blue: { light: 'bg-[#eae9d2]', dark: 'bg-[#4b7399]', textLight: 'text-[#4b7399]', textDark: 'text-[#eae9d2]' },
     brown: { light: 'bg-[#f0d9b5]', dark: 'bg-[#b58863]', textLight: 'text-[#b58863]', textDark: 'text-[#f0d9b5]' },
-  }[theme];
+    slate: { light: 'bg-[#cbd5e1]', dark: 'bg-[#475569]', textLight: 'text-[#475569]', textDark: 'text-[#cbd5e1]' },
+  }[theme] || { light: 'bg-[#ebecd0]', dark: 'bg-[#739552]', textLight: 'text-[#739552]', textDark: 'text-[#ebecd0]' };
 
   const handleSquareClick = (squareData: BoardSquare) => {
     if (!interactive) return;
@@ -86,9 +89,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     };
   };
 
-  const arrowCoords = bestMove && bestMove.length >= 4 ? {
+  const bestArrowCoords = bestMove && bestMove.length >= 4 ? {
     from: getSquareCenter(bestMove.substring(0, 2)),
     to: getSquareCenter(bestMove.substring(2, 4)),
+  } : null;
+
+  const errorMoveUci = typeof playedErrorMove === 'string'
+    ? playedErrorMove
+    : playedErrorMove
+    ? `${playedErrorMove.from}${playedErrorMove.to}`
+    : null;
+
+  const errorArrowCoords = errorMoveUci && errorMoveUci.length >= 4 && errorMoveUci !== bestMove ? {
+    from: getSquareCenter(errorMoveUci.substring(0, 2)),
+    to: getSquareCenter(errorMoveUci.substring(2, 4)),
   } : null;
 
   return (
@@ -161,10 +175,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         )}
       </div>
 
-      {/* SVG Best Move Arrow Overlay */}
-      {showBestMoveArrow && arrowCoords && (
+      {/* SVG Arrow Overlay */}
+      {showBestMoveArrow && (bestArrowCoords || errorArrowCoords) && (
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-20">
           <defs>
+            {/* Green Marker for Best Move */}
             <marker
               id="bestMoveArrowHead"
               viewBox="0 0 10 10"
@@ -176,18 +191,51 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
             </marker>
+
+            {/* Red / Rose Marker for Blunder / Mistake Move */}
+            <marker
+              id="errorMoveArrowHead"
+              viewBox="0 0 10 10"
+              refX="6"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
+            </marker>
           </defs>
-          <line
-            x1={`${arrowCoords.from.x}%`}
-            y1={`${arrowCoords.from.y}%`}
-            x2={`${arrowCoords.to.x}%`}
-            y2={`${arrowCoords.to.y}%`}
-            stroke="#10b981"
-            strokeWidth="5"
-            strokeOpacity="0.85"
-            strokeLinecap="round"
-            markerEnd="url(#bestMoveArrowHead)"
-          />
+
+          {/* Played Error Move Arrow (Red/Rose, Dashed) */}
+          {errorArrowCoords && (
+            <line
+              x1={`${errorArrowCoords.from.x}%`}
+              y1={`${errorArrowCoords.from.y}%`}
+              x2={`${errorArrowCoords.to.x}%`}
+              y2={`${errorArrowCoords.to.y}%`}
+              stroke="#f43f5e"
+              strokeWidth="4.5"
+              strokeOpacity="0.8"
+              strokeDasharray="6 4"
+              strokeLinecap="round"
+              markerEnd="url(#errorMoveArrowHead)"
+            />
+          )}
+
+          {/* Engine Best Move Arrow (Emerald Green, Solid) */}
+          {bestArrowCoords && (
+            <line
+              x1={`${bestArrowCoords.from.x}%`}
+              y1={`${bestArrowCoords.from.y}%`}
+              x2={`${bestArrowCoords.to.x}%`}
+              y2={`${bestArrowCoords.to.y}%`}
+              stroke="#10b981"
+              strokeWidth="5"
+              strokeOpacity="0.9"
+              strokeLinecap="round"
+              markerEnd="url(#bestMoveArrowHead)"
+            />
+          )}
         </svg>
       )}
     </div>

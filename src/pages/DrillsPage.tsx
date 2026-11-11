@@ -49,7 +49,7 @@ export const DrillsPage: React.FC = () => {
   const [solvedSet, setSolvedSet] = useState<Set<string>>(new Set());
   const [streak, setStreak] = useState(0);
   const [maxStreak, setMaxStreak] = useState(0);
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown'>('green');
+  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
 
   useEffect(() => {
     loadDrills();
