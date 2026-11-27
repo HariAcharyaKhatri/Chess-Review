@@ -18,6 +18,18 @@ export interface ParsedGame {
 
 export class PgnParser {
   /**
+   * Strips HTML tags, control characters, and leading/trailing whitespace from PGN header values.
+   */
+  static sanitizeHeader(value?: string | null): string | undefined {
+    if (!value) return undefined;
+    const cleaned = value
+      .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+      .replace(/<[^>]*>/g, '')
+      .trim();
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+
+  /**
    * Determines time control classification from timeControl string or event name.
    */
   static parseTimeClass(timeControl?: string, eventName?: string): TimeClass {
@@ -104,8 +116,8 @@ export class PgnParser {
     }
 
     const headers = chess.header();
-    const white = (headers['White'] || 'White') as string;
-    const black = (headers['Black'] || 'Black') as string;
+    const white = PgnParser.sanitizeHeader((headers['White'] || 'White') as string) || 'White';
+    const black = PgnParser.sanitizeHeader((headers['Black'] || 'Black') as string) || 'Black';
     const rawResult = (headers['Result'] || '*') as string;
     const result: GameResult = ['1-0', '0-1', '1/2-1/2'].includes(rawResult)
       ? (rawResult as GameResult)
@@ -115,10 +127,10 @@ export class PgnParser {
     const blackEloStr = headers['BlackElo'];
     const whiteElo = whiteEloStr ? parseInt(whiteEloStr, 10) : undefined;
     const blackElo = blackEloStr ? parseInt(blackEloStr, 10) : undefined;
-    const date = (headers['Date'] || headers['UTCDate'] || new Date().toISOString().split('T')[0]) as string;
-    const timeControl = (headers['TimeControl'] || undefined) as string | undefined;
-    const event = (headers['Event'] || undefined) as string | undefined;
-    const site = (headers['Site'] || undefined) as string | undefined;
+    const date = PgnParser.sanitizeHeader((headers['Date'] || headers['UTCDate'] || new Date().toISOString().split('T')[0]) as string) || new Date().toISOString().split('T')[0];
+    const timeControl = PgnParser.sanitizeHeader(headers['TimeControl']);
+    const event = PgnParser.sanitizeHeader(headers['Event']);
+    const site = PgnParser.sanitizeHeader(headers['Site']);
     const timeClass = this.parseTimeClass(timeControl, event);
 
     // Replay moves to extract FENs and SAN/UCI
@@ -146,8 +158,8 @@ export class PgnParser {
     }
 
     // Determine ECO / opening name
-    let eco = (headers['ECO'] || undefined) as string | undefined;
-    let openingName = (headers['Opening'] || headers['Variant'] || undefined) as string | undefined;
+    let eco = PgnParser.sanitizeHeader(headers['ECO']);
+    let openingName = PgnParser.sanitizeHeader(headers['Opening'] || headers['Variant']);
     if (!openingName) {
       const identified = lookupOpening(sanList);
       if (identified) {
@@ -156,7 +168,12 @@ export class PgnParser {
       }
     }
 
-    const id = defaultId || `${white}_vs_${black}_${date}_${Math.random().toString(36).substring(2, 7)}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+    // Normalize unicode (NFKD) for player names so accented characters (e.g. José -> Jose) generate clean IDs
+    const safeWhite = white.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeBlack = black.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeDate = date.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const randomSuffix = Math.random().toString(36).substring(2, 7);
+    const id = defaultId || `${safeWhite}_vs_${safeBlack}_${safeDate}_${randomSuffix}`;
 
     const metadata: GameMetadata = {
       id,

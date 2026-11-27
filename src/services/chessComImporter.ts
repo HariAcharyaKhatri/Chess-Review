@@ -16,9 +16,9 @@ export class ChessComImporter {
    * Validates username and retrieves profile info.
    */
   static async getProfile(username: string): Promise<ChessComProfile> {
-    const cleanUsername = username.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
     if (!cleanUsername) {
-      throw new Error('Username is required');
+      throw new Error('A valid Chess.com username is required.');
     }
 
     try {
@@ -52,7 +52,10 @@ export class ChessComImporter {
     maxMonths: number = 6,
     maxGames: number = 50
   ): Promise<GameMetadata[]> {
-    const cleanUsername = username.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanUsername) {
+      throw new Error('A valid Chess.com username is required.');
+    }
     const archivesRes = await fetch(`${this.BASE_URL}/player/${encodeURIComponent(cleanUsername)}/games/archives`);
 
     if (archivesRes.status === 404) {

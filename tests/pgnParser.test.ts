@@ -76,4 +76,34 @@ describe('PgnParser', () => {
     expect(PgnParser.parseTimeClass('5400')).toBe('classical');
     expect(PgnParser.parseTimeClass(undefined, 'Bullet Chess Championship')).toBe('bullet');
   });
+
+  it('sanitizes malicious tags and control characters in headers', () => {
+    const maliciousPgn = `[Event "World <script>alert(1)</script> Championship"]
+[Site "Online\\u0000Arena"]
+[White "<b>Alice</b>"]
+[Black "Bob<iframe src=bad></iframe>"]
+[Result "1-0"]
+
+1. e4 e5 1-0`;
+
+    const parsed = PgnParser.parseGame(maliciousPgn);
+    expect(parsed.metadata.event).toBe('World alert(1) Championship');
+    expect(parsed.metadata.white).toBe('Alice');
+    expect(parsed.metadata.black).toBe('Bob');
+    expect(parsed.metadata.white).not.toContain('<');
+    expect(parsed.metadata.black).not.toContain('iframe');
+  });
+
+  it('normalizes accented player names in generated IDs', () => {
+    const accentedPgn = `[White "José Raúl Capablanca"]
+[Black "Alexander Alekhine"]
+[Date "1927.11.29"]
+[Result "1-0"]
+
+1. d4 d5 1-0`;
+
+    const parsed = PgnParser.parseGame(accentedPgn);
+    expect(parsed.metadata.id).toContain('Jose_Raul_Capablanca');
+    expect(parsed.metadata.id).toContain('Alexander_Alekhine');
+  });
 });

@@ -177,7 +177,72 @@ export const SettingsPage: React.FC = () => {
                 <option value="green">Classic Forest Green</option>
                 <option value="blue">Tournament Blue</option>
                 <option value="brown">Walnut Wood</option>
+                <option value="slate">Midnight Slate</option>
               </select>
+            </div>
+
+            {/* Engine Threads */}
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1.5">
+                Engine CPU Threads
+              </label>
+              <select
+                value={settings.threads || 1}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    threads: parseInt(e.target.value, 10),
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+              >
+                <option value={1}>1 Thread (Standard)</option>
+                <option value={2}>2 Threads (Faster)</option>
+                <option value={4}>4 Threads (High Performance)</option>
+                <option value={8}>8 Threads (Max)</option>
+              </select>
+            </div>
+
+            {/* Hash Size */}
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1.5">
+                Hash Table Memory (MB)
+              </label>
+              <select
+                value={settings.hashMb || 32}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    hashMb: parseInt(e.target.value, 10),
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+              >
+                <option value={16}>16 MB (Low Memory)</option>
+                <option value={32}>32 MB (Standard)</option>
+                <option value={64}>64 MB (Enhanced)</option>
+                <option value={128}>128 MB (Deep Search)</option>
+                <option value={256}>256 MB (Maximum)</option>
+              </select>
+            </div>
+
+            {/* Sound Toggle */}
+            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800 sm:col-span-2">
+              <div>
+                <span className="text-slate-200 font-semibold block">Synthesized Web Audio Effects</span>
+                <span className="text-[11px] text-slate-500">Play real-time acoustic feedback for piece moves, captures, and tactical mistakes.</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.soundEnabled !== false}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    soundEnabled: e.target.checked,
+                  })
+                }
+                className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+              />
             </div>
           </div>
 

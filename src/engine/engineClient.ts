@@ -413,16 +413,18 @@ export class EngineClient {
       this.currentTelemetryCallback = onTelemetry || null;
 
       // Handle abort signal
+      let abortHandler: (() => void) | null = null;
       if (signal) {
         if (signal.aborted) {
           this.stop();
           reject(new DOMException('Evaluation aborted', 'AbortError'));
           return;
         }
-        signal.addEventListener('abort', () => {
+        abortHandler = () => {
           this.stop();
           reject(new DOMException('Evaluation aborted', 'AbortError'));
-        });
+        };
+        signal.addEventListener('abort', abortHandler, { once: true });
       }
 
       // Safety timeout
@@ -440,10 +442,13 @@ export class EngineClient {
       this.worker?.postMessage(`position fen ${fen}`);
       this.worker?.postMessage(`go depth ${depth} movetime ${timeLimitMs}`);
 
-      // Clear timer on complete or reject
+      // Clear timer and remove event listener on complete or reject
       const origResolve = this.currentResolve;
       this.currentResolve = (result) => {
         clearTimeout(timer);
+        if (signal && abortHandler) {
+          signal.removeEventListener('abort', abortHandler);
+        }
         this.currentEvaluatingFen = null;
         origResolve?.(result);
       };
@@ -451,10 +456,34 @@ export class EngineClient {
       const origReject = this.currentReject;
       this.currentReject = (err) => {
         clearTimeout(timer);
+        if (signal && abortHandler) {
+          signal.removeEventListener('abort', abortHandler);
+        }
         this.currentEvaluatingFen = null;
         origReject?.(err);
       };
     });
+  }
+
+  /**
+   * Sets a UCI engine option (e.g. Threads, Hash).
+   */
+  public setOption(name: string, value: string | number): void {
+    if (this.worker && (this.status === 'ready' || this.status === 'evaluating')) {
+      this.worker.postMessage(`setoption name ${name} value ${value}`);
+    }
+  }
+
+  /**
+   * Applies configured thread and hash table settings to the engine.
+   */
+  public applySettings(threads?: number, hashMb?: number): void {
+    if (threads && threads >= 1) {
+      this.setOption('Threads', threads);
+    }
+    if (hashMb && hashMb >= 4) {
+      this.setOption('Hash', hashMb);
+    }
   }
 
   /**

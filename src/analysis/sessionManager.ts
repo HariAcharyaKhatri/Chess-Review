@@ -122,6 +122,10 @@ export class SessionManager {
       engineClient.destroy();
     }
 
+    if (session.settings) {
+      engineClient.applySettings(session.settings.threads, session.settings.hashMb);
+    }
+
     session.status = 'running';
     session.error = undefined;
     session.updatedAt = new Date().toISOString();

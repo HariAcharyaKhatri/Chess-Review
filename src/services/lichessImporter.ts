@@ -15,7 +15,10 @@ export class LichessImporter {
    * Retrieves Lichess user information.
    */
   static async getUser(username: string): Promise<LichessUser> {
-    const cleanUsername = username.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanUsername) {
+      throw new Error('A valid Lichess username is required.');
+    }
     const res = await fetch(`${this.BASE_URL}/user/${encodeURIComponent(cleanUsername)}`);
     if (res.status === 404) {
       throw new Error(`Lichess player "${cleanUsername}" was not found.`);
@@ -37,7 +40,10 @@ export class LichessImporter {
     maxGames: number = 50,
     perfType?: string // e.g. blitz, rapid, bullet
   ): Promise<GameMetadata[]> {
-    const cleanUsername = username.trim().toLowerCase();
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanUsername) {
+      throw new Error('A valid Lichess username is required.');
+    }
     let url = `${this.BASE_URL}/games/user/${encodeURIComponent(cleanUsername)}?max=${maxGames}&pgnInJson=true&clocks=true&opening=true`;
     if (perfType) {
       url += `&perfType=${perfType}`;
