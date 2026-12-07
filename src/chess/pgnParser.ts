@@ -136,7 +136,12 @@ export class PgnParser {
     // Replay moves to extract FENs and SAN/UCI
     const history = chess.history({ verbose: true });
     const moves: ParsedMove[] = [];
-    const replayChess = new Chess();
+    let replayChess: Chess;
+    try {
+      replayChess = headers['FEN'] ? new Chess(headers['FEN']) : new Chess();
+    } catch {
+      replayChess = new Chess();
+    }
     const sanList: string[] = [];
 
     for (let i = 0; i < history.length; i++) {

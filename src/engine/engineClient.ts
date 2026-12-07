@@ -73,6 +73,7 @@ export class EngineClient {
   private latestEvaluation: PositionEvaluation | null = null;
   private currentEvaluatingFen: string | null = null;
   private isEvaluating = false;
+  private isStopping = false;
   private initPromise: Promise<void> | null = null;
   private lastError: string | null = null;
   private engineVersionString: string = 'Stockfish WASM';
@@ -269,6 +270,10 @@ export class EngineClient {
   }
 
   private handleEngineLine(line: string) {
+    if (this.isStopping || !this.isEvaluating) {
+      return;
+    }
+
     if (line.startsWith('info ')) {
       const parsed = UciParser.parseInfoLine(line);
       if (parsed && parsed.score) {
@@ -398,9 +403,13 @@ export class EngineClient {
       signal = optionsOrDepth.signal;
     }
 
-    // If already evaluating, stop previous search safely before starting new one
-    if (this.isEvaluating) {
+    // If already evaluating or awaiting a stop acknowledgment, synchronize cleanly via UCI isready
+    if (this.isEvaluating || this.isStopping) {
       await this.stopAndWait();
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Evaluation aborted', 'AbortError');
     }
 
     return new Promise<PositionEvaluation>((resolve, reject) => {
@@ -491,9 +500,12 @@ export class EngineClient {
    */
   public stop(): void {
     if (this.worker && this.isEvaluating) {
+      this.isStopping = true;
       this.worker.postMessage('stop');
       this.isEvaluating = false;
       this.status = 'ready';
+      this.currentResolve = null;
+      this.currentReject = null;
       this.currentTelemetryCallback = null;
       this.currentEvaluatingFen = null;
     }
@@ -505,6 +517,7 @@ export class EngineClient {
   public async stopAndWait(): Promise<void> {
     this.stop();
     await this.waitUntilReady();
+    this.isStopping = false;
   }
 
   /**
@@ -569,6 +582,7 @@ export class EngineClient {
     this.status = 'uninitialized';
     this.initPromise = null;
     this.isEvaluating = false;
+    this.isStopping = false;
     this.currentResolve = null;
     this.currentReject = null;
     this.currentTelemetryCallback = null;

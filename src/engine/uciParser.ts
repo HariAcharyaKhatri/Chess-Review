@@ -29,6 +29,7 @@ export class UciParser {
     let hashfull: number | undefined;
     let currmove: string | undefined;
     let currmovenumber: number | undefined;
+    let isBound = false;
     const pv: string[] = [];
 
     let i = 1;
@@ -46,7 +47,12 @@ export class UciParser {
         if (scoreType === 'cp' || scoreType === 'mate') {
           score = { type: scoreType, value: scoreVal };
         }
-        i += 3;
+        if (tokens[i + 3] === 'upperbound' || tokens[i + 3] === 'lowerbound') {
+          isBound = true;
+          i += 4;
+        } else {
+          i += 3;
+        }
       } else if (token === 'nodes') {
         nodes = parseInt(tokens[i + 1], 10);
         i += 2;
@@ -82,6 +88,7 @@ export class UciParser {
     }
 
     if (!score) return null;
+    if (isBound) return null;
 
     return {
       depth,

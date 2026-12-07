@@ -64,12 +64,8 @@ export class AccuracyService {
   }
 
   /**
-   * Calculates accuracy percentage for a single move based on win probability loss
-   * and tactical error magnitude (centipawn loss).
-   *
-   * Solves the 'lost position anomaly' where further material blunders in an already
-   * lost game only drop win probability by 2-5%, which would otherwise assign artificially
-   * high scores (70-80%) to major blunders.
+   * Calculates accuracy percentage for a single move based on CAPS2-calibrated
+   * win probability loss, with a lost-position guard for blunders in already hopeless games.
    */
   static calculateMoveAccuracy(
     winProbBefore: number,
@@ -77,19 +73,19 @@ export class AccuracyService {
     centipawnLoss: number = 0
   ): number {
     const deltaWinProb = Math.max(0, winProbBefore - winProbAfter);
-    if (deltaWinProb <= 0.001 && centipawnLoss <= 5) return 100;
 
-    // Standard CAPS-calibrated exponential decay on win probability loss
-    const wpAccuracy = 103.1668 * Math.exp(-0.04354 * deltaWinProb) - 3.1668;
+    // Absorb minor browser-WASM depth/horizon jitter (<= 0.65% win prob and <= 12 cp)
+    if (deltaWinProb <= 0.65 && centipawnLoss <= 12) return 100;
 
-    // Tactical error bound based on centipawn loss:
-    // If the player remains overwhelmingly winning (winProbBefore >= 85 && winProbAfter >= 80),
-    // a safe simplification (e.g. trading queens for a slightly slower mate) is not penalized.
-    const isDecisivelyWinningSimplification = winProbBefore >= 85 && winProbAfter >= 80;
+    // CAPS2-calibrated exponential decay on win probability loss
+    const effectiveDelta = Math.max(0, deltaWinProb - 0.55);
+    const wpAccuracy = 103.1668 * Math.exp(-0.04354 * effectiveDelta) - 3.1668;
 
+    // Lost position anomaly guard: when already clearly losing (winProbBefore < 20%),
+    // dropping significant material only moves win probability by a few percent.
     let cplAccuracy = 100;
-    if (centipawnLoss > 15 && !isDecisivelyWinningSimplification) {
-      cplAccuracy = 100 * Math.exp(-0.0055 * centipawnLoss);
+    if (winProbBefore < 20 && centipawnLoss > 60) {
+      cplAccuracy = 100 * Math.exp(-0.0045 * centipawnLoss);
     }
 
     const rawAccuracy = Math.min(wpAccuracy, cplAccuracy);

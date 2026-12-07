@@ -266,4 +266,51 @@ describe('AccuracyService', () => {
     expect(pgn).toContain('1. e4');
     expect(pgn).toContain('[%eval +0.25]');
   });
+
+  it('calibrates high-precision GM games (e.g. Gukesh vs Sindarov) at ~94-97% despite minor engine depth variance', () => {
+    const accuracies: number[] = [];
+    const cpls: number[] = [];
+
+    // 10 book/best moves (0 cp loss)
+    for (let i = 0; i < 10; i++) {
+      accuracies.push(100);
+      cpls.push(0);
+    }
+    // 14 near-top moves with 10-18 cp WASM depth variance (~1.2% win prob delta)
+    for (let i = 0; i < 14; i++) {
+      const wpBefore = AccuracyService.getPlayerWinProbability({ type: 'cp', value: 25 }, 'w');
+      const wpAfter = AccuracyService.getPlayerWinProbability({ type: 'cp', value: 10 }, 'w');
+      accuracies.push(AccuracyService.calculateMoveAccuracy(wpBefore, wpAfter, 15));
+      cpls.push(15);
+    }
+    // 4 solid GM positional alternatives (25 cp, ~2.3% delta)
+    for (let i = 0; i < 4; i++) {
+      const wpBefore = AccuracyService.getPlayerWinProbability({ type: 'cp', value: 30 }, 'w');
+      const wpAfter = AccuracyService.getPlayerWinProbability({ type: 'cp', value: 5 }, 'w');
+      accuracies.push(AccuracyService.calculateMoveAccuracy(wpBefore, wpAfter, 25));
+      cpls.push(25);
+    }
+    // 2 minor inaccuracies (50 cp, ~4.5% delta)
+    for (let i = 0; i < 2; i++) {
+      const wpBefore = AccuracyService.getPlayerWinProbability({ type: 'cp', value: 40 }, 'w');
+      const wpAfter = AccuracyService.getPlayerWinProbability({ type: 'cp', value: -10 }, 'w');
+      accuracies.push(AccuracyService.calculateMoveAccuracy(wpBefore, wpAfter, 50));
+      cpls.push(50);
+    }
+
+    const metrics = AccuracyService.calculateAggregateMetrics(accuracies, cpls);
+    expect(metrics.accuracy).toBeGreaterThanOrEqual(93.5);
+    expect(metrics.accuracy).toBeLessThanOrEqual(98.5);
+  });
+
+  it('converts UCI PV sequences to SAN and detects tactical sacrifices', () => {
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const sanPv = PositionService.pvUciToSan(startFen, ['e2e4', 'e7e5', 'g1f3', 'b8c6']);
+    expect(sanPv).toEqual(['e4', 'e5', 'Nf3', 'Nc6']);
+
+    // Bishop sacrifice Bxh7+ into defended h7 square
+    const greekGiftBefore = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/3P4/2NBPN2/PPP2PPP/R1BQK2R w KQ - 0 8';
+    const greekGiftAfter = PositionService.applyMove(greekGiftBefore, 'd3h7')!;
+    expect(PositionService.isMaterialSacrifice(greekGiftBefore, greekGiftAfter, 'd3h7')).toBe(true);
+  });
 });

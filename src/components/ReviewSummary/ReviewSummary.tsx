@@ -7,12 +7,14 @@ import { Lightbulb, Swords, AlertTriangle, ArrowRight, Target, Sparkles, Compass
 interface ReviewSummaryProps {
   game: GameMetadata;
   activeMove?: MoveAnalysis;
+  isVariation?: boolean;
   className?: string;
 }
 
 export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
   game,
   activeMove,
+  isVariation = false,
   className = '',
 }) => {
   if (!activeMove) {
@@ -97,7 +99,12 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {isVariation && (
+            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+              Your Move
+            </span>
+          )}
           {activeMove.phase && (
             <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1">
               <Compass className="h-3 w-3" />

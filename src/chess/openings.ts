@@ -36,8 +36,8 @@ for (const item of openingsList as OpeningInfo[]) {
   openingsMap.set(item.moves, item);
 
   const tokens = item.moves.split(' ');
-  // Index prefixes up to 10 moves
-  for (let i = 1; i < tokens.length && i <= 10; i++) {
+  // Index prefixes up to 24 plies (12 full moves)
+  for (let i = 1; i < tokens.length && i <= 24; i++) {
     const prefix = tokens.slice(0, i).join(' ');
     let arr = prefixMap.get(prefix);
     if (!arr) {
@@ -71,7 +71,7 @@ export function lookupOpening(movesSan: string[]): OpeningInfo | undefined {
  * Checks whether the played sequence of SAN moves corresponds to established opening book theory.
  */
 export function isOpeningBookMove(movesSan: string[]): boolean {
-  if (!movesSan || movesSan.length === 0 || movesSan.length > 20) return false;
+  if (!movesSan || movesSan.length === 0 || movesSan.length > 24) return false;
   const key = movesSan.join(' ');
   return openingsMap.has(key) || prefixMap.has(key);
 }

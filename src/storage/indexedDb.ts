@@ -139,6 +139,11 @@ class StorageService {
     return db.get('analysisResults', gameId);
   }
 
+  async deleteAnalysisResult(gameId: string): Promise<void> {
+    const db = await this.getDB();
+    await db.delete('analysisResults', gameId);
+  }
+
   async getAllAnalysisResults(): Promise<GameAnalysisResult[]> {
     const db = await this.getDB();
     return db.getAll('analysisResults');

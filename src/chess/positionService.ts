@@ -226,6 +226,72 @@ export class PositionService {
   }
 
   /**
+   * Converts a sequence of UCI PV moves into SAN notation from a starting FEN.
+   */
+  static pvUciToSan(fen: string, pvUci: string[], maxMoves: number = 8): string[] {
+    const sans: string[] = [];
+    try {
+      const chess = new Chess(fen);
+      for (let i = 0; i < Math.min(pvUci.length, maxMoves); i++) {
+        const uci = pvUci[i];
+        if (!uci || uci.length < 4) break;
+        const move = chess.move({
+          from: uci.substring(0, 2) as Square,
+          to: uci.substring(2, 4) as Square,
+          promotion: uci.length > 4 ? uci.substring(4, 5) : undefined,
+        });
+        if (!move) break;
+        sans.push(move.san);
+      }
+    } catch {
+      // return whatever was converted cleanly
+    }
+    return sans;
+  }
+
+  /**
+   * Detects whether a move places a piece (N/B/R/Q) en prise or sacrifices material
+   * relative to what was captured on the destination square.
+   */
+  static isMaterialSacrifice(fenBefore: string, fenAfter: string, uci: string): boolean {
+    if (!uci || uci.length < 4) return false;
+    try {
+      const pieceValues: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+      const chessBefore = new Chess(fenBefore);
+      const move = chessBefore.move({
+        from: uci.substring(0, 2) as Square,
+        to: uci.substring(2, 4) as Square,
+        promotion: uci.length > 4 ? uci.substring(4, 5) : undefined,
+      });
+      if (!move || move.piece === 'p' || move.piece === 'k') return false;
+
+      const movedVal = pieceValues[move.piece] || 0;
+      const capturedVal = move.captured ? pieceValues[move.captured] || 0 : 0;
+
+      // Check opponent replies targeting move.to on fenAfter
+      const chessAfter = new Chess(fenAfter);
+      const replies = chessAfter.moves({ verbose: true }).filter((m) => m.to === move.to && m.captured);
+      if (replies.length === 0) return false;
+
+      const cheapestAttackerVal = Math.min(...replies.map((r) => pieceValues[r.piece] || 99));
+      // Case 1: Attacked by a strictly cheaper opponent piece even accounting for initial capture
+      if (cheapestAttackerVal + capturedVal < movedVal) {
+        return true;
+      }
+
+      // Case 2: Undefended piece sacrificing >= 2 net material points (e.g. Greek Gift Bxh7+, Nxf7)
+      const isDefended = chessAfter.isAttacked(move.to, move.color);
+      if (!isDefended && movedVal - capturedVal >= 2) {
+        return true;
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Determines game phase (opening, middlegame, endgame) based on ply count and piece density.
    */
   static getGamePhase(fen: string, ply: number): 'opening' | 'middlegame' | 'endgame' {

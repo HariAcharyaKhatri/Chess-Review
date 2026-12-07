@@ -55,4 +55,18 @@ describe('UI Components', () => {
     expect(screen.getByText(/Grandmaster White/)).toBeInTheDocument();
     expect(screen.getByText(/Grandmaster Black/)).toBeInTheDocument();
   });
+
+  it('renders Chess.com style classification badge on destination square when moveBadge is provided', () => {
+    const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    render(
+      <ChessBoard
+        fen={fen}
+        orientation="white"
+        lastMove={{ from: 'e2', to: 'e4' }}
+        moveBadge={{ square: 'e4', classification: 'great' }}
+      />
+    );
+    expect(screen.getByTitle('Great')).toBeInTheDocument();
+    expect(screen.getByText('!')).toBeInTheDocument();
+  });
 });

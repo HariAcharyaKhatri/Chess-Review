@@ -23,7 +23,7 @@ export class ReviewPipeline {
     game: GameMetadata,
     options: AnalysisPipelineOptions
   ): Promise<GameAnalysisResult> {
-    const { depth, movetimeMs = 1500, onProgress, onPositionStart, onTelemetry, signal } = options;
+    const { depth, movetimeMs = 2000, onProgress, onPositionStart, onTelemetry, signal } = options;
 
     const parsed = PgnParser.parseGame(game.pgn, game.id);
     const moves = parsed.moves;
@@ -106,14 +106,14 @@ export class ReviewPipeline {
       let winProbAfter = AccuracyService.getPlayerWinProbability(evalAfter.score, move.turn);
       let cpl = AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, move.turn);
 
-      // Book move detection: must be early (<= 10 plies / 5 moves), in theory, and sound (cpl <= 25)
+      // Book move detection: up to 20 plies when matching openings theory and sound
       const currentSanPrefix = moves.slice(0, i + 1).map((m) => m.san);
-      const isBook = i < 10 && cpl <= 25 && isOpeningBookMove(currentSanPrefix);
+      const isBook = i < 20 && cpl <= 30 && isOpeningBookMove(currentSanPrefix);
 
       let moveAccuracy = 100;
 
-      if (isBestMove || isForced) {
-        cpl = 0;
+      if (isBestMove || isForced || isBook) {
+        cpl = isBestMove || isForced ? 0 : cpl;
         moveAccuracy = 100;
         winProbAfter = Math.max(winProbBefore, winProbAfter);
       } else {
@@ -121,8 +121,10 @@ export class ReviewPipeline {
       }
 
       const isCapture = move.san.includes('x');
-      const pieceType = move.uci.length >= 2 ? move.san.match(/^[NBRQK]/)?.[0]?.toLowerCase() : 'p';
+      const pieceType = move.san.match(/^[NBRQK]/)?.[0]?.toLowerCase() || 'p';
       const phase = PositionService.getGamePhase(move.fenBefore, move.ply);
+      const isSacrifice =
+        (isBestMove || cpl <= 10) && PositionService.isMaterialSacrifice(move.fenBefore, move.fenAfter, move.uci);
 
       const classificationResult = ClassificationService.classifyMove({
         san: move.san,
@@ -140,6 +142,7 @@ export class ReviewPipeline {
         isCapture,
         pieceType,
         isBook,
+        isSacrifice,
         phase,
       });
 

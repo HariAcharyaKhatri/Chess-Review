@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { GameMetadata } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
+import { sessionManager } from '../analysis/sessionManager';
 import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
@@ -13,6 +14,7 @@ import {
   Trash2,
   ArrowRight,
   Database,
+  Cpu,
 } from 'lucide-react';
 
 export const ImportPage: React.FC = () => {
@@ -20,6 +22,7 @@ export const ImportPage: React.FC = () => {
   const [platform, setPlatform] = useState<'chesscom' | 'lichess' | 'pgn'>('chesscom');
   const [username, setUsername] = useState('');
   const [pgnInput, setPgnInput] = useState('');
+  const [autoAnalyzeSingle, setAutoAnalyzeSingle] = useState(true);
   const [gameLimit, setGameLimit] = useState(30);
   const [isFetching, setIsFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +66,18 @@ export const ImportPage: React.FC = () => {
       await loadGames();
 
       if (fetched.length === 1) {
-        navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}`);
+        if (platform === 'pgn' && autoAnalyzeSingle) {
+          const settings = await storageService.getSettings();
+          const session = await sessionManager.createSession(
+            [fetched[0]],
+            settings,
+            `Review: ${fetched[0].white} vs ${fetched[0].black}`
+          );
+          sessionManager.startSession(session.id);
+          navigate(`/analysis/session/${encodeURIComponent(session.id)}`);
+        } else {
+          navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}`);
+        }
       }
     } catch (err: any) {
       setError(err.message || 'An error occurred during import');
@@ -216,6 +230,17 @@ export const ImportPage: React.FC = () => {
                     <input type="file" accept=".pgn" onChange={handleFileUpload} className="hidden" />
                   </label>
                 </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-300 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoAnalyzeSingle}
+                    onChange={(e) => setAutoAnalyzeSingle(e.target.checked)}
+                    className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                  />
+                  <Cpu className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span>Automatically run Stockfish Game Review for pasted PGN</span>
+                </label>
               </div>
             )}
 
@@ -224,7 +249,13 @@ export const ImportPage: React.FC = () => {
               disabled={isFetching}
               className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/30 transition-all cursor-pointer disabled:opacity-50"
             >
-              {isFetching ? 'Connecting to Server...' : 'Retrieve Games'}
+              {isFetching
+                ? 'Connecting to Server...'
+                : platform === 'pgn'
+                ? autoAnalyzeSingle
+                  ? 'Import & Analyze Game'
+                  : 'Import & Open Review Board'
+                : 'Retrieve Games'}
             </button>
 
             {error && (

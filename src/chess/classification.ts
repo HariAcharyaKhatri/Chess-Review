@@ -61,17 +61,11 @@ export class ClassificationService {
       Boolean(context.uci && bestMove && context.uci.toLowerCase() === bestMove.toLowerCase()) ||
       Boolean(bestMoveSan && san === bestMoveSan);
 
-    // 4. Brilliant move check: sacrifice piece (or decisive quiet move) with strong winning eval
+    // 4. Brilliant move check: tactical piece sacrifice that maintains/wins a strong position
     if (
-      isEngineFirstChoice &&
-      (context.isSacrifice ||
-        (context.pieceType &&
-          ['q', 'r', 'b', 'n'].includes(context.pieceType) &&
-          !context.isCapture &&
-          winProbAfter >= 75 &&
-          centipawnLoss <= 5 &&
-          evalBefore.type === 'cp' &&
-          evalAfter.type === 'cp'))
+      (isEngineFirstChoice || centipawnLoss <= 10) &&
+      (context.isSacrifice &&
+        (winProbAfter >= 60 || (evalAfter.type === 'mate' && evalAfter.value > 0)))
     ) {
       return {
         classification: 'brilliant',
@@ -79,15 +73,17 @@ export class ClassificationService {
       };
     }
 
-    // 5. Great move check: the only good continuation in a sharp or contested position
+    // 5. Great move check: critical turning-point or sharp tactical find
     if (
-      isEngineFirstChoice &&
+      (isEngineFirstChoice || centipawnLoss <= 8) &&
       (context.isOnlyMove ||
-        (context.legalMoveCount >= 3 && winProbBefore <= 35 && winProbAfter >= 50 && centipawnLoss <= 5))
+        (context.legalMoveCount >= 3 &&
+          ((winProbBefore <= 38 && winProbAfter >= 50) || winProbAfter - winProbBefore >= 12) &&
+          centipawnLoss <= 8))
     ) {
       return {
         classification: 'great',
-        commentary: `Great move! The critical continuation in this position that turns the tables (${san}).`,
+        commentary: `Great move! The critical continuation in this position (${san}).`,
       };
     }
 
