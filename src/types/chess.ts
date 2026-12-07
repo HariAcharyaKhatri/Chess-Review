@@ -42,6 +42,15 @@ export interface EngineScore {
   value: number; // centipawns or moves to mate (positive = white advantage)
 }
 
+export interface EngineLine {
+  multipv: number;
+  depth: number;
+  score: EngineScore;
+  pv: string[];
+  pvSan?: string[];
+  bestMove: string;
+}
+
 export interface PositionEvaluation {
   score: EngineScore;
   depth: number;
@@ -50,6 +59,7 @@ export interface PositionEvaluation {
   bestMoveSan?: string;
   pv: string[]; // Principal variation UCI moves
   pvSan?: string[];
+  topLines?: EngineLine[];
   nodes?: number;
   nps?: number;
   timeMs?: number;
@@ -67,6 +77,7 @@ export interface EngineTelemetry {
   timeMs: number;
   pv: string[];
   pvSan?: string[];
+  topLines?: EngineLine[];
   bestMove?: string;
   currmove?: string;
   currmovenumber?: number;

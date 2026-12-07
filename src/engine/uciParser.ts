@@ -1,5 +1,9 @@
 import { EngineScore, PositionEvaluation, EngineTelemetry } from '../types/chess';
 
+export interface ParsedInfoResult extends Partial<PositionEvaluation> {
+  multipv?: number;
+}
+
 export class UciParser {
   /**
    * Formats an EngineScore into human-readable score string (e.g. "+1.42", "-0.80", "M3", "-M1").
@@ -16,11 +20,12 @@ export class UciParser {
   /**
    * Parses an `info ...` line from Stockfish and extracts complete telemetry.
    */
-  static parseInfoLine(line: string): Partial<PositionEvaluation> | null {
+  static parseInfoLine(line: string): ParsedInfoResult | null {
     if (!line.startsWith('info ')) return null;
 
     const tokens = line.split(' ');
     let depth = 0;
+    let multipv = 1;
     let seldepth: number | undefined;
     let score: EngineScore | null = null;
     let nodes: number | undefined;
@@ -37,6 +42,9 @@ export class UciParser {
       const token = tokens[i];
       if (token === 'depth') {
         depth = parseInt(tokens[i + 1], 10) || 0;
+        i += 2;
+      } else if (token === 'multipv') {
+        multipv = parseInt(tokens[i + 1], 10) || 1;
         i += 2;
       } else if (token === 'seldepth') {
         seldepth = parseInt(tokens[i + 1], 10) || undefined;
@@ -92,6 +100,7 @@ export class UciParser {
 
     return {
       depth,
+      multipv,
       seldepth,
       score,
       nodes,

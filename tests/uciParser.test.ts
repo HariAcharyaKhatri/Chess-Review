@@ -56,4 +56,13 @@ describe('UciParser', () => {
     const res3 = UciParser.parseBestMove('info depth 10');
     expect(res3).toBeNull();
   });
+
+  it('parses multipv index and skips upperbound/lowerbound aspiration lines', () => {
+    const pv2 = UciParser.parseInfoLine('info depth 14 multipv 2 score cp 18 nodes 1000 nps 50000 time 20 pv d2d4 d7d5');
+    expect(pv2?.multipv).toBe(2);
+    expect(pv2?.bestMove).toBe('d2d4');
+
+    const bound = UciParser.parseInfoLine('info depth 14 multipv 1 score cp 90 lowerbound pv e2e4');
+    expect(bound).toBeNull();
+  });
 });

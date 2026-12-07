@@ -51,9 +51,9 @@ export const EvaluationBar: React.FC<EvaluationBarProps> = ({
   }
 
   return (
-    <div className={`relative w-8 sm:w-10 h-full min-h-[380px] max-h-[560px] rounded-lg overflow-hidden bg-slate-900 border border-slate-800 shadow-lg flex flex-col justify-end select-none ${className}`}>
+    <div className={`relative w-6 sm:w-8 h-full min-h-0 rounded-lg overflow-hidden bg-slate-900 border border-slate-700/80 shadow-lg flex flex-col justify-end select-none ${className}`}>
       {/* Top Black section */}
-      <div className="absolute top-2 inset-x-0 text-center font-mono text-xs font-bold text-slate-400 z-10 pointer-events-none">
+      <div className="absolute top-1.5 inset-x-0 text-center font-mono text-[10px] sm:text-[11px] font-bold text-slate-300 z-10 pointer-events-none">
         {orientation === 'white' && score.value < 0 && label}
         {orientation === 'black' && score.value > 0 && label}
       </div>
@@ -63,7 +63,7 @@ export const EvaluationBar: React.FC<EvaluationBarProps> = ({
         className="w-full bg-slate-100 transition-all duration-300 ease-out relative"
         style={{ height: `${fillPercent}%` }}
       >
-        <div className="absolute bottom-2 inset-x-0 text-center font-mono text-xs font-bold text-slate-900 z-10 pointer-events-none">
+        <div className="absolute bottom-1.5 inset-x-0 text-center font-mono text-[10px] sm:text-[11px] font-bold text-slate-900 z-10 pointer-events-none">
           {orientation === 'white' && score.value >= 0 && label}
           {orientation === 'black' && score.value <= 0 && label}
         </div>

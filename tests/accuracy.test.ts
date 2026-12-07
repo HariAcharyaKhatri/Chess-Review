@@ -313,4 +313,14 @@ describe('AccuracyService', () => {
     const greekGiftAfter = PositionService.applyMove(greekGiftBefore, 'd3h7')!;
     expect(PositionService.isMaterialSacrifice(greekGiftBefore, greekGiftAfter, 'd3h7')).toBe(true);
   });
+
+  it('computes captured pieces and net material balance accurately', () => {
+    // White is up a rook (Black missing rook on a8)
+    const fen = '1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1';
+    const balance = PositionService.getMaterialBalance(fen);
+    expect(balance.whiteAdvantage).toBe(5);
+    expect(balance.blackAdvantage).toBe(0);
+    expect(balance.capturedByWhite).toEqual(['r']);
+    expect(balance.capturedByBlack).toEqual([]);
+  });
 });

@@ -1,4 +1,4 @@
-import { PositionEvaluation, EngineTelemetry, BenchmarkResult, EngineScore } from '../types/chess';
+import { PositionEvaluation, EngineTelemetry, BenchmarkResult, EngineScore, EngineLine } from '../types/chess';
 import { UciParser } from './uciParser';
 
 export type EngineStatus = 'uninitialized' | 'initializing' | 'ready' | 'evaluating' | 'error';
@@ -6,6 +6,7 @@ export type EngineStatus = 'uninitialized' | 'initializing' | 'ready' | 'evaluat
 export interface EvaluateOptions {
   depth?: number;
   timeLimitMs?: number;
+  multipv?: number;
   onTelemetry?: (telemetry: EngineTelemetry) => void;
   signal?: AbortSignal;
 }
@@ -71,6 +72,8 @@ export class EngineClient {
   private currentReject: ((err: Error) => void) | null = null;
   private currentTelemetryCallback: ((telemetry: EngineTelemetry) => void) | null = null;
   private latestEvaluation: PositionEvaluation | null = null;
+  private latestMultiPvLines = new Map<number, EngineLine>();
+  private currentMultiPv = 1;
   private currentEvaluatingFen: string | null = null;
   private isEvaluating = false;
   private isStopping = false;
@@ -286,35 +289,57 @@ export class EngineClient {
           type: parsed.score.type,
           value: fenTurn === 'b' ? -parsed.score.value : parsed.score.value,
         };
+        const mpv = parsed.multipv || 1;
+        const pvArr = parsed.pv || [];
 
-        this.latestEvaluation = {
-          score: normalizedScore,
+        this.latestMultiPvLines.set(mpv, {
+          multipv: mpv,
           depth: parsed.depth || 1,
-          seldepth: parsed.seldepth,
-          bestMove: parsed.bestMove || (this.latestEvaluation ? this.latestEvaluation.bestMove : ''),
-          pv: parsed.pv || [],
-          nodes: parsed.nodes,
-          nps: parsed.nps,
-          timeMs: parsed.timeMs,
-          currmove: parsed.currmove,
-          currmovenumber: parsed.currmovenumber,
-          hashfull: parsed.hashfull,
-        };
+          score: normalizedScore,
+          pv: pvArr,
+          bestMove: parsed.bestMove || pvArr[0] || '',
+        });
 
-        if (this.currentTelemetryCallback) {
-          const telemetry: EngineTelemetry = {
+        const sortedLines = Array.from(this.latestMultiPvLines.values()).sort(
+          (a, b) => a.multipv - b.multipv
+        );
+
+        // Keep primary latestEvaluation strictly tied to MultiPV line 1
+        if (mpv === 1 || !this.latestEvaluation) {
+          this.latestEvaluation = {
+            score: normalizedScore,
             depth: parsed.depth || 1,
             seldepth: parsed.seldepth,
-            score: normalizedScore,
-            nodes: parsed.nodes || 0,
-            nps: parsed.nps || 0,
-            timeMs: parsed.timeMs || 0,
-            pv: parsed.pv || [],
-            bestMove: parsed.bestMove || (parsed.pv && parsed.pv[0]) || '',
+            bestMove: parsed.bestMove || (this.latestEvaluation ? this.latestEvaluation.bestMove : ''),
+            pv: pvArr,
+            topLines: sortedLines,
+            nodes: parsed.nodes,
+            nps: parsed.nps,
+            timeMs: parsed.timeMs,
             currmove: parsed.currmove,
             currmovenumber: parsed.currmovenumber,
             hashfull: parsed.hashfull,
-            rawScoreString: UciParser.formatScore(normalizedScore),
+          };
+        } else if (this.latestEvaluation) {
+          this.latestEvaluation.topLines = sortedLines;
+        }
+
+        if (this.currentTelemetryCallback && this.latestEvaluation) {
+          const primary = this.latestEvaluation;
+          const telemetry: EngineTelemetry = {
+            depth: primary.depth || 1,
+            seldepth: primary.seldepth,
+            score: primary.score,
+            nodes: parsed.nodes ?? primary.nodes ?? 0,
+            nps: parsed.nps ?? primary.nps ?? 0,
+            timeMs: parsed.timeMs ?? primary.timeMs ?? 0,
+            pv: primary.pv || [],
+            topLines: sortedLines,
+            bestMove: primary.bestMove || (primary.pv && primary.pv[0]) || '',
+            currmove: parsed.currmove,
+            currmovenumber: parsed.currmovenumber,
+            hashfull: parsed.hashfull,
+            rawScoreString: UciParser.formatScore(primary.score),
           };
           this.currentTelemetryCallback(telemetry);
         }
@@ -389,6 +414,7 @@ export class EngineClient {
 
     let depth = 12;
     let timeLimitMs = 3000;
+    let multipv = 1;
     let onTelemetry: ((t: EngineTelemetry) => void) | undefined;
     let signal: AbortSignal | undefined;
 
@@ -399,6 +425,7 @@ export class EngineClient {
     } else {
       depth = optionsOrDepth.depth || 12;
       timeLimitMs = optionsOrDepth.timeLimitMs || 3000;
+      multipv = Math.max(1, Math.min(5, optionsOrDepth.multipv || 1));
       onTelemetry = optionsOrDepth.onTelemetry;
       signal = optionsOrDepth.signal;
     }
@@ -416,10 +443,16 @@ export class EngineClient {
       this.isEvaluating = true;
       this.status = 'evaluating';
       this.latestEvaluation = null;
+      this.latestMultiPvLines.clear();
       this.currentEvaluatingFen = fen;
       this.currentResolve = resolve;
       this.currentReject = reject;
       this.currentTelemetryCallback = onTelemetry || null;
+
+      if (multipv !== this.currentMultiPv) {
+        this.currentMultiPv = multipv;
+        this.worker?.postMessage(`setoption name MultiPV value ${multipv}`);
+      }
 
       // Handle abort signal
       let abortHandler: (() => void) | null = null;
@@ -583,6 +616,8 @@ export class EngineClient {
     this.initPromise = null;
     this.isEvaluating = false;
     this.isStopping = false;
+    this.currentMultiPv = 1;
+    this.latestMultiPvLines.clear();
     this.currentResolve = null;
     this.currentReject = null;
     this.currentTelemetryCallback = null;

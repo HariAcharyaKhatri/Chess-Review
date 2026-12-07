@@ -177,7 +177,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   } : null;
 
   return (
-    <div className={`relative aspect-square w-full max-w-[560px] rounded-xl overflow-hidden shadow-2xl border-4 border-slate-800 select-none ${className}`}>
+    <div className={`relative aspect-square w-full h-full rounded-xl overflow-hidden shadow-2xl border-2 sm:border-4 border-slate-800 select-none ${className}`}>
       {/* 8x8 Grid */}
       <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
         {displayedBoard.map((row, r) =>

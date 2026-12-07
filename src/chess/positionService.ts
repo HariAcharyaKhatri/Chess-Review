@@ -292,6 +292,59 @@ export class PositionService {
   }
 
   /**
+   * Computes captured pieces and net material advantage for White and Black from FEN.
+   */
+  static getMaterialBalance(fen: string): {
+    capturedByWhite: string[];
+    capturedByBlack: string[];
+    whiteAdvantage: number;
+    blackAdvantage: number;
+  } {
+    const startCounts: Record<string, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+    const values: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+    const whiteCounts: Record<string, number> = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+    const blackCounts: Record<string, number> = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+
+    try {
+      const chess = new Chess(fen);
+      const board = chess.board();
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const sq = board[r][c];
+          if (sq && sq.type !== 'k') {
+            if (sq.color === 'w') whiteCounts[sq.type]++;
+            else blackCounts[sq.type]++;
+          }
+        }
+      }
+    } catch {
+      return { capturedByWhite: [], capturedByBlack: [], whiteAdvantage: 0, blackAdvantage: 0 };
+    }
+
+    const pieceOrder = ['q', 'r', 'b', 'n', 'p'];
+    const capturedByWhite: string[] = [];
+    const capturedByBlack: string[] = [];
+    let whiteTotal = 0;
+    let blackTotal = 0;
+
+    for (const t of pieceOrder) {
+      whiteTotal += whiteCounts[t] * values[t];
+      blackTotal += blackCounts[t] * values[t];
+      const missingBlack = Math.max(0, startCounts[t] - blackCounts[t]);
+      for (let i = 0; i < missingBlack; i++) capturedByWhite.push(t);
+      const missingWhite = Math.max(0, startCounts[t] - whiteCounts[t]);
+      for (let i = 0; i < missingWhite; i++) capturedByBlack.push(t);
+    }
+
+    return {
+      capturedByWhite,
+      capturedByBlack,
+      whiteAdvantage: Math.max(0, whiteTotal - blackTotal),
+      blackAdvantage: Math.max(0, blackTotal - whiteTotal),
+    };
+  }
+
+  /**
    * Determines game phase (opening, middlegame, endgame) based on ply count and piece density.
    */
   static getGamePhase(fen: string, ply: number): 'opening' | 'middlegame' | 'endgame' {

@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { GameMetadata } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
-import { sessionManager } from '../analysis/sessionManager';
 import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
@@ -67,14 +66,7 @@ export const ImportPage: React.FC = () => {
 
       if (fetched.length === 1) {
         if (platform === 'pgn' && autoAnalyzeSingle) {
-          const settings = await storageService.getSettings();
-          const session = await sessionManager.createSession(
-            [fetched[0]],
-            settings,
-            `Review: ${fetched[0].white} vs ${fetched[0].black}`
-          );
-          sessionManager.startSession(session.id);
-          navigate(`/analysis/session/${encodeURIComponent(session.id)}`);
+          navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}&autoReview=1`);
         } else {
           navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}`);
         }

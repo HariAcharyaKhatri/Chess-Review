@@ -10,7 +10,7 @@ import {
   MoveClassification,
 } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
-import { sessionManager } from '../analysis/sessionManager';
+import { ReviewPipeline } from '../analysis/reviewPipeline';
 import { PgnParser } from '../chess/pgnParser';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
 import { EvaluationBar } from '../components/EvaluationBar/EvaluationBar';
@@ -57,6 +57,8 @@ import {
   Play,
   GitBranch,
   Loader2,
+  Square as StopIcon,
+  Sparkles,
 } from 'lucide-react';
 
 type ReviewTab = 'insight' | 'moves' | 'report' | 'opening' | 'drills';
@@ -82,6 +84,14 @@ interface VariationMove {
   isAnalyzing: boolean;
 }
 
+const CAPTURED_UNICODE: Record<string, string> = {
+  q: '♛',
+  r: '♜',
+  b: '♝',
+  n: '♞',
+  p: '♟',
+};
+
 export const ReviewPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -96,12 +106,24 @@ export const ReviewPage: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFenCopied, setIsFenCopied] = useState(false);
 
+  // In-page Full Game Review runner (Chess.com / Chessis style)
+  const [reviewDepth, setReviewDepth] = useState<number>(12);
+  const [isRunningFullReview, setIsRunningFullReview] = useState<boolean>(false);
+  const [fullReviewProgress, setFullReviewProgress] = useState<{
+    ply: number;
+    total: number;
+    san: string;
+    score?: string;
+  } | null>(null);
+  const [fullReviewError, setFullReviewError] = useState<string | null>(null);
+  const fullReviewAbortRef = useRef<AbortController | null>(null);
+
   // Interactive Variation / "What-If" Explore Mode
   const [branchBasePly, setBranchBasePly] = useState<number | null>(null);
   const [variationMoves, setVariationMoves] = useState<VariationMove[]>([]);
   const [variationIndex, setVariationIndex] = useState<number>(-1);
 
-  // Live Stockfish Analysis Engine state
+  // Live Stockfish Multi-PV Analysis Engine state
   const [liveEngineEnabled, setLiveEngineEnabled] = useState<boolean>(false);
   const [isLiveSearching, setIsLiveSearching] = useState<boolean>(false);
   const [liveTelemetry, setLiveTelemetry] = useState<EngineTelemetry | null>(null);
@@ -110,8 +132,9 @@ export const ReviewPage: React.FC = () => {
   const liveEvalCacheRef = useRef<Map<string, PositionEvaluation>>(new Map());
   const liveAbortRef = useRef<AbortController | null>(null);
   const searchGenRef = useRef<number>(0);
+  const autoReviewTriggeredRef = useRef<string | null>(null);
 
-  // Active tab in review panel: 'insight' | 'moves' | 'report' | 'opening' | 'drills'
+  // Active tab in review panel
   const [activeTab, setActiveTab] = useState<ReviewTab>('insight');
 
   // Modals state
@@ -123,7 +146,6 @@ export const ReviewPage: React.FC = () => {
   const [openingAnalysis, setOpeningAnalysis] = useState<OpeningAnalysisResult | undefined>();
   const [improvementPlan, setImprovementPlan] = useState<PersonalizedImprovementPlan | undefined>();
 
-  // Reset variation state cleanly
   const clearVariation = useCallback(() => {
     setBranchBasePly(null);
     setVariationMoves([]);
@@ -136,19 +158,29 @@ export const ReviewPage: React.FC = () => {
     loadGamesAndSettings();
   }, [searchParams]);
 
-  // Cleanup active live engine search on unmount
+  // Cleanup active searches on unmount
   useEffect(() => {
     return () => {
-      if (liveAbortRef.current) {
-        liveAbortRef.current.abort();
-      }
+      if (liveAbortRef.current) liveAbortRef.current.abort();
+      if (fullReviewAbortRef.current) fullReviewAbortRef.current.abort();
     };
   }, []);
+
+  const seedCacheFromResult = (res?: GameAnalysisResult | null) => {
+    liveEvalCacheRef.current.clear();
+    if (res) {
+      res.moves.forEach((m) => {
+        liveEvalCacheRef.current.set(m.fenBefore, m.evalBefore);
+        liveEvalCacheRef.current.set(m.fenAfter, m.evalAfter);
+      });
+    }
+  };
 
   const loadGamesAndSettings = async () => {
     const loadedGames = await storageService.getAllGames();
     const settings = await storageService.getSettings();
     setBoardTheme(settings.boardTheme || 'green');
+    setReviewDepth(settings.depth || 12);
     setGames(loadedGames);
 
     const paramGameId = searchParams.get('gameId');
@@ -171,18 +203,9 @@ export const ReviewPage: React.FC = () => {
       setAnalysisResult(res || null);
       setCurrentPly(0);
       clearVariation();
-
-      // Auto-enable live engine if game has not been analyzed yet so pasted PGNs have instant analysis
+      setFullReviewError(null);
       setLiveEngineEnabled(!res);
-
-      // Seed live eval cache from pre-computed analysis
-      liveEvalCacheRef.current.clear();
-      if (res) {
-        res.moves.forEach((m) => {
-          liveEvalCacheRef.current.set(m.fenBefore, m.evalBefore);
-          liveEvalCacheRef.current.set(m.fenAfter, m.evalAfter);
-        });
-      }
+      seedCacheFromResult(res);
 
       if (targetGame.black.toLowerCase().includes('hero')) {
         setOrientation('black');
@@ -191,17 +214,25 @@ export const ReviewPage: React.FC = () => {
       try {
         const parsed = PgnParser.parseGame(targetGame.pgn);
         const sanList = parsed.moves.map((m) => m.san);
-        const opRes = analyzeOpening(sanList);
-        setOpeningAnalysis(opRes);
+        setOpeningAnalysis(analyzeOpening(sanList));
       } catch {
-        // ignore
+        setOpeningAnalysis(undefined);
       }
 
       if (res) {
-        const plan = ImprovementService.generatePlan(targetGame, res);
-        setImprovementPlan(plan);
+        setImprovementPlan(ImprovementService.generatePlan(targetGame, res));
       } else {
         setImprovementPlan(undefined);
+        if (
+          searchParams.get('autoReview') === '1' &&
+          autoReviewTriggeredRef.current !== targetGame.id
+        ) {
+          autoReviewTriggeredRef.current = targetGame.id;
+          setSearchParams({ gameId: targetGame.id }, { replace: true });
+          setTimeout(() => {
+            handleRunInPageReview(false, targetGame, settings.depth || 12);
+          }, 50);
+        }
       }
     }
   };
@@ -209,41 +240,34 @@ export const ReviewPage: React.FC = () => {
   const handleSelectGame = async (gameId: string) => {
     const target = games.find((g) => g.id === gameId);
     if (target) {
+      if (fullReviewAbortRef.current) fullReviewAbortRef.current.abort();
+      setIsRunningFullReview(false);
       setActiveGame(target);
       setSearchParams({ gameId });
       const res = await storageService.getAnalysisResult(target.id);
       setAnalysisResult(res || null);
       setCurrentPly(0);
       clearVariation();
+      setFullReviewError(null);
       setLiveEngineEnabled(!res);
-
-      liveEvalCacheRef.current.clear();
-      if (res) {
-        res.moves.forEach((m) => {
-          liveEvalCacheRef.current.set(m.fenBefore, m.evalBefore);
-          liveEvalCacheRef.current.set(m.fenAfter, m.evalAfter);
-        });
-      }
+      seedCacheFromResult(res);
 
       try {
         const parsed = PgnParser.parseGame(target.pgn);
         const sanList = parsed.moves.map((m) => m.san);
-        const opRes = analyzeOpening(sanList);
-        setOpeningAnalysis(opRes);
+        setOpeningAnalysis(analyzeOpening(sanList));
       } catch {
-        // ignore
+        setOpeningAnalysis(undefined);
       }
 
       if (res) {
-        const plan = ImprovementService.generatePlan(target, res);
-        setImprovementPlan(plan);
+        setImprovementPlan(ImprovementService.generatePlan(target, res));
       } else {
         setImprovementPlan(undefined);
       }
     }
   };
 
-  // Parsed mainline fallback moves (works even before Stockfish full-game review is run)
   const parsedMainlineMoves = useMemo(() => {
     if (!activeGame) return [];
     try {
@@ -257,7 +281,7 @@ export const ReviewPage: React.FC = () => {
   const isExploring = variationIndex >= 0 && variationIndex < variationMoves.length;
   const activeVarMove = isExploring ? variationMoves[variationIndex] : undefined;
 
-  // Reconstruct current FEN, activeMove, lastMove, bestMove, and classification badge
+  // Reconstruct current FEN, activeMove, lastMove, bestMove, and badge
   let currentFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   let activeMove: MoveAnalysis | undefined;
   let lastMove: { from: string; to: string } | undefined;
@@ -333,7 +357,9 @@ export const ReviewPage: React.FC = () => {
     currentScoreForBar = liveTelemetry?.score || cachedEval?.score;
   }
 
-  // Build synthetic MoveAnalysis grade for a custom variation move given evalBefore and evalAfter
+  const materialBalance = useMemo(() => PositionService.getMaterialBalance(currentFen), [currentFen]);
+  const sideToMove = currentFen.split(' ')[1] as 'w' | 'b';
+
   const classifyVariationMove = useCallback(
     (varMove: VariationMove, evalBefore: PositionEvaluation, evalAfter: PositionEvaluation): VariationMove => {
       const gameStatus = PositionService.getGameStatus(varMove.fenAfter);
@@ -429,9 +455,9 @@ export const ReviewPage: React.FC = () => {
     []
   );
 
-  // Live Stockfish Engine evaluation effect (triggers on user move or Live Engine toggle)
+  // Live Multi-PV Stockfish Engine evaluation effect
   useEffect(() => {
-    const shouldRunLive = isExploring || liveEngineEnabled;
+    const shouldRunLive = (isExploring || liveEngineEnabled) && !isRunningFullReview;
     if (!shouldRunLive || !activeGame) {
       if (liveAbortRef.current) {
         liveAbortRef.current.abort();
@@ -451,7 +477,6 @@ export const ReviewPage: React.FC = () => {
     const run = async () => {
       setLiveError(null);
 
-      // Check terminal position (checkmate / stalemate)
       const status = PositionService.getGameStatus(currentFen);
       if (status.isOver) {
         setIsLiveSearching(false);
@@ -481,9 +506,13 @@ export const ReviewPage: React.FC = () => {
         return;
       }
 
-      // If exploring a custom move that already has full classification cached, show cached telemetry quickly
-      if (isExploring && activeVarMove && !activeVarMove.isAnalyzing && activeVarMove.evalAfter) {
+      // Reuse already-computed MultiPV cached result when exploring back/forth
+      if (isExploring && activeVarMove && !activeVarMove.isAnalyzing && activeVarMove.evalAfter?.topLines) {
         const cached = activeVarMove.evalAfter;
+        const enrichedLines = cached.topLines!.map((line) => ({
+          ...line,
+          pvSan: PositionService.pvUciToSan(currentFen, line.pv, 6),
+        }));
         setLiveTelemetry({
           depth: cached.depth,
           score: cached.score,
@@ -492,6 +521,7 @@ export const ReviewPage: React.FC = () => {
           timeMs: cached.timeMs || 0,
           pv: cached.pv || [],
           pvSan: PositionService.pvUciToSan(currentFen, cached.pv || [], 6),
+          topLines: enrichedLines,
           bestMove: cached.bestMove,
           rawScoreString: UciParser.formatScore(cached.score),
         });
@@ -513,6 +543,7 @@ export const ReviewPage: React.FC = () => {
             resolvedEvalBefore = await engineClient.evaluatePosition(activeVarMove.fenBefore, {
               depth: 12,
               timeLimitMs: 1400,
+              multipv: 1,
               signal: abortController.signal,
             });
             if (gen !== searchGenRef.current || abortController.signal.aborted) return;
@@ -520,17 +551,21 @@ export const ReviewPage: React.FC = () => {
           }
         }
 
-        // Check if currentFen is already cached at good depth
         let evalAfter = liveEvalCacheRef.current.get(currentFen);
-        if (!evalAfter || evalAfter.depth < 12) {
+        if (!evalAfter || evalAfter.depth < 12 || !evalAfter.topLines || evalAfter.topLines.length < 2) {
           evalAfter = await engineClient.evaluatePosition(currentFen, {
             depth: 14,
-            timeLimitMs: 2500,
+            timeLimitMs: 2600,
+            multipv: 3,
             signal: abortController.signal,
             onTelemetry: (telemetry) => {
               if (gen !== searchGenRef.current || abortController.signal.aborted) return;
               const pvSan = PositionService.pvUciToSan(currentFen, telemetry.pv, 6);
-              setLiveTelemetry({ ...telemetry, pvSan });
+              const topLines = telemetry.topLines?.map((line) => ({
+                ...line,
+                pvSan: PositionService.pvUciToSan(currentFen, line.pv, 6),
+              }));
+              setLiveTelemetry({ ...telemetry, pvSan, topLines });
             },
           });
           if (gen !== searchGenRef.current || abortController.signal.aborted) return;
@@ -538,6 +573,11 @@ export const ReviewPage: React.FC = () => {
         }
 
         const finalPvSan = PositionService.pvUciToSan(currentFen, evalAfter.pv || [], 6);
+        const finalTopLines = evalAfter.topLines?.map((line) => ({
+          ...line,
+          pvSan: PositionService.pvUciToSan(currentFen, line.pv, 6),
+        }));
+
         setLiveTelemetry({
           depth: evalAfter.depth,
           score: evalAfter.score,
@@ -546,6 +586,7 @@ export const ReviewPage: React.FC = () => {
           timeMs: evalAfter.timeMs || 0,
           pv: evalAfter.pv || [],
           pvSan: finalPvSan,
+          topLines: finalTopLines,
           bestMove: evalAfter.bestMove,
           rawScoreString: UciParser.formatScore(evalAfter.score),
         });
@@ -576,14 +617,16 @@ export const ReviewPage: React.FC = () => {
     currentFen,
     isExploring,
     liveEngineEnabled,
+    isRunningFullReview,
     variationIndex,
     activeGame?.id,
     classifyVariationMove,
   ]);
 
-  // Handle user making a move directly on the chessboard (click or drag-drop)
+  // Handle user making a move directly on the board
   const handleUserMove = useCallback(
     (from: Square, to: Square, promotion?: string) => {
+      if (isRunningFullReview) return;
       const moveRes = PositionService.makeMove(currentFen, from, to, promotion);
       if (!moveRes.valid || !moveRes.newFen || !moveRes.san || !moveRes.uci) return;
 
@@ -598,7 +641,6 @@ export const ReviewPage: React.FC = () => {
       const prefixHistory = isExploring ? variationMoves.slice(0, variationIndex + 1) : [];
       const nextPlyNum = basePly + prefixHistory.length + 1;
 
-      // Look up evalBefore immediately if already known
       let knownEvalBefore: PositionEvaluation | undefined = liveEvalCacheRef.current.get(currentFen);
       if (!knownEvalBefore && !isExploring && analysisResult) {
         if (currentPly === 0 && analysisResult.moves[0]) {
@@ -629,20 +671,112 @@ export const ReviewPage: React.FC = () => {
       setLiveEngineEnabled(true);
       setActiveTab('insight');
     },
-    [currentFen, isExploring, branchBasePly, currentPly, variationMoves, variationIndex, analysisResult, activeVarMove]
+    [
+      isRunningFullReview,
+      currentFen,
+      isExploring,
+      branchBasePly,
+      currentPly,
+      variationMoves,
+      variationIndex,
+      analysisResult,
+      activeVarMove,
+    ]
   );
 
-  // Play Stockfish's top suggested move right on the board
-  const handlePlayBestMove = () => {
-    const targetBestUci = bestMove;
-    if (!targetBestUci || targetBestUci.length < 4) return;
-    const from = targetBestUci.substring(0, 2) as Square;
-    const to = targetBestUci.substring(2, 4) as Square;
-    const promo = targetBestUci.length > 4 ? targetBestUci.substring(4, 5) : undefined;
+  const handlePlayUciMove = (uci?: string) => {
+    if (!uci || uci.length < 4) return;
+    const from = uci.substring(0, 2) as Square;
+    const to = uci.substring(2, 4) as Square;
+    const promo = uci.length > 4 ? uci.substring(4, 5) : undefined;
     handleUserMove(from, to, promo);
   };
 
-  // Unified stepper handler covering both mainline and custom variation
+  // Run full Stockfish Game Review directly inside ReviewPage (Chess.com / Chessis style!)
+  const handleRunInPageReview = async (
+    forceReanalyze: boolean = false,
+    gameOverride?: GameMetadata,
+    depthOverride?: number
+  ) => {
+    const targetGame = gameOverride || activeGame;
+    if (!targetGame || isRunningFullReview) return;
+
+    // Abort live engine search first
+    if (liveAbortRef.current) {
+      liveAbortRef.current.abort();
+      liveAbortRef.current = null;
+    }
+    setLiveEngineEnabled(false);
+    clearVariation();
+    setFullReviewError(null);
+    setIsRunningFullReview(true);
+
+    const abortController = new AbortController();
+    fullReviewAbortRef.current = abortController;
+
+    try {
+      if (forceReanalyze) {
+        await storageService.deleteAnalysisResult(targetGame.id);
+      }
+
+      const settings = await storageService.getSettings();
+      if (engineClient.getStatus() === 'error') {
+        engineClient.destroy();
+      }
+      engineClient.applySettings(settings.threads, settings.hashMb);
+
+      const totalPlies = targetGame.plyCount || parsedMainlineMoves.length || 40;
+      setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish...' });
+
+      const result = await ReviewPipeline.analyzeGame(targetGame, {
+        depth: depthOverride || reviewDepth,
+        movetimeMs: settings.movetimeMs || 2000,
+        signal: abortController.signal,
+        onPositionStart: (ply, total, san) => {
+          setFullReviewProgress((prev) => ({
+            ply,
+            total,
+            san,
+            score: prev?.score,
+          }));
+        },
+        onTelemetry: (t) => {
+          setFullReviewProgress((prev) =>
+            prev ? { ...prev, score: t.rawScoreString } : null
+          );
+        },
+        onProgress: (ply, total) => {
+          setFullReviewProgress((prev) =>
+            prev ? { ...prev, ply, total } : null
+          );
+        },
+      });
+
+      await storageService.saveAnalysisResult(result);
+      setAnalysisResult(result);
+      seedCacheFromResult(result);
+      setImprovementPlan(ImprovementService.generatePlan(targetGame, result));
+      setCurrentPly(result.moves.length > 0 ? 1 : 0);
+      setActiveTab('insight');
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        setFullReviewError(err?.message || 'Stockfish Game Review interrupted');
+      }
+    } finally {
+      setIsRunningFullReview(false);
+      setFullReviewProgress(null);
+      fullReviewAbortRef.current = null;
+    }
+  };
+
+  const handleStopInPageReview = () => {
+    if (fullReviewAbortRef.current) {
+      fullReviewAbortRef.current.abort();
+      engineClient.stop();
+    }
+  };
+
+  // Unified stepper handler
   const displayedCurrentPly =
     isExploring && branchBasePly !== null ? branchBasePly + variationIndex + 1 : currentPly;
   const displayedTotalPlies =
@@ -658,21 +792,17 @@ export const ReviewPage: React.FC = () => {
         return;
       }
       if (targetPly === branchBasePly) {
-        // Step back from variation[0] cleanly onto the branch mainline position
         setVariationIndex(-1);
         setCurrentPly(branchBasePly);
         return;
       }
-      // Stepping earlier than branchBasePly exits variation
       clearVariation();
       setCurrentPly(targetPly);
       return;
     }
-
     setCurrentPly(targetPly);
   };
 
-  // Audio feedback on mainline move navigation
   const prevPlyRef = useRef(currentPly);
   useEffect(() => {
     if (prevPlyRef.current !== currentPly) {
@@ -690,27 +820,6 @@ export const ReviewPage: React.FC = () => {
       }
     }
   }, [currentPly, analysisResult, parsedMainlineMoves, isExploring]);
-
-  const handleRunFullReview = async (forceReanalyze: boolean = false) => {
-    if (!activeGame) return;
-    if (liveAbortRef.current) {
-      liveAbortRef.current.abort();
-    }
-    setLiveEngineEnabled(false);
-
-    if (forceReanalyze) {
-      await storageService.deleteAnalysisResult(activeGame.id);
-    }
-
-    const settings = await storageService.getSettings();
-    const session = await sessionManager.createSession(
-      [activeGame],
-      settings,
-      `Review: ${activeGame.white} vs ${activeGame.black}`
-    );
-    sessionManager.startSession(session.id);
-    navigate(`/analysis/session/${encodeURIComponent(session.id)}`);
-  };
 
   const handleCopyFen = () => {
     navigator.clipboard.writeText(currentFen);
@@ -786,11 +895,67 @@ export const ReviewPage: React.FC = () => {
 
   const mistakesCount = improvementPlan?.practicePositions.length || 0;
 
+  // Determine top & bottom player bar metadata based on board orientation
+  const topColor: 'w' | 'b' = orientation === 'white' ? 'b' : 'w';
+  const bottomColor: 'w' | 'b' = orientation === 'white' ? 'w' : 'b';
+
+  const renderPlayerBar = (color: 'w' | 'b') => {
+    const isWhite = color === 'w';
+    const name = isWhite ? activeGame.white : activeGame.black;
+    const elo = isWhite ? activeGame.whiteElo : activeGame.blackElo;
+    const accuracy = analysisResult
+      ? isWhite
+        ? analysisResult.whiteAccuracy
+        : analysisResult.blackAccuracy
+      : undefined;
+    const captured = isWhite ? materialBalance.capturedByWhite : materialBalance.capturedByBlack;
+    const adv = isWhite ? materialBalance.whiteAdvantage : materialBalance.blackAdvantage;
+    const isTurn = sideToMove === color;
+
+    return (
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/95 border border-slate-800/90 text-xs w-full">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
+              isWhite ? 'bg-slate-100 border-slate-300' : 'bg-slate-800 border-slate-600'
+            }`}
+          >
+            {isTurn && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
+          </span>
+          <span className="font-bold text-slate-100 truncate">{name}</span>
+          {elo && <span className="text-[11px] font-mono text-slate-400 shrink-0">({elo})</span>}
+          {captured.length > 0 && (
+            <span className="hidden sm:inline-flex items-center text-[11px] text-slate-400 tracking-tighter truncate">
+              {captured.slice(0, 8).map((p, idx) => (
+                <span key={idx}>{CAPTURED_UNICODE[p]}</span>
+              ))}
+              {adv > 0 && <span className="ml-1 font-mono font-bold text-emerald-400">+{adv}</span>}
+            </span>
+          )}
+        </div>
+
+        {accuracy !== undefined && (
+          <span
+            className={`px-2 py-0.5 rounded-md font-mono font-extrabold text-[11px] shrink-0 ${
+              accuracy >= 90
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                : accuracy >= 75
+                ? 'bg-teal-500/15 text-teal-300 border border-teal-500/30'
+                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+            }`}
+          >
+            {accuracy}%
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 py-3 lg:py-4 space-y-3 lg:h-[calc(100vh-4.25rem)] lg:flex lg:flex-col lg:overflow-hidden">
-      {/* Top Header & Fast Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-900/95 border border-slate-800 rounded-xl px-3.5 py-2 shadow-md shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 py-2.5 lg:py-3 flex flex-col gap-2.5 min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
+      {/* Compact Game Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/95 border border-slate-800 rounded-xl px-3 py-2 shadow-md shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             onClick={() => navigate('/analysis')}
             className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer shrink-0"
@@ -799,25 +964,28 @@ export const ReviewPage: React.FC = () => {
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 truncate">
+            <h1 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 truncate">
               <span className="truncate">{activeGame.white}</span>
               <span className="text-slate-500 font-normal">vs</span>
               <span className="truncate">{activeGame.black}</span>
-              <span className="text-xs font-mono font-bold text-emerald-400 ml-1">({activeGame.result})</span>
+              <span className="text-[11px] font-mono font-bold text-emerald-400 shrink-0">
+                ({activeGame.result})
+              </span>
             </h1>
             <p className="text-[11px] text-slate-400 truncate hidden sm:block">
-              {openingAnalysis?.opening.name || activeGame.openingName || activeGame.eco || 'Chess Game'} • {activeGame.date}
+              {openingAnalysis?.opening.name || activeGame.openingName || activeGame.eco || 'Chess Game'} •{' '}
+              {activeGame.date}
             </p>
           </div>
         </div>
 
-        {/* Action Controls & Navigation Links */}
+        {/* Fast Actions */}
         <div className="flex items-center gap-1.5 flex-wrap shrink-0">
           {games.length > 1 && (
             <select
               value={activeGame.id}
               onChange={(e) => handleSelectGame(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 font-medium focus:outline-none focus:border-emerald-500 max-w-[140px] sm:max-w-[180px] truncate"
+              className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 font-medium focus:outline-none focus:border-emerald-500 max-w-[130px] sm:max-w-[170px] truncate"
             >
               {games.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -829,37 +997,37 @@ export const ReviewPage: React.FC = () => {
 
           {analysisResult ? (
             <button
-              onClick={() => handleRunFullReview(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+              onClick={() => handleRunInPageReview(true)}
+              disabled={isRunningFullReview}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
               title="Re-analyze this game cleanly with Stockfish"
             >
-              <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+              <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${isRunningFullReview ? 'animate-spin' : ''}`} />
               <span className="hidden md:inline">Re-analyze</span>
             </button>
           ) : (
             <button
-              onClick={() => handleRunFullReview(false)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer shadow-sm"
-              title="Analyze full game with Stockfish"
+              onClick={() => handleRunInPageReview(false)}
+              disabled={isRunningFullReview}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer shadow-sm disabled:opacity-50"
+              title="Analyze full game right here with Stockfish"
             >
-              <Cpu className="h-3.5 w-3.5" />
-              <span>Run Game Review</span>
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{isRunningFullReview ? 'Analyzing...' : 'Game Review'}</span>
             </button>
           )}
 
           <Link
             to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-colors"
-            title="View dedicated full game report"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold transition-colors"
           >
             <Award className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Full Report</span>
+            <span className="hidden sm:inline">Report</span>
           </Link>
 
           <Link
             to={`/drills?gameId=${encodeURIComponent(activeGame.id)}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold transition-colors"
-            title="Practice mistakes in dedicated drill trainer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/35 text-rose-300 text-xs font-bold transition-colors"
           >
             <Target className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Drills ({mistakesCount})</span>
@@ -884,113 +1052,26 @@ export const ReviewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Review Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch flex-1 min-h-0">
-        {/* Left Column: Board + Eval Bar + Live Engine Strip + Navigation Controls + Graph */}
-        <div className="lg:col-span-7 flex flex-col items-center justify-between gap-2 min-h-0">
-          {/* Interactive Board Utility Bar */}
-          <div className="w-full max-w-[500px] flex items-center justify-between text-xs px-2.5 py-1.5 bg-slate-900/90 border border-slate-800 rounded-xl shrink-0">
-            <div className="flex items-center gap-1.5">
-              {/* Flip */}
-              <button
-                onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
-                className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
-                title="Flip Board Orientation"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span className="text-[11px]">Flip</span>
-              </button>
-
-              {/* Toggle Arrows */}
-              <button
-                onClick={() => setShowArrows((v) => !v)}
-                className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
-                  showArrows ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-950 text-slate-500'
-                }`}
-                title="Toggle Stockfish Best Move & Mistake Arrows"
-              >
-                {showArrows ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                <span className="text-[11px] hidden sm:inline">Arrows</span>
-              </button>
-
-              {/* Live Engine Toggle */}
-              <button
-                onClick={() => setLiveEngineEnabled((v) => !v)}
-                className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
-                  liveEngineEnabled || isExploring
-                    ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40'
-                    : 'bg-slate-950 text-slate-400 hover:text-white'
-                }`}
-                title="Toggle live Stockfish evaluation for current position & custom moves"
-              >
-                <Cpu className={`h-3 w-3 ${isLiveSearching ? 'animate-pulse text-emerald-400' : ''}`} />
-                <span className="text-[11px] font-semibold">Live Engine</span>
-              </button>
-
-              {/* Sound Toggle */}
-              <button
-                onClick={() => {
-                  const next = !soundEnabled;
-                  setSoundEnabled(next);
-                  soundService.setEnabled(next);
-                }}
-                className={`p-1.5 rounded-lg transition-colors flex items-center cursor-pointer ${
-                  soundEnabled ? 'bg-slate-950 text-emerald-400' : 'bg-slate-950 text-slate-500'
-                }`}
-                title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
-              >
-                {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-              </button>
-
-              {/* Theme Picker */}
-              <select
-                value={boardTheme}
-                onChange={(e) => setBoardTheme(e.target.value as any)}
-                className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-0.5 text-[11px] text-slate-300 cursor-pointer"
-                title="Board Visual Theme"
-              >
-                <option value="green">Green</option>
-                <option value="blue">Blue</option>
-                <option value="brown">Brown</option>
-                <option value="slate">Midnight</option>
-              </select>
+      {/* Main 12-Column Responsive Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch flex-1 min-h-0">
+        {/* LEFT COLUMN: Chessboard Studio (Responsive Square sizing with ZERO overlap!) */}
+        <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center justify-center min-h-0">
+          <div className="flex flex-col items-center gap-1.5 w-full max-w-[540px]">
+            {/* Mobile Horizontal Eval Bar */}
+            <div className="w-full sm:hidden">
+              <EvaluationBar score={currentScoreForBar} orientation={orientation} horizontal={true} />
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {/* Copy FEN */}
-              <button
-                onClick={handleCopyFen}
-                className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
-                title="Copy current position FEN to clipboard"
-              >
-                {isFenCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                <span className="text-[11px]">{isFenCopied ? 'Copied!' : 'FEN'}</span>
-              </button>
+            {/* Top Opponent Bar */}
+            {renderPlayerBar(topColor)}
 
-              {/* Export Annotated PGN */}
-              {analysisResult && (
-                <button
-                  onClick={handleExportAnnotatedPgn}
-                  className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-400 hover:text-emerald-300 transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Download Annotated PGN with NAGs & Stockfish evaluations"
-                >
-                  <FileCode className="h-3 w-3" />
-                  <span className="text-[11px] hidden sm:inline">Annotated PGN</span>
-                </button>
-              )}
-            </div>
-          </div>
+            {/* Tightly Coupled [Eval Bar] + [ChessBoard] Unit */}
+            <div className="flex items-stretch justify-center gap-2 w-full">
+              <div className="hidden sm:flex shrink-0">
+                <EvaluationBar score={currentScoreForBar} orientation={orientation} />
+              </div>
 
-          {/* Board Container with Side Eval Bar */}
-          <div className="w-full flex items-stretch justify-center gap-2.5 min-h-0">
-            {/* Vertical Eval Bar (Tablet / PC) */}
-            <div className="hidden sm:flex shrink-0">
-              <EvaluationBar score={currentScoreForBar} orientation={orientation} />
-            </div>
-
-            {/* Interactive Chessboard (Click or Drag any piece to explore lines!) */}
-            <div className="flex-1 flex justify-center items-center min-h-0">
-              <div className="w-full max-w-[460px] max-h-[min(52vh,460px)] aspect-square flex items-center justify-center">
+              <div className="w-[min(86vw,440px)] sm:w-[min(78vw,460px)] lg:w-[min(100%,480px,calc(100vh-310px))] aspect-square shrink-0">
                 <ChessBoard
                   fen={currentFen}
                   orientation={orientation}
@@ -1006,62 +1087,267 @@ export const ReviewPage: React.FC = () => {
                   moveBadge={activeMoveBadge}
                   theme={boardTheme}
                   showBestMoveArrow={showArrows}
-                  interactive={true}
+                  interactive={!isRunningFullReview}
                   onMove={handleUserMove}
                 />
               </div>
             </div>
-          </div>
 
-          {/* Mobile Horizontal Eval Bar */}
-          <div className="w-full sm:hidden">
-            <EvaluationBar
-              score={currentScoreForBar}
-              orientation={orientation}
-              horizontal={true}
-            />
-          </div>
+            {/* Bottom Player Bar */}
+            {renderPlayerBar(bottomColor)}
 
-          {/* Live Engine Line & Variation Explorer Strip */}
-          {(liveEngineEnabled || isExploring || variationMoves.length > 0) && (
-            <div className="w-full max-w-[500px] bg-slate-900/95 border border-indigo-500/30 rounded-xl px-3 py-2 text-xs space-y-1.5 shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+            {/* Compact Board Utility + Navigation Strip */}
+            <div className="w-full space-y-1.5">
+              <div className="flex items-center justify-between text-xs px-2.5 py-1 bg-slate-900/90 border border-slate-800 rounded-xl">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
+                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Flip Board"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span className="text-[11px] hidden sm:inline">Flip</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowArrows((v) => !v)}
+                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
+                      showArrows
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-slate-950 text-slate-500'
+                    }`}
+                    title="Toggle Arrows"
+                  >
+                    {showArrows ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                    <span className="text-[11px] hidden sm:inline">Arrows</span>
+                  </button>
+
+                  <button
+                    onClick={() => setLiveEngineEnabled((v) => !v)}
+                    disabled={isRunningFullReview}
+                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                      liveEngineEnabled || isExploring
+                        ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40'
+                        : 'bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                    title="Toggle Live Multi-Line Stockfish Engine"
+                  >
+                    <Cpu className={`h-3 w-3 ${isLiveSearching ? 'animate-pulse text-emerald-400' : ''}`} />
+                    <span className="text-[11px] font-semibold">Engine</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      const next = !soundEnabled;
+                      setSoundEnabled(next);
+                      soundService.setEnabled(next);
+                    }}
+                    className={`p-1.5 rounded-lg transition-colors flex items-center cursor-pointer ${
+                      soundEnabled ? 'bg-slate-950 text-emerald-400' : 'bg-slate-950 text-slate-500'
+                    }`}
+                    title={soundEnabled ? 'Mute' : 'Unmute'}
+                  >
+                    {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+                  </button>
+
+                  <select
+                    value={boardTheme}
+                    onChange={(e) => setBoardTheme(e.target.value as any)}
+                    className="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+                    title="Board Theme"
+                  >
+                    <option value="green">Green</option>
+                    <option value="blue">Blue</option>
+                    <option value="brown">Brown</option>
+                    <option value="slate">Slate</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={handleCopyFen}
+                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Copy FEN"
+                  >
+                    {isFenCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span className="text-[11px]">{isFenCopied ? 'Copied' : 'FEN'}</span>
+                  </button>
+
+                  {analysisResult && (
+                    <button
+                      onClick={handleExportAnnotatedPgn}
+                      className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-400 transition-colors flex items-center gap-1 cursor-pointer"
+                      title="Export Annotated PGN"
+                    >
+                      <FileCode className="h-3 w-3" />
+                      <span className="text-[11px] hidden sm:inline">PGN+</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <AnalysisControls
+                currentPly={displayedCurrentPly}
+                totalPlies={displayedTotalPlies}
+                onSelectPly={handleControlSelectPly}
+                onFlipBoard={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Chess.com / Chessis / Lichess Analysis Inspector */}
+        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[420px] lg:h-full">
+          {/* In-Page Stockfish Game Review Progress OR Quick Launch Bar */}
+          {isRunningFullReview && fullReviewProgress ? (
+            <div className="bg-emerald-950/50 border-b border-emerald-500/30 px-3.5 py-2.5 space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 text-emerald-400 animate-spin" />
+                  <span className="font-bold text-white">
+                    Reviewing Game ({Math.round((fullReviewProgress.ply / Math.max(1, fullReviewProgress.total)) * 100)}%)
+                  </span>
+                  <span className="font-mono text-[11px] text-emerald-300">
+                    {fullReviewProgress.ply}/{fullReviewProgress.total} • {fullReviewProgress.san}
+                  </span>
+                </div>
+                <button
+                  onClick={handleStopInPageReview}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[11px] font-semibold cursor-pointer"
+                >
+                  <StopIcon className="h-2.5 w-2.5" />
+                  <span>Stop</span>
+                </button>
+              </div>
+              <div className="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.round((fullReviewProgress.ply / Math.max(1, fullReviewProgress.total)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : !analysisResult ? (
+            <div className="bg-gradient-to-r from-emerald-950/60 via-slate-900 to-slate-900 border-b border-emerald-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="space-y-0.5">
+                <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Chess.com-Style Game Review Ready</span>
+                </span>
+                <p className="text-[11px] text-slate-400">
+                  Run Stockfish review for accuracy &amp; move badges, or drag pieces now.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={reviewDepth}
+                  onChange={(e) => setReviewDepth(Number(e.target.value))}
+                  className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono text-slate-200"
+                  title="Stockfish Analysis Depth"
+                >
+                  <option value={10}>Fast (d10)</option>
+                  <option value={12}>Balanced (d12)</option>
+                  <option value={15}>Deep (d15)</option>
+                </select>
+                <button
+                  onClick={() => handleRunInPageReview(false)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow transition-colors cursor-pointer"
+                >
+                  Analyze Game
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {fullReviewError && (
+            <div className="bg-rose-950/40 border-b border-rose-500/30 px-3.5 py-2 text-xs text-rose-300 shrink-0">
+              {fullReviewError}
+            </div>
+          )}
+
+          {/* Live Stockfish Multi-PV Engine Strip (Lichess / Chessis style!) */}
+          {(liveEngineEnabled || isExploring || variationMoves.length > 0) && !isRunningFullReview && (
+            <div className="bg-slate-950/85 border-b border-indigo-500/30 px-3.5 py-2 space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
                   {isLiveSearching ? (
                     <Loader2 className="h-3.5 w-3.5 text-emerald-400 animate-spin shrink-0" />
                   ) : (
                     <Cpu className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                   )}
-                  <span className="font-mono font-bold text-white shrink-0">
-                    {liveTelemetry?.rawScoreString ||
-                      (currentScoreForBar ? UciParser.formatScore(currentScoreForBar) : '0.00')}
+                  <span className="font-bold text-slate-200 text-[11px] uppercase tracking-wider">
+                    Stockfish Live
                   </span>
                   {liveTelemetry && (
-                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                    <span className="text-[11px] font-mono text-slate-400">
                       d{liveTelemetry.depth}
+                      {liveTelemetry.nps > 0 ? ` • ${Math.round(liveTelemetry.nps / 1000)}k n/s` : ''}
                     </span>
                   )}
-                  <span className="font-mono text-[11px] text-emerald-300 truncate">
-                    {liveTelemetry?.pvSan && liveTelemetry.pvSan.length > 0
-                      ? liveTelemetry.pvSan.join(' ')
-                      : isLiveSearching
-                      ? 'Stockfish thinking...'
-                      : liveError || 'Move any piece on the board to analyze'}
-                  </span>
                 </div>
 
-                {bestMove && (
+                <div className="flex items-center gap-1.5">
+                  {bestMove && (
+                    <button
+                      onClick={() => handlePlayUciMove(bestMove)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 font-semibold text-[11px] cursor-pointer"
+                    >
+                      <Play className="h-2.5 w-2.5" />
+                      <span>Play Best</span>
+                    </button>
+                  )}
                   <button
-                    onClick={handlePlayBestMove}
-                    className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 font-semibold text-[11px] cursor-pointer"
-                    title="Play Stockfish's top move on the board"
+                    onClick={() => setLiveEngineEnabled((v) => !v)}
+                    className="text-[11px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 cursor-pointer"
                   >
-                    <Play className="h-2.5 w-2.5" />
-                    <span>Play Best</span>
+                    {liveEngineEnabled ? 'Hide' : 'On'}
                   </button>
-                )}
+                </div>
               </div>
 
+              {/* Multi-PV Top Lines */}
+              {liveTelemetry?.topLines && liveTelemetry.topLines.length > 0 ? (
+                <div className="space-y-1">
+                  {liveTelemetry.topLines.slice(0, 3).map((line, i) => {
+                    const scoreStr = UciParser.formatScore(line.score);
+                    const isPositive = line.score.value >= 0;
+                    const pvTxt =
+                      line.pvSan && line.pvSan.length > 0 ? line.pvSan.join(' ') : line.pv.slice(0, 5).join(' ');
+                    return (
+                      <button
+                        key={line.multipv}
+                        onClick={() => handlePlayUciMove(line.bestMove || line.pv[0])}
+                        className="w-full text-left flex items-center gap-2 px-2 py-1 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-800/80 transition-colors cursor-pointer group"
+                        title="Click to play this engine line on the board"
+                      >
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] w-12 text-center shrink-0 ${
+                            isPositive
+                              ? 'bg-slate-100 text-slate-950'
+                              : 'bg-slate-800 text-slate-200 border border-slate-700'
+                          }`}
+                        >
+                          {scoreStr}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] truncate ${
+                            i === 0 ? 'text-emerald-300 font-semibold' : 'text-slate-300'
+                          } group-hover:text-white`}
+                        >
+                          {pvTxt}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-[11px] font-mono text-slate-400 px-1">
+                  {liveError || (isLiveSearching ? 'Calculating top engine lines...' : 'Make a move on the board to analyze')}
+                </div>
+              )}
+
+              {/* Custom Variation Breadcrumb */}
               {variationMoves.length > 0 && (
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
                   <div className="flex items-center gap-1 overflow-x-auto scrollbar-none min-w-0">
@@ -1074,9 +1360,7 @@ export const ReviewPage: React.FC = () => {
                         }
                       }}
                       className={`px-1.5 py-0.5 rounded text-[11px] font-mono shrink-0 cursor-pointer ${
-                        !isExploring
-                          ? 'bg-slate-700 text-white font-bold'
-                          : 'text-slate-400 hover:text-white'
+                        !isExploring ? 'bg-slate-700 text-white font-bold' : 'text-slate-400 hover:text-white'
                       }`}
                     >
                       Ply {branchBasePly}
@@ -1093,7 +1377,7 @@ export const ReviewPage: React.FC = () => {
                           className={`px-1.5 py-0.5 rounded text-[11px] font-mono shrink-0 inline-flex items-center gap-1 cursor-pointer ${
                             idx === variationIndex
                               ? 'bg-indigo-600/40 border border-indigo-400/50 text-white font-bold'
-                              : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
                           }`}
                         >
                           <span>
@@ -1119,7 +1403,6 @@ export const ReviewPage: React.FC = () => {
                           }
                         }}
                         className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        title="Undo last custom move"
                       >
                         <Undo2 className="h-3 w-3" />
                         <span>Undo</span>
@@ -1128,7 +1411,6 @@ export const ReviewPage: React.FC = () => {
                     <button
                       onClick={clearVariation}
                       className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[10px] font-bold cursor-pointer"
-                      title="Return to original game mainline"
                     >
                       Back to Game
                     </button>
@@ -1138,50 +1420,23 @@ export const ReviewPage: React.FC = () => {
             </div>
           )}
 
-          {/* Navigation Stepper Controls */}
-          <div className="w-full max-w-[500px] shrink-0">
-            <AnalysisControls
-              currentPly={displayedCurrentPly}
-              totalPlies={displayedTotalPlies}
-              onSelectPly={handleControlSelectPly}
-              onFlipBoard={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
-            />
-          </div>
-
-          {/* Mini Advantage Graph (PC / Tablet) */}
-          {analysisResult && (
-            <div className="w-full max-w-[500px] shrink-0 hidden sm:block">
-              <AnalysisGraph
-                moves={analysisResult.moves}
-                currentPly={currentPly}
-                onSelectPly={(ply) => {
-                  clearVariation();
-                  setCurrentPly(ply);
-                }}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Right Column: Tabbed Multi-Page Analysis Workspace */}
-        <div className="lg:col-span-5 flex flex-col bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[380px] lg:h-full">
-          {/* Tab Selection Bar */}
+          {/* Tab Bar */}
           <div className="flex items-center border-b border-slate-800 bg-slate-950/70 p-1 gap-1 text-xs font-semibold shrink-0">
             <button
               onClick={() => setActiveTab('insight')}
-              className={`flex-1 py-2 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === 'insight'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <Lightbulb className="h-3.5 w-3.5" />
-              <span>Insight</span>
+              <span>Review</span>
             </button>
 
             <button
               onClick={() => setActiveTab('moves')}
-              className={`flex-1 py-2 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === 'moves'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1193,7 +1448,7 @@ export const ReviewPage: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('report')}
-              className={`flex-1 py-2 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === 'report'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1205,7 +1460,7 @@ export const ReviewPage: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('opening')}
-              className={`flex-1 py-2 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === 'opening'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1217,7 +1472,7 @@ export const ReviewPage: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('drills')}
-              className={`flex-1 py-2 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 activeTab === 'drills'
                   ? 'bg-slate-800 text-rose-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1229,31 +1484,40 @@ export const ReviewPage: React.FC = () => {
           </div>
 
           {/* Tab Content Panes */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-            {/* TAB 1: INSIGHT (Move commentary & tactical lesson) */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
+            {/* TAB 1: REVIEW / INSIGHT */}
             {activeTab === 'insight' && (
-              <div className="space-y-4">
-                {!analysisResult && !isExploring && (
-                  <div className="bg-emerald-950/30 border border-emerald-500/40 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <span className="text-xs font-bold text-emerald-300 block">
-                        Full Game Review Not Run Yet
+              <div className="space-y-3">
+                {/* Quick Chess.com-style Accuracy Banner when analyzed */}
+                {analysisResult && !isExploring && (
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block">White Accuracy</span>
+                        <span className="text-xs font-semibold text-slate-200 truncate block">
+                          {activeGame.white}
+                        </span>
+                      </div>
+                      <span className="text-lg font-extrabold font-mono text-emerald-400">
+                        {analysisResult.whiteAccuracy}%
                       </span>
-                      <p className="text-[11px] text-slate-300">
-                        Run Stockfish Game Review for complete move classifications &amp; accuracy, or move pieces directly on the board to explore lines live!
-                      </p>
                     </div>
-                    <button
-                      onClick={() => handleRunFullReview(false)}
-                      className="shrink-0 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow transition-colors cursor-pointer"
-                    >
-                      Analyze Full Game
-                    </button>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Black Accuracy</span>
+                        <span className="text-xs font-semibold text-slate-200 truncate block">
+                          {activeGame.black}
+                        </span>
+                      </div>
+                      <span className="text-lg font-extrabold font-mono text-teal-400">
+                        {analysisResult.blackAccuracy}%
+                      </span>
+                    </div>
                   </div>
                 )}
 
                 {isExploring && activeVarMove?.isAnalyzing ? (
-                  <div className="bg-slate-900 border border-indigo-500/30 rounded-xl p-4 shadow-md space-y-2.5">
+                  <div className="bg-slate-950 border border-indigo-500/30 rounded-xl p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
@@ -1268,38 +1532,35 @@ export const ReviewPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-xs text-slate-400">
-                      Computing move classification, accuracy, and engine best responses...
+                      Computing move classification, accuracy, and top engine responses...
                     </p>
                   </div>
                 ) : (
                   <ReviewSummary game={activeGame} activeMove={activeMove} isVariation={isExploring} />
                 )}
 
-                {/* Hint box for interactive play */}
+                {/* Evaluation Advantage Curve inside Review Inspector (no board clipping!) */}
+                {analysisResult && (
+                  <AnalysisGraph
+                    moves={analysisResult.moves}
+                    currentPly={currentPly}
+                    onSelectPly={(ply) => {
+                      clearVariation();
+                      setCurrentPly(ply);
+                    }}
+                    className="!h-24 sm:!h-28"
+                  />
+                )}
+
                 {!isExploring && (
                   <div className="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">
                     <GitBranch className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                     <span>
-                      <strong className="text-slate-200">Tip:</strong> Drag or click any piece on the board (e.g. play <code className="text-emerald-400">d5</code>) to test your own moves with live Stockfish evaluation.
+                      <strong className="text-slate-200">Interactive Analysis:</strong> Drag or click any piece on the board (e.g. play <code className="text-emerald-400">d5</code>) to test variations with Multi-PV Stockfish.
                     </span>
                   </div>
                 )}
 
-                {/* Mobile Advantage Graph when Insight tab is open */}
-                {analysisResult && (
-                  <div className="w-full sm:hidden">
-                    <AnalysisGraph
-                      moves={analysisResult.moves}
-                      currentPly={currentPly}
-                      onSelectPly={(ply) => {
-                        clearVariation();
-                        setCurrentPly(ply);
-                      }}
-                    />
-                  </div>
-                )}
-
-                {/* Quick actions row */}
                 <div className="flex items-center justify-between text-xs pt-1">
                   <button
                     onClick={() => setActiveTab('moves')}
@@ -1321,7 +1582,7 @@ export const ReviewPage: React.FC = () => {
 
             {/* TAB 2: MOVES LIST */}
             {activeTab === 'moves' && (
-              <div className="h-full min-h-[320px]">
+              <div className="h-full min-h-[300px]">
                 {analysisResult ? (
                   <MoveList
                     moves={analysisResult.moves}
@@ -1332,17 +1593,17 @@ export const ReviewPage: React.FC = () => {
                     }}
                   />
                 ) : parsedMainlineMoves.length > 0 ? (
-                  <div className="flex flex-col h-full space-y-3">
-                    <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30 flex items-center justify-between text-xs">
-                      <span className="text-slate-300">Click moves to jump or run full Stockfish review</span>
+                  <div className="flex flex-col h-full space-y-2.5">
+                    <div className="p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 flex items-center justify-between text-xs">
+                      <span className="text-slate-300">Click any move to jump or run Game Review</span>
                       <button
-                        onClick={() => handleRunFullReview(false)}
+                        onClick={() => handleRunInPageReview(false)}
                         className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
                       >
                         Analyze
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 gap-1 overflow-y-auto p-1 bg-slate-950/60 border border-slate-800 rounded-xl">
+                    <div className="grid grid-cols-2 gap-1 overflow-y-auto p-1.5 bg-slate-950/60 border border-slate-800 rounded-xl">
                       {parsedMainlineMoves.map((m) => {
                         const moveNum = Math.floor((m.ply - 1) / 2) + 1;
                         const active = m.ply === currentPly && !isExploring;
@@ -1392,8 +1653,9 @@ export const ReviewPage: React.FC = () => {
 
                     <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <button
-                        onClick={() => handleRunFullReview(true)}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                        onClick={() => handleRunInPageReview(true)}
+                        disabled={isRunningFullReview}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
                         <span>Recalculate Accuracy</span>
@@ -1411,7 +1673,8 @@ export const ReviewPage: React.FC = () => {
                   <div className="text-center py-8 space-y-3">
                     <p className="text-xs text-slate-400">Analysis pending for this game.</p>
                     <button
-                      onClick={() => handleRunFullReview(false)}
+                      onClick={() => handleRunInPageReview(false)}
+                      disabled={isRunningFullReview}
                       className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer"
                     >
                       Analyse with Stockfish WASM
@@ -1447,7 +1710,13 @@ export const ReviewPage: React.FC = () => {
                       <div className="bg-amber-950/20 border border-amber-500/30 p-3 rounded-xl text-xs space-y-1">
                         <span className="font-bold text-amber-300 block">Out of Book Deviation:</span>
                         <p className="text-slate-300">
-                          At ply {openingAnalysis.deviation.ply}, <strong className="text-white">{openingAnalysis.deviation.playedMove}</strong> was played. Mainline book theory recommends <strong className="text-emerald-400">{openingAnalysis.deviation.theoreticalMove}</strong>.
+                          At ply {openingAnalysis.deviation.ply},{' '}
+                          <strong className="text-white">{openingAnalysis.deviation.playedMove}</strong> was
+                          played. Mainline book theory recommends{' '}
+                          <strong className="text-emerald-400">
+                            {openingAnalysis.deviation.theoreticalMove}
+                          </strong>
+                          .
                         </p>
                       </div>
                     ) : (
