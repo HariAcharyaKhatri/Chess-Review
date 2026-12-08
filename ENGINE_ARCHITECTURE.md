@@ -20,7 +20,7 @@ Chess Review replaces legacy Stockfish 10 (`stockfish.js@10.0.2`, classical HCE 
 GitHub Pages serves static files without custom `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers, so `SharedArrayBuffer` multi-threaded WASM is unavailable on standard GitHub Pages origins.
 - Single-threaded Web Worker variants (`stockfish-19-lite-single`, `stockfish-19-single`, `stockfish-19-asm`) run reliably without COOP/COEP.
 - `scripts/sync-worker-assets.mjs` syncs binaries cleanly into `public/engines/` during `predev` and `prebuild` so large binaries stay out of Git history while publishing to `./dist`.
-- Before instantiating a Blob Worker, `EngineClient` performs a minimal streaming byte probe verifying HTTP OK, non-HTML `content-type`, and the 4-byte WebAssembly header (`\0asm`), then aborts immediately so large binaries are never downloaded twice.
+- Before instantiating a Blob Worker, `EngineClient` executes a `fetch(wasmUrl, { method: 'HEAD', cache: 'no-store' })` probe verifying HTTP OK and non-HTML `content-type` (preventing SPA fallback or cache-poisoned `206` responses without downloading multi-megabyte binaries twice).
 - The resolved `.wasm` URL is passed via the Blob Worker URL hash (`blobUrl + '#' + encodeURIComponent(wasmUrl)`), and a `MessageChannel` `progressPort` receives live download speed and byte counts.
 
 ## UCI Options & Search Discipline

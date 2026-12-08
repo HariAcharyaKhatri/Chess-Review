@@ -294,13 +294,13 @@ export class EngineClient {
   }
 
   /**
-   * Validates that a `.wasm` binary exists at `wasmUrl`, is not HTML (SPA 404 fallback),
-   * and begins with the `\0asm` WebAssembly magic bytes using a 4-byte HTTP Range request
-   * (zero stream aborts and zero duplicate downloads).
+   * Validates that a `.wasm` binary exists at `wasmUrl` and is not HTML (SPA 404 fallback)
+   * using an uncached HTTP HEAD request (no body transfer, zero HTTP cache poisoning when servers omit Vary: Range,
+   * and zero cancelled GET stream warnings).
    */
   private async validateWasmAsset(wasmUrl: string): Promise<{ ok: boolean; reason?: string }> {
     try {
-      const resp = await fetch(wasmUrl, { headers: { Range: 'bytes=0-3' } });
+      const resp = await fetch(wasmUrl, { method: 'HEAD', cache: 'no-store' });
       if (!resp.ok) {
         return { ok: false, reason: `HTTP ${resp.status} ${resp.statusText} from ${wasmUrl}` };
       }
@@ -308,29 +308,6 @@ export class EngineClient {
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       if (contentType.includes('text/html')) {
         return { ok: false, reason: `Received text/html instead of application/wasm from ${wasmUrl}` };
-      }
-
-      if (resp.status === 206) {
-        const buf = new Uint8Array(await resp.arrayBuffer());
-        if (buf.length >= 4) {
-          const isWasmMagic =
-            buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d;
-          if (!isWasmMagic) {
-            return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
-          }
-        }
-        return { ok: true };
-      }
-
-      // Server ignored Range header and returned 200; verify magic bytes if small, else close body cleanly
-      const contentLen = parseInt(resp.headers.get('content-length') || '0', 10);
-      if (contentLen > 0 && contentLen < 3 * 1024 * 1024) {
-        const buf = new Uint8Array(await resp.arrayBuffer());
-        if (buf.length >= 4 && !(buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d)) {
-          return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
-        }
-      } else {
-        await resp.body?.cancel?.().catch(() => {});
       }
 
       return { ok: true };
@@ -539,7 +516,7 @@ export class EngineClient {
         const perAttemptTimeout =
           timeoutMs ??
           (runtimeId === 'stockfish-19-single'
-            ? 60000
+            ? 90000
             : runtimeId === 'stockfish-19-asm'
             ? 30000
             : 25000);

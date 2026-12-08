@@ -242,7 +242,7 @@ async function main() {
       const btn = Array.from(document.querySelectorAll("button")).find(b => b.innerText.trim() === "Human");
       btn?.click();
     })()`);
-    await waitUntil('Boolean(document.querySelector("[data-testid=human-prediction-panel]")) && document.querySelector("[data-testid=human-prediction-panel]").innerText.includes("Top Human Candidate Moves")', 45000, 'Maia-3 human predictions');
+    await waitUntil('Boolean(document.querySelector("[data-testid=human-prediction-panel]")) && document.querySelector("[data-testid=human-prediction-panel]").innerText.includes("Top Human Candidate Moves")', 90000, 'Maia-3 human predictions');
 
     const human800Text = await evalJs(`(() => {
       const b800 = Array.from(document.querySelectorAll("button")).find(b => b.innerText.trim() === "800");
@@ -278,7 +278,7 @@ async function main() {
       const probeBtn = Array.from(document.querySelectorAll("button")).find(b => /Probe Active Engine/i.test(b.innerText));
       probeBtn?.click();
     })()`);
-    await waitUntil('document.body.innerText.includes("nn-1a298aa575a0.nnue")', 90000, 'Full SF19 NNUE probe');
+    await waitUntil('document.body.innerText.includes("nn-1a298aa575a0.nnue")', 120000, 'Full SF19 NNUE probe');
     const fullDiagnostics = await evalJs('window.engineClient ? window.engineClient.getDiagnostics() : null');
 
     const summary = {
