@@ -1272,7 +1272,7 @@ export const ReviewPage: React.FC = () => {
 
             {/* Compact Board Utility + Navigation Strip */}
             <div className="w-full space-y-1.5">
-              <div className="flex items-center justify-between text-xs px-2.5 py-1 bg-slate-900/90 border border-slate-800 rounded-xl">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-2 py-1 bg-slate-900/90 border border-slate-800 rounded-xl">
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
