@@ -4,19 +4,57 @@ import { PositionService, BoardSquare } from '../../chess/positionService';
 import { MoveClassification } from '../../types/chess';
 import { Square, Move } from 'chess.js';
 
+export type AnnotationColor = 'green' | 'red' | 'blue' | 'yellow';
+
+export interface ManualArrow {
+  from: string;
+  to: string;
+  color: AnnotationColor;
+}
+
+export interface ManualHighlight {
+  square: string;
+  color: AnnotationColor;
+}
+
 export interface ChessBoardProps {
   fen: string;
   orientation?: 'white' | 'black';
   lastMove?: { from: string; to: string };
   bestMove?: string; // UCI format e.g. "e2e4"
   playedErrorMove?: { from: string; to: string } | string; // UCI format or object
+  theoryMove?: string; // UCI format for Opening Theory recommendation
+  threatMove?: string; // UCI format for threat arrow
   moveBadge?: { square: string; classification: MoveClassification };
   showBestMoveArrow?: boolean;
+  showPlayedErrorArrow?: boolean;
+  showTheoryArrow?: boolean;
+  showThreatArrow?: boolean;
+  manualArrows?: ManualArrow[];
+  manualHighlights?: ManualHighlight[];
+  annotationMode?: boolean;
+  annotationColor?: AnnotationColor;
+  onToggleManualArrow?: (arrow: ManualArrow) => void;
+  onToggleManualHighlight?: (highlight: ManualHighlight) => void;
   theme?: 'green' | 'blue' | 'brown' | 'slate';
   interactive?: boolean;
   onMove?: (from: Square, to: Square, promotion?: string) => void;
   className?: string;
 }
+
+const MANUAL_HEX: Record<AnnotationColor, string> = {
+  green: '#22c55e',
+  red: '#ef4444',
+  blue: '#38bdf8',
+  yellow: '#eab308',
+};
+
+const MANUAL_BG: Record<AnnotationColor, string> = {
+  green: 'bg-emerald-500/45',
+  red: 'bg-rose-500/45',
+  blue: 'bg-sky-500/45',
+  yellow: 'bg-amber-400/45',
+};
 
 const BADGE_STYLES: Record<
   MoveClassification,
@@ -41,8 +79,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   lastMove,
   bestMove,
   playedErrorMove,
+  theoryMove,
+  threatMove,
   moveBadge,
   showBestMoveArrow = true,
+  showPlayedErrorArrow = true,
+  showTheoryArrow = true,
+  showThreatArrow = true,
+  manualArrows = [],
+  manualHighlights = [],
+  annotationMode = false,
+  annotationColor = 'green',
+  onToggleManualArrow,
+  onToggleManualHighlight,
   theme = 'green',
   interactive = false,
   onMove,
@@ -52,12 +101,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [legalMoves, setLegalMoves] = useState<Move[]>([]);
   const [dragSourceSquare, setDragSourceSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square; color: 'w' | 'b' } | null>(null);
+  const [rightDragStart, setRightDragStart] = useState<Square | null>(null);
+  const [annotateSource, setAnnotateSource] = useState<Square | null>(null);
 
   useEffect(() => {
     setSelectedSquare(null);
     setLegalMoves([]);
     setDragSourceSquare(null);
     setPendingPromotion(null);
+    setRightDragStart(null);
+    setAnnotateSource(null);
   }, [fen]);
 
   const boardMatrix = PositionService.getBoard(fen);
@@ -95,9 +148,23 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   };
 
   const handleSquareClick = (squareData: BoardSquare) => {
-    if (!interactive) return;
-
     const sq = squareData.square;
+
+    // Dedicated mobile/touch annotation mode
+    if (annotationMode) {
+      if (!annotateSource) {
+        setAnnotateSource(sq);
+      } else if (annotateSource === sq) {
+        onToggleManualHighlight?.({ square: sq, color: annotationColor });
+        setAnnotateSource(null);
+      } else {
+        onToggleManualArrow?.({ from: annotateSource, to: sq, color: annotationColor });
+        setAnnotateSource(null);
+      }
+      return;
+    }
+
+    if (!interactive) return;
 
     // If already clicked a piece and clicking a legal destination
     if (selectedSquare) {
@@ -114,6 +181,31 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     } else {
       setSelectedSquare(null);
       setLegalMoves([]);
+    }
+  };
+
+  const resolveModifierColor = (e: React.MouseEvent): AnnotationColor => {
+    if (e.shiftKey) return 'red';
+    if (e.ctrlKey || e.metaKey) return 'blue';
+    if (e.altKey) return 'yellow';
+    return annotationColor;
+  };
+
+  const handleSquareMouseDown = (e: React.MouseEvent, sq: Square) => {
+    if (e.button === 2) {
+      setRightDragStart(sq);
+    }
+  };
+
+  const handleSquareMouseUp = (e: React.MouseEvent, sq: Square) => {
+    if (e.button === 2 && rightDragStart) {
+      const color = resolveModifierColor(e);
+      if (rightDragStart === sq) {
+        onToggleManualHighlight?.({ square: sq, color });
+      } else {
+        onToggleManualArrow?.({ from: rightDragStart, to: sq, color });
+      }
+      setRightDragStart(null);
     }
   };
 
@@ -176,19 +268,40 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     to: getSquareCenter(errorMoveUci.substring(2, 4)),
   } : null;
 
+  const theoryArrowCoords = theoryMove && theoryMove.length >= 4 ? {
+    from: getSquareCenter(theoryMove.substring(0, 2)),
+    to: getSquareCenter(theoryMove.substring(2, 4)),
+  } : null;
+
+  const threatArrowCoords = threatMove && threatMove.length >= 4 ? {
+    from: getSquareCenter(threatMove.substring(0, 2)),
+    to: getSquareCenter(threatMove.substring(2, 4)),
+  } : null;
+
+  const hasAnyArrows =
+    (showBestMoveArrow && bestArrowCoords) ||
+    (showPlayedErrorArrow && errorArrowCoords) ||
+    (showTheoryArrow && theoryArrowCoords) ||
+    (showThreatArrow && threatArrowCoords) ||
+    manualArrows.length > 0;
+
   return (
-    <div className={`relative aspect-square w-full h-full rounded-xl overflow-hidden shadow-2xl border-2 sm:border-4 border-slate-800 select-none ${className}`}>
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className={`relative aspect-square w-full h-full rounded-xl overflow-hidden shadow-2xl border-2 sm:border-4 border-slate-800 select-none ${className}`}
+    >
       {/* 8x8 Grid */}
       <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
         {displayedBoard.map((row, r) =>
           row.map((sqData, c) => {
             if (!sqData) return null;
             const isLight = (r + c) % 2 === 0;
-            const isSelected = selectedSquare === sqData.square;
+            const isSelected = selectedSquare === sqData.square || annotateSource === sqData.square;
             const isLastMove = lastMove && (lastMove.from === sqData.square || lastMove.to === sqData.square);
             const isCheckedKing = kingSquare === sqData.square;
             const isLegalDestination = legalMoves.some((m) => m.to === sqData.square);
             const isLegalCapture = isLegalDestination && sqData.piece !== null;
+            const manualHighlight = manualHighlights.find((h) => h.square === sqData.square);
             const squareBadge =
               moveBadge && moveBadge.square === sqData.square
                 ? BADGE_STYLES[moveBadge.classification]
@@ -198,12 +311,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               <div
                 key={sqData.square}
                 onClick={() => handleSquareClick(sqData)}
+                onMouseDown={(e) => handleSquareMouseDown(e, sqData.square)}
+                onMouseUp={(e) => handleSquareMouseUp(e, sqData.square)}
                 onDragOver={(e) => {
                   if (interactive) e.preventDefault();
                 }}
                 onDrop={(e) => handleDrop(e, sqData.square)}
                 className={`relative flex items-center justify-center ${
-                  interactive ? 'cursor-pointer' : ''
+                  interactive || annotationMode ? 'cursor-pointer' : ''
                 } transition-colors ${
                   isLight ? themeColors.light : themeColors.dark
                 } ${
@@ -214,6 +329,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   isCheckedKing ? '!bg-rose-500/80 shadow-inner' : ''
                 }`}
               >
+                {/* Manual Square Highlight Overlay */}
+                {manualHighlight && (
+                  <div className={`absolute inset-0 pointer-events-none z-0 ${MANUAL_BG[manualHighlight.color]}`} />
+                )}
                 {/* Coordinates */}
                 {c === 0 && (
                   <span
@@ -305,39 +424,31 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </div>
       )}
 
-      {/* SVG Arrow Overlay */}
-      {showBestMoveArrow && (bestArrowCoords || errorArrowCoords) && (
+      {/* SVG Arrow Overlay (Automatic + Manual Annotations) */}
+      {hasAnyArrows && (
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-20">
           <defs>
-            {/* Green Marker for Best Move */}
-            <marker
-              id="bestMoveArrowHead"
-              viewBox="0 0 10 10"
-              refX="6"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
+            <marker id="bestMoveArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
             </marker>
-
-            {/* Red / Rose Marker for Blunder / Mistake Move */}
-            <marker
-              id="errorMoveArrowHead"
-              viewBox="0 0 10 10"
-              refX="6"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
+            <marker id="errorMoveArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
             </marker>
+            <marker id="theoryArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#06b6d4" />
+            </marker>
+            <marker id="threatArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+            </marker>
+            {(['green', 'red', 'blue', 'yellow'] as AnnotationColor[]).map((c) => (
+              <marker key={c} id={`manualArrowHead_${c}`} viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill={MANUAL_HEX[c]} />
+              </marker>
+            ))}
           </defs>
 
           {/* Played Error Move Arrow (Red/Rose, Dashed) */}
-          {errorArrowCoords && (
+          {showPlayedErrorArrow && errorArrowCoords && (
             <line
               x1={`${errorArrowCoords.from.x}%`}
               y1={`${errorArrowCoords.from.y}%`}
@@ -352,8 +463,39 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             />
           )}
 
+          {/* Opponent Threat Arrow (Amber) */}
+          {showThreatArrow && threatArrowCoords && (
+            <line
+              x1={`${threatArrowCoords.from.x}%`}
+              y1={`${threatArrowCoords.from.y}%`}
+              x2={`${threatArrowCoords.to.x}%`}
+              y2={`${threatArrowCoords.to.y}%`}
+              stroke="#f59e0b"
+              strokeWidth="4"
+              strokeOpacity="0.8"
+              strokeDasharray="4 4"
+              strokeLinecap="round"
+              markerEnd="url(#threatArrowHead)"
+            />
+          )}
+
+          {/* Opening Recommendation Arrow (Cyan) */}
+          {showTheoryArrow && theoryArrowCoords && (
+            <line
+              x1={`${theoryArrowCoords.from.x}%`}
+              y1={`${theoryArrowCoords.from.y}%`}
+              x2={`${theoryArrowCoords.to.x}%`}
+              y2={`${theoryArrowCoords.to.y}%`}
+              stroke="#06b6d4"
+              strokeWidth="4.5"
+              strokeOpacity="0.85"
+              strokeLinecap="round"
+              markerEnd="url(#theoryArrowHead)"
+            />
+          )}
+
           {/* Engine Best Move Arrow (Emerald Green, Solid) */}
-          {bestArrowCoords && (
+          {showBestMoveArrow && bestArrowCoords && (
             <line
               x1={`${bestArrowCoords.from.x}%`}
               y1={`${bestArrowCoords.from.y}%`}
@@ -366,6 +508,26 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               markerEnd="url(#bestMoveArrowHead)"
             />
           )}
+
+          {/* Manual User-Drawn Arrows */}
+          {manualArrows.map((arr, idx) => {
+            const from = getSquareCenter(arr.from);
+            const to = getSquareCenter(arr.to);
+            return (
+              <line
+                key={`${arr.from}-${arr.to}-${arr.color}-${idx}`}
+                x1={`${from.x}%`}
+                y1={`${from.y}%`}
+                x2={`${to.x}%`}
+                y2={`${to.y}%`}
+                stroke={MANUAL_HEX[arr.color]}
+                strokeWidth="4.5"
+                strokeOpacity="0.85"
+                strokeLinecap="round"
+                markerEnd={`url(#manualArrowHead_${arr.color})`}
+              />
+            );
+          })}
         </svg>
       )}
     </div>

@@ -69,8 +69,8 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Performance</span>
-            <span className="text-xs font-mono font-bold text-emerald-300 flex items-center justify-center gap-1">
+            <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
+            <span className="text-xs font-mono font-bold text-emerald-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
               <Trophy className="h-3 w-3 text-amber-400" />
               <span>~{whitePerf} Elo</span>
             </span>
@@ -90,8 +90,8 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Performance</span>
-            <span className="text-xs font-mono font-bold text-teal-300 flex items-center justify-center gap-1">
+            <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
+            <span className="text-xs font-mono font-bold text-teal-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
               <Trophy className="h-3 w-3 text-amber-400" />
               <span>~{blackPerf} Elo</span>
             </span>
@@ -119,14 +119,16 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
             </div>
 
             {/* Middlegame */}
-            <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
-              <span className="font-semibold text-slate-300 w-24">Middlegame</span>
-              <div className="flex items-center gap-3 font-mono text-xs">
-                <span className="text-emerald-400 font-bold">{result.phaseMetrics.middlegame.whiteAccuracy}%</span>
-                <span className="text-slate-600">vs</span>
-                <span className="text-teal-400 font-bold">{result.phaseMetrics.middlegame.blackAccuracy}%</span>
+            {result.phaseMetrics.middlegame.plies > 0 && (
+              <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
+                <span className="font-semibold text-slate-300 w-24">Middlegame</span>
+                <div className="flex items-center gap-3 font-mono text-xs">
+                  <span className="text-emerald-400 font-bold">{result.phaseMetrics.middlegame.whiteAccuracy}%</span>
+                  <span className="text-slate-600">vs</span>
+                  <span className="text-teal-400 font-bold">{result.phaseMetrics.middlegame.blackAccuracy}%</span>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Endgame */}
             {result.phaseMetrics.endgame.plies > 0 && (

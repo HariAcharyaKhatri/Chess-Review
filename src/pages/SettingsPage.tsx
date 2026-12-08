@@ -187,20 +187,29 @@ export const SettingsPage: React.FC = () => {
                 Engine CPU Threads
               </label>
               <select
-                value={settings.threads || 1}
+                value={typeof SharedArrayBuffer !== 'undefined' ? (settings.threads || 1) : 1}
+                disabled={typeof SharedArrayBuffer === 'undefined'}
                 onChange={(e) =>
                   setSettings({
                     ...settings,
                     threads: parseInt(e.target.value, 10),
                   })
                 }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 disabled:opacity-60"
               >
-                <option value={1}>1 Thread (Standard)</option>
-                <option value={2}>2 Threads (Faster)</option>
-                <option value={4}>4 Threads (High Performance)</option>
-                <option value={8}>8 Threads (Max)</option>
+                <option value={1}>1 Thread (Single-Threaded WASM)</option>
+                {typeof SharedArrayBuffer !== 'undefined' && (
+                  <>
+                    <option value={2}>2 Threads</option>
+                    <option value={4}>4 Threads</option>
+                  </>
+                )}
               </select>
+              {typeof SharedArrayBuffer === 'undefined' && (
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Static hosting runs single-threaded Stockfish WASM (1 thread).
+                </span>
+              )}
             </div>
 
             {/* Hash Size */}
@@ -209,7 +218,7 @@ export const SettingsPage: React.FC = () => {
                 Hash Table Memory (MB)
               </label>
               <select
-                value={settings.hashMb || 32}
+                value={Math.min(64, settings.hashMb || 32)}
                 onChange={(e) =>
                   setSettings({
                     ...settings,
@@ -219,10 +228,8 @@ export const SettingsPage: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
               >
                 <option value={16}>16 MB (Low Memory)</option>
-                <option value={32}>32 MB (Standard)</option>
-                <option value={64}>64 MB (Enhanced)</option>
-                <option value={128}>128 MB (Deep Search)</option>
-                <option value={256}>256 MB (Maximum)</option>
+                <option value={32}>32 MB (Standard WASM)</option>
+                <option value={64}>64 MB (Extended)</option>
               </select>
             </div>
 

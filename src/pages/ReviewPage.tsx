@@ -12,17 +12,16 @@ import {
 import { storageService } from '../storage/indexedDb';
 import { ReviewPipeline } from '../analysis/reviewPipeline';
 import { PgnParser } from '../chess/pgnParser';
-import { ChessBoard } from '../components/ChessBoard/ChessBoard';
+import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
 import { EvaluationBar } from '../components/EvaluationBar/EvaluationBar';
 import { MoveList } from '../components/MoveList/MoveList';
 import { AnalysisGraph } from '../components/AnalysisGraph/AnalysisGraph';
 import { AccuracyCard } from '../components/AccuracyCard/AccuracyCard';
 import { ReviewSummary } from '../components/ReviewSummary/ReviewSummary';
 import { AnalysisControls } from '../components/AnalysisControls/AnalysisControls';
-import { OpeningCoachModal } from '../components/OpeningCoach/OpeningCoachModal';
 import { MistakeTrainerModal } from '../components/MistakeTrainer/MistakeTrainerModal';
 import { ImprovementPlanModal } from '../components/ImprovementPlan/ImprovementPlanModal';
-import { analyzeOpening, OpeningAnalysisResult } from '../chess/openings';
+import { analyzeOpening, getOpeningGuidance, OpeningAnalysisResult } from '../chess/openings';
 import { ImprovementService, PersonalizedImprovementPlan } from '../services/improvementService';
 import { soundService } from '../services/soundService';
 import { PositionService } from '../chess/positionService';
@@ -59,6 +58,11 @@ import {
   Loader2,
   Square as StopIcon,
   Sparkles,
+  Pencil,
+  Eraser,
+  ChevronsLeft,
+  ChevronLeft,
+  ChevronsRight,
 } from 'lucide-react';
 
 type ReviewTab = 'insight' | 'moves' | 'report' | 'opening' | 'drills';
@@ -103,8 +107,27 @@ export const ReviewPage: React.FC = () => {
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
   const [showArrows, setShowArrows] = useState(true);
+  const [showErrorArrow, setShowErrorArrow] = useState(true);
+  const [showTheoryArrow, setShowTheoryArrow] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFenCopied, setIsFenCopied] = useState(false);
+  const [isPgnCopied, setIsPgnCopied] = useState(false);
+
+  // Manual board annotations (per-position storage)
+  const [annotationMode, setAnnotationMode] = useState(false);
+  const [annotationColor, setAnnotationColor] = useState<AnnotationColor>('green');
+  const [manualAnnotations, setManualAnnotations] = useState<
+    Record<string, { arrows: ManualArrow[]; highlights: ManualHighlight[] }>
+  >({});
+
+  // Interactive Opening Theory replay directly on main board
+  const [theoryReplayPly, setTheoryReplayPly] = useState<number | null>(null);
+  const [isTheoryAutoPlaying, setIsTheoryAutoPlaying] = useState(false);
+
+  // Interactive Mistake Drill directly on main board
+  const [activeDrillIndex, setActiveDrillIndex] = useState<number | null>(null);
+  const [drillFen, setDrillFen] = useState<string>('');
+  const [drillFeedback, setDrillFeedback] = useState<{ isCorrect: boolean; text: string } | null>(null);
 
   // In-page Full Game Review runner (Chess.com / Chessis style)
   const [reviewDepth, setReviewDepth] = useState<number>(12);
@@ -138,7 +161,6 @@ export const ReviewPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ReviewTab>('insight');
 
   // Modals state
-  const [isOpeningCoachOpen, setIsOpeningCoachOpen] = useState(false);
   const [isMistakeTrainerOpen, setIsMistakeTrainerOpen] = useState(false);
   const [isImprovementPlanOpen, setIsImprovementPlanOpen] = useState(false);
 
@@ -150,6 +172,10 @@ export const ReviewPage: React.FC = () => {
     setBranchBasePly(null);
     setVariationMoves([]);
     setVariationIndex(-1);
+    setTheoryReplayPly(null);
+    setIsTheoryAutoPlaying(false);
+    setActiveDrillIndex(null);
+    setDrillFeedback(null);
     setLiveTelemetry(null);
     setLiveError(null);
   }, []);
@@ -227,10 +253,15 @@ export const ReviewPage: React.FC = () => {
           searchParams.get('autoReview') === '1' &&
           autoReviewTriggeredRef.current !== targetGame.id
         ) {
+          const depthParam = parseInt(searchParams.get('depth') || '', 10);
+          const targetDepth = Number.isFinite(depthParam) && depthParam >= 6 && depthParam <= 22
+            ? depthParam
+            : settings.depth || 12;
+          setReviewDepth(targetDepth);
           autoReviewTriggeredRef.current = targetGame.id;
           setSearchParams({ gameId: targetGame.id }, { replace: true });
           setTimeout(() => {
-            handleRunInPageReview(false, targetGame, settings.depth || 12);
+            handleRunInPageReview(false, targetGame, targetDepth);
           }, 50);
         }
       }
@@ -280,16 +311,60 @@ export const ReviewPage: React.FC = () => {
   const totalMainlinePlies = analysisResult ? analysisResult.moves.length : parsedMainlineMoves.length;
   const isExploring = variationIndex >= 0 && variationIndex < variationMoves.length;
   const activeVarMove = isExploring ? variationMoves[variationIndex] : undefined;
+  const theoryMovesList = useMemo(
+    () => (openingAnalysis ? openingAnalysis.opening.moves.split(' ').filter(Boolean) : []),
+    [openingAnalysis]
+  );
+  const isTheoryMode = theoryReplayPly !== null && theoryMovesList.length > 0;
+  const activeDrill =
+    activeDrillIndex !== null && improvementPlan?.practicePositions[activeDrillIndex]
+      ? improvementPlan.practicePositions[activeDrillIndex]
+      : null;
 
-  // Reconstruct current FEN, activeMove, lastMove, bestMove, and badge
+  // Theory auto-play effect
+  useEffect(() => {
+    if (!isTheoryAutoPlaying || !isTheoryMode) return;
+    const timer = setInterval(() => {
+      setTheoryReplayPly((prev) => {
+        if (prev === null || prev >= theoryMovesList.length) {
+          setIsTheoryAutoPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isTheoryAutoPlaying, isTheoryMode, theoryMovesList.length]);
+
+  // Reconstruct current FEN, activeMove, lastMove, bestMove, theoryMove, and badge
   let currentFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   let activeMove: MoveAnalysis | undefined;
   let lastMove: { from: string; to: string } | undefined;
   let bestMove: string | undefined;
+  let theoryArrowUci: string | undefined;
   let activeMoveBadge: { square: string; classification: MoveClassification } | undefined;
   let currentScoreForBar = undefined as any;
 
-  if (isExploring && activeVarMove) {
+  if (activeDrill) {
+    currentFen = drillFen || activeDrill.fenBefore;
+    bestMove = drillFeedback?.isCorrect ? activeDrill.bestMoveUci : undefined;
+  } else if (isTheoryMode && theoryReplayPly !== null) {
+    const subMoves = theoryMovesList.slice(0, theoryReplayPly);
+    currentFen = PositionService.getFenFromSanMoves(subMoves);
+    if (theoryReplayPly > 0) {
+      const prevFen = PositionService.getFenFromSanMoves(theoryMovesList.slice(0, theoryReplayPly - 1));
+      const uci = PositionService.sanToUci(prevFen, theoryMovesList[theoryReplayPly - 1]);
+      if (uci && uci.length >= 4) {
+        lastMove = { from: uci.substring(0, 2), to: uci.substring(2, 4) };
+      }
+    }
+    if (theoryReplayPly < theoryMovesList.length) {
+      theoryArrowUci = PositionService.sanToUci(currentFen, theoryMovesList[theoryReplayPly]) || undefined;
+    }
+    const cachedEval = liveEvalCacheRef.current.get(currentFen);
+    bestMove = liveTelemetry?.bestMove || cachedEval?.bestMove;
+    currentScoreForBar = liveTelemetry?.score || cachedEval?.score;
+  } else if (isExploring && activeVarMove) {
     currentFen = activeVarMove.fenAfter;
     lastMove = {
       from: activeVarMove.uci.substring(0, 2),
@@ -630,10 +705,42 @@ export const ReviewPage: React.FC = () => {
       const moveRes = PositionService.makeMove(currentFen, from, to, promotion);
       if (!moveRes.valid || !moveRes.newFen || !moveRes.san || !moveRes.uci) return;
 
+      // If practicing a mistake drill on the main board
+      if (activeDrill) {
+        const playedUci = moveRes.uci.toLowerCase();
+        const bestUci = activeDrill.bestMoveUci.toLowerCase();
+        const isCorrect =
+          playedUci === bestUci ||
+          moveRes.san === activeDrill.bestMoveSan ||
+          moveRes.san.replace(/[+#]/g, '') === activeDrill.bestMoveSan.replace(/[+#]/g, '');
+
+        if (isCorrect) {
+          soundService.playSuccess();
+          setDrillFen(moveRes.newFen);
+          setDrillFeedback({
+            isCorrect: true,
+            text: `Correct! ${moveRes.san} is the engine's top move.`,
+          });
+        } else {
+          soundService.playMistake();
+          setDrillFeedback({
+            isCorrect: false,
+            text: `Not quite! You played ${moveRes.san}. Try finding a stronger move.`,
+          });
+        }
+        return;
+      }
+
       if (moveRes.san.includes('x')) {
         soundService.playCapture();
       } else {
         soundService.playMove();
+      }
+
+      // If user moves while previewing theory, exit theory preview cleanly into variation mode
+      if (isTheoryMode) {
+        setTheoryReplayPly(null);
+        setIsTheoryAutoPlaying(false);
       }
 
       const turn = currentFen.split(' ')[1] as 'w' | 'b';
@@ -673,6 +780,8 @@ export const ReviewPage: React.FC = () => {
     },
     [
       isRunningFullReview,
+      activeDrill,
+      isTheoryMode,
       currentFen,
       isExploring,
       branchBasePly,
@@ -683,6 +792,61 @@ export const ReviewPage: React.FC = () => {
       activeVarMove,
     ]
   );
+
+  // Per-position manual arrow & highlight handlers
+  const annotationPosKey = `${currentFen}::${isExploring ? `v${variationIndex}` : isTheoryMode ? `t${theoryReplayPly}` : `m${currentPly}`}`;
+  const currentPosAnnotations = manualAnnotations[annotationPosKey] || { arrows: [], highlights: [] };
+
+  const handleToggleManualArrow = useCallback(
+    (arrow: ManualArrow) => {
+      setManualAnnotations((prev) => {
+        const cur = prev[annotationPosKey] || { arrows: [], highlights: [] };
+        const exists = cur.arrows.some(
+          (a) => a.from === arrow.from && a.to === arrow.to && a.color === arrow.color
+        );
+        const nextArrows = exists
+          ? cur.arrows.filter(
+              (a) => !(a.from === arrow.from && a.to === arrow.to && a.color === arrow.color)
+            )
+          : [...cur.arrows.filter((a) => !(a.from === arrow.from && a.to === arrow.to)), arrow];
+        return { ...prev, [annotationPosKey]: { ...cur, arrows: nextArrows } };
+      });
+    },
+    [annotationPosKey]
+  );
+
+  const handleToggleManualHighlight = useCallback(
+    (highlight: ManualHighlight) => {
+      setManualAnnotations((prev) => {
+        const cur = prev[annotationPosKey] || { arrows: [], highlights: [] };
+        const exists = cur.highlights.some(
+          (h) => h.square === highlight.square && h.color === highlight.color
+        );
+        const nextHighlights = exists
+          ? cur.highlights.filter(
+              (h) => !(h.square === highlight.square && h.color === highlight.color)
+            )
+          : [...cur.highlights.filter((h) => h.square !== highlight.square), highlight];
+        return { ...prev, [annotationPosKey]: { ...cur, highlights: nextHighlights } };
+      });
+    },
+    [annotationPosKey]
+  );
+
+  const handleClearAnnotations = () => {
+    setManualAnnotations((prev) => {
+      const next = { ...prev };
+      delete next[annotationPosKey];
+      return next;
+    });
+  };
+
+  const handleCopyPgn = () => {
+    if (!activeGame) return;
+    navigator.clipboard.writeText(activeGame.pgn);
+    setIsPgnCopied(true);
+    setTimeout(() => setIsPgnCopied(false), 2000);
+  };
 
   const handlePlayUciMove = (uci?: string) => {
     if (!uci || uci.length < 4) return;
@@ -1079,14 +1243,24 @@ export const ReviewPage: React.FC = () => {
                   bestMove={showArrows ? bestMove : undefined}
                   playedErrorMove={
                     showArrows &&
+                    showErrorArrow &&
                     activeMove &&
                     ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
                       ? activeMove.uci
                       : undefined
                   }
+                  theoryMove={showTheoryArrow && isTheoryMode ? theoryArrowUci : undefined}
                   moveBadge={activeMoveBadge}
                   theme={boardTheme}
                   showBestMoveArrow={showArrows}
+                  showPlayedErrorArrow={showArrows && showErrorArrow}
+                  showTheoryArrow={showArrows && showTheoryArrow}
+                  manualArrows={currentPosAnnotations.arrows}
+                  manualHighlights={currentPosAnnotations.highlights}
+                  annotationMode={annotationMode}
+                  annotationColor={annotationColor}
+                  onToggleManualArrow={handleToggleManualArrow}
+                  onToggleManualHighlight={handleToggleManualHighlight}
                   interactive={!isRunningFullReview}
                   onMove={handleUserMove}
                 />
@@ -1116,11 +1290,38 @@ export const ReviewPage: React.FC = () => {
                         ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                         : 'bg-slate-950 text-slate-500'
                     }`}
-                    title="Toggle Arrows"
+                    title="Toggle Best Move Arrows"
                   >
                     {showArrows ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                     <span className="text-[11px] hidden sm:inline">Arrows</span>
                   </button>
+
+                  {showArrows && (
+                    <>
+                      <button
+                        onClick={() => setShowErrorArrow((v) => !v)}
+                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                          showErrorArrow
+                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                            : 'bg-slate-950 text-slate-500 border-slate-800'
+                        }`}
+                        title="Toggle Played Mistake Arrows"
+                      >
+                        Err
+                      </button>
+                      <button
+                        onClick={() => setShowTheoryArrow((v) => !v)}
+                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                          showTheoryArrow
+                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
+                            : 'bg-slate-950 text-slate-500 border-slate-800'
+                        }`}
+                        title="Toggle Opening Theory Arrows"
+                      >
+                        Book
+                      </button>
+                    </>
+                  )}
 
                   <button
                     onClick={() => setLiveEngineEnabled((v) => !v)}
@@ -1164,6 +1365,53 @@ export const ReviewPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1">
+                  {/* Mobile / Quick Manual Annotate Mode */}
+                  <button
+                    onClick={() => setAnnotationMode((v) => !v)}
+                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
+                      annotationMode
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                    title="Annotate Mode (or right-click drag on desktop)"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span className="text-[11px] hidden md:inline">Draw</span>
+                  </button>
+
+                  {annotationMode && (
+                    <div className="flex items-center gap-0.5 bg-slate-950 border border-slate-800 rounded-lg px-1 py-0.5">
+                      {(['green', 'red', 'blue', 'yellow'] as AnnotationColor[]).map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => setAnnotationColor(c)}
+                          className={`w-3 h-3 rounded-full cursor-pointer border ${
+                            annotationColor === c ? 'border-white scale-110' : 'border-transparent opacity-60'
+                          } ${
+                            c === 'green'
+                              ? 'bg-emerald-500'
+                              : c === 'red'
+                              ? 'bg-rose-500'
+                              : c === 'blue'
+                              ? 'bg-sky-500'
+                              : 'bg-amber-400'
+                          }`}
+                          title={`Draw ${c} arrows`}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {(currentPosAnnotations.arrows.length > 0 || currentPosAnnotations.highlights.length > 0) && (
+                    <button
+                      onClick={handleClearAnnotations}
+                      className="p-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-rose-400 transition-colors cursor-pointer"
+                      title="Clear manual arrows & highlights"
+                    >
+                      <Eraser className="h-3 w-3" />
+                    </button>
+                  )}
+
                   <button
                     onClick={handleCopyFen}
                     className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
@@ -1171,6 +1419,15 @@ export const ReviewPage: React.FC = () => {
                   >
                     {isFenCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                     <span className="text-[11px]">{isFenCopied ? 'Copied' : 'FEN'}</span>
+                  </button>
+
+                  <button
+                    onClick={handleCopyPgn}
+                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Copy PGN"
+                  >
+                    {isPgnCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span className="text-[11px] hidden sm:inline">{isPgnCopied ? 'PGN!' : 'PGN'}</span>
                   </button>
 
                   {analysisResult && (
@@ -1684,54 +1941,200 @@ export const ReviewPage: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 4: OPENING THEORY */}
+            {/* TAB 4: INTERACTIVE OPENING THEORY ON MAIN BOARD */}
             {activeTab === 'opening' && (
               <div className="space-y-3.5">
                 {openingAnalysis ? (
                   <>
-                    <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-                      <div className="flex items-center justify-between mb-1">
+                    <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between">
                         <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                           ECO {openingAnalysis.opening.eco}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-500">
+                        <span className="text-[11px] font-mono text-slate-400">
                           {openingAnalysis.matchedPlies} book plies
                         </span>
                       </div>
-                      <h3 className="text-sm font-bold text-white mt-1">
+
+                      <h3 className="text-sm font-bold text-white">
                         {openingAnalysis.opening.name}
                       </h3>
-                      <p className="text-xs font-mono text-slate-400 mt-1 truncate">
-                        {openingAnalysis.opening.moves}
-                      </p>
+
+                      {/* Clickable Theory Moves (updates main chessboard directly!) */}
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {theoryMovesList.map((san, idx) => {
+                          const plyNum = idx + 1;
+                          const moveNum = Math.floor(idx / 2) + 1;
+                          const isWhite = idx % 2 === 0;
+                          const isSelected = isTheoryMode && theoryReplayPly === plyNum;
+                          return (
+                            <button
+                              key={`${plyNum}-${san}`}
+                              onClick={() => {
+                                setActiveDrillIndex(null);
+                                setIsTheoryAutoPlaying(false);
+                                setTheoryReplayPly(plyNum);
+                              }}
+                              className={`px-2 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-cyan-600 text-white font-bold shadow'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800'
+                              }`}
+                            >
+                              {isWhite ? `${moveNum}. ` : ''}
+                              {san}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Inline Theory Replay Controls on Main Board */}
+                      <div className="flex items-center justify-between gap-1 pt-2 border-t border-slate-800/80">
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => {
+                              setIsTheoryAutoPlaying(false);
+                              setTheoryReplayPly(0);
+                            }}
+                            title="Start opening"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronsLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              setIsTheoryAutoPlaying(false);
+                              setTheoryReplayPly((p) => Math.max(0, (p ?? 1) - 1));
+                            }}
+                            title="Previous theory move"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (!isTheoryMode) setTheoryReplayPly(0);
+                              setIsTheoryAutoPlaying((v) => !v);
+                            }}
+                            title="Auto-play theory"
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              isTheoryAutoPlaying
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            }`}
+                          >
+                            {isTheoryAutoPlaying ? 'Pause' : 'Auto-Play'}
+                          </button>
+                          <button
+                            onClick={() => {
+                              setIsTheoryAutoPlaying(false);
+                              setTheoryReplayPly((p) =>
+                                Math.min(theoryMovesList.length, (p ?? 0) + 1)
+                              );
+                            }}
+                            title="Next theory move"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              setIsTheoryAutoPlaying(false);
+                              setTheoryReplayPly(theoryMovesList.length);
+                            }}
+                            title="End opening"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                          >
+                            <ChevronsRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {isTheoryMode && (
+                          <button
+                            onClick={() => {
+                              setTheoryReplayPly(null);
+                              setIsTheoryAutoPlaying(false);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
+                          >
+                            Return to Game
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {openingAnalysis.deviation ? (
                       <div className="bg-amber-950/20 border border-amber-500/30 p-3 rounded-xl text-xs space-y-1">
-                        <span className="font-bold text-amber-300 block">Out of Book Deviation:</span>
+                        <span className="font-bold text-amber-300 block">
+                          Line Branch / Novelty at Ply {openingAnalysis.deviation.ply}:
+                        </span>
                         <p className="text-slate-300">
-                          At ply {openingAnalysis.deviation.ply},{' '}
-                          <strong className="text-white">{openingAnalysis.deviation.playedMove}</strong> was
-                          played. Mainline book theory recommends{' '}
+                          Game played <strong className="text-white">{openingAnalysis.deviation.playedMove}</strong>; one common book mainline is{' '}
                           <strong className="text-emerald-400">
                             {openingAnalysis.deviation.theoreticalMove}
                           </strong>
-                          .
+                          . (Deviating from one database line is not automatically an error.)
                         </p>
                       </div>
                     ) : (
                       <div className="bg-emerald-950/20 border border-emerald-500/30 p-3 rounded-xl text-xs text-emerald-300">
-                        Game moves fully conformed with established opening book theory!
+                        Game moves matched established opening book theory!
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        onClick={() => setIsOpeningCoachOpen(true)}
-                        className="py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer"
-                      >
-                        Replay Opening Line
-                      </button>
+                    {/* Candidate Continuations (clickable to explore on main board) */}
+                    {openingAnalysis.candidateContinuations.length > 0 && (
+                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+                          Book Continuations (Click to Explore)
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {openingAnalysis.candidateContinuations.map((c) => (
+                            <button
+                              key={`${c.eco}-${c.move}`}
+                              onClick={() => {
+                                const uci = PositionService.sanToUci(currentFen, c.move);
+                                if (uci) handlePlayUciMove(uci);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-emerald-600/20 border border-slate-700 hover:border-emerald-500/40 text-xs font-mono text-emerald-300 cursor-pointer"
+                              title={c.openingName}
+                            >
+                              {c.move} <span className="text-[10px] text-slate-500">({c.eco})</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Strategic Plans & Typical Mistakes */}
+                    {(() => {
+                      const guide = getOpeningGuidance(
+                        openingAnalysis.opening.eco,
+                        openingAnalysis.opening.name
+                      );
+                      return (
+                        <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2 text-xs">
+                          <div>
+                            <span className="font-bold text-emerald-400 block mb-1">Strategic Plans</span>
+                            <ul className="list-disc list-inside text-slate-300 space-y-0.5 text-[11px]">
+                              {guide.plans.map((p, idx) => (
+                                <li key={idx}>{p}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <span className="font-bold text-amber-400 block mb-1">Typical Mistakes to Avoid</span>
+                            <ul className="list-disc list-inside text-slate-400 space-y-0.5 text-[11px]">
+                              {guide.typicalMistakes.map((m, idx) => (
+                                <li key={idx}>{m}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex justify-end">
                       <Link
                         to="/openings"
                         className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
@@ -1749,40 +2152,79 @@ export const ReviewPage: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 5: DRILLS & MISTAKE PRACTICE */}
+            {/* TAB 5: DRILLS & MISTAKE PRACTICE ON MAIN BOARD */}
             {activeTab === 'drills' && (
-              <div className="space-y-3.5">
+              <div className="space-y-3">
                 {improvementPlan && improvementPlan.practicePositions.length > 0 ? (
                   <>
-                    <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-rose-400">Game Mistake Replay</span>
-                        <span className="text-xs font-mono text-slate-400">
-                          {improvementPlan.practicePositions.length} positions
-                        </span>
+                    {activeDrill && (
+                      <div className="bg-slate-950 border border-rose-500/40 rounded-xl p-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-rose-300">
+                            Main-Board Drill ({activeDrillIndex! + 1}/{improvementPlan.practicePositions.length})
+                          </span>
+                          <button
+                            onClick={() => {
+                              setActiveDrillIndex(null);
+                              setDrillFeedback(null);
+                            }}
+                            className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            Exit Drill
+                          </button>
+                        </div>
+                        <p className="text-slate-300">
+                          Move {activeDrill.moveNumber} ({activeDrill.playerColor}): Game played{' '}
+                          <strong className="text-rose-400 font-mono">{activeDrill.playedSan}</strong>. Find the best move on the board!
+                        </p>
+                        {drillFeedback && (
+                          <div
+                            className={`p-2 rounded-lg text-xs font-medium ${
+                              drillFeedback.isCorrect
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                            }`}
+                          >
+                            {drillFeedback.text}
+                          </div>
+                        )}
                       </div>
-                      <p className="text-xs text-slate-300">
-                        Practice critical moments where blunders or mistakes occurred to train tactical intuition.
-                      </p>
+                    )}
+
+                    <div className="space-y-1.5">
+                      {improvementPlan.practicePositions.map((pos, idx) => (
+                        <button
+                          key={pos.id}
+                          onClick={() => {
+                            clearVariation();
+                            setActiveDrillIndex(idx);
+                            setDrillFen(pos.fenBefore);
+                            setDrillFeedback(null);
+                          }}
+                          className={`w-full text-left p-2.5 rounded-xl border text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                            activeDrillIndex === idx
+                              ? 'bg-rose-950/30 border-rose-500/50 text-white'
+                              : 'bg-slate-950/70 border-slate-800 hover:bg-slate-800/60 text-slate-300'
+                          }`}
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-rose-400 mr-2">
+                              {pos.moveNumber}{pos.turn === 'w' ? '.' : '...'} {pos.playedSan}
+                            </span>
+                            <span className="text-[11px] text-slate-400 capitalize">({pos.classification})</span>
+                          </div>
+                          <span className="font-mono text-[11px] text-emerald-400">Practice →</span>
+                        </button>
+                      ))}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => setIsMistakeTrainerOpen(true)}
-                        className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
-                      >
-                        <Target className="h-3.5 w-3.5" />
-                        <span>Interactive Replay</span>
-                      </button>
-
-                      <Link
-                        to={`/drills?gameId=${encodeURIComponent(activeGame.id)}`}
-                        className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
-                      >
-                        <Award className="h-3.5 w-3.5 text-amber-400" />
-                        <span>Drills Page</span>
-                      </Link>
-                    </div>
+                    <Link
+                      to={`/drills?gameId=${encodeURIComponent(activeGame.id)}`}
+                      className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <Award className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Open Full Drills Trainer</span>
+                    </Link>
                   </>
                 ) : (
                   <div className="text-center py-8 space-y-2">
@@ -1797,13 +2239,6 @@ export const ReviewPage: React.FC = () => {
       </div>
 
       {/* Interactive Modals */}
-      <OpeningCoachModal
-        isOpen={isOpeningCoachOpen}
-        onClose={() => setIsOpeningCoachOpen(false)}
-        openingAnalysis={openingAnalysis}
-        theme={boardTheme}
-      />
-
       {improvementPlan && (
         <MistakeTrainerModal
           isOpen={isMistakeTrainerOpen}
@@ -1819,7 +2254,11 @@ export const ReviewPage: React.FC = () => {
           onClose={() => setIsImprovementPlanOpen(false)}
           plan={improvementPlan}
           onLaunchMistakeTrainer={() => setIsMistakeTrainerOpen(true)}
-          onLaunchOpeningCoach={() => setIsOpeningCoachOpen(true)}
+          onLaunchOpeningCoach={() => {
+            setIsImprovementPlanOpen(false);
+            setActiveTab('opening');
+            setTheoryReplayPly(0);
+          }}
         />
       )}
     </div>

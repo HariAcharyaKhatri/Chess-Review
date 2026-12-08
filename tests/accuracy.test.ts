@@ -323,4 +323,34 @@ describe('AccuracyService', () => {
     expect(balance.capturedByWhite).toEqual(['r']);
     expect(balance.capturedByBlack).toEqual([]);
   });
+
+  it('guards against NaN, Infinity, negative, >100%, and missing evaluations', () => {
+    expect(AccuracyService.calculateMoveAccuracy(NaN, 50, 0)).toBe(100);
+    expect(AccuracyService.calculateMoveAccuracy(80, Infinity, 0)).toBe(100);
+    expect(AccuracyService.calculateMoveAccuracy(90, 0, 2000)).toBeGreaterThanOrEqual(0);
+    expect(AccuracyService.calculateMoveAccuracy(50, 90, 0)).toBeLessThanOrEqual(100);
+    expect(AccuracyService.centipawnsToWinProb(NaN)).toBe(50);
+
+    const emptyMetrics = AccuracyService.calculateAggregateMetrics([], []);
+    expect(emptyMetrics.accuracy).toBe(0);
+    expect(emptyMetrics.acpl).toBe(0);
+
+    const filteredMetrics = AccuracyService.calculateAggregateMetrics([100, NaN, 80], [0, Infinity, 20]);
+    expect(filteredMetrics.accuracy).toBe(90);
+    expect(filteredMetrics.acpl).toBe(10);
+  });
+
+  it('computes White and Black accuracy independently so blunders by one player do not penalize the other', () => {
+    const whiteAccs = [100, 100, AccuracyService.calculateMoveAccuracy(80, 10, 500)]; // 1 massive White blunder
+    const whiteCpls = [0, 0, 500];
+    const blackAccs = [100, 100, 100]; // Black played all best moves
+    const blackCpls = [0, 0, 0];
+
+    const whiteMetrics = AccuracyService.calculateAggregateMetrics(whiteAccs, whiteCpls);
+    const blackMetrics = AccuracyService.calculateAggregateMetrics(blackAccs, blackCpls);
+
+    expect(whiteMetrics.accuracy).toBeLessThan(75);
+    expect(blackMetrics.accuracy).toBe(100);
+    expect(blackMetrics.acpl).toBe(0);
+  });
 });

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -15,29 +15,69 @@ import { ComparePage } from './pages/ComparePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AboutPage } from './pages/AboutPage';
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, errorMessage: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, errorMessage: error?.message || 'Unexpected application error' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('Application ErrorBoundary caught:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="max-w-lg mx-auto my-20 p-6 rounded-2xl bg-slate-900 border border-rose-500/40 text-center space-y-4">
+          <h2 className="text-lg font-bold text-white">Something went wrong</h2>
+          <p className="text-xs text-rose-300 font-mono">{this.state.errorMessage}</p>
+          <button
+            onClick={() => {
+              this.setState({ hasError: false, errorMessage: '' });
+              window.location.hash = '#/';
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Return to Home
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
   return (
     <HashRouter>
       <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
         <Navbar />
         <main className="flex-1 pb-16 md:pb-0">
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/import" element={<ImportPage />} />
-            <Route path="/analysis" element={<AnalysisPage />} />
-            <Route path="/analysis/session/:sessionId" element={<SessionAnalysisPage />} />
-            <Route path="/review" element={<ReviewPage />} />
-            <Route path="/report" element={<GameReportPage />} />
-            <Route path="/report/:gameId" element={<GameReportPage />} />
-            <Route path="/drills" element={<DrillsPage />} />
-            <Route path="/openings" element={<OpeningsPage />} />
-            <Route path="/player" element={<PlayerPage />} />
-            <Route path="/compare" element={<ComparePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/about" element={<AboutPage />} />
-            <Route path="/guide" element={<AboutPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <AppErrorBoundary>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/import" element={<ImportPage />} />
+              <Route path="/analysis" element={<AnalysisPage />} />
+              <Route path="/analysis/session/:sessionId" element={<SessionAnalysisPage />} />
+              <Route path="/review" element={<ReviewPage />} />
+              <Route path="/report" element={<GameReportPage />} />
+              <Route path="/report/:gameId" element={<GameReportPage />} />
+              <Route path="/drills" element={<DrillsPage />} />
+              <Route path="/openings" element={<OpeningsPage />} />
+              <Route path="/player" element={<PlayerPage />} />
+              <Route path="/compare" element={<ComparePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/guide" element={<AboutPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </AppErrorBoundary>
         </main>
         <MobileBottomNav />
         <footer className="border-t border-slate-800/80 bg-slate-950 py-4 text-center text-xs text-slate-500 hidden md:block">

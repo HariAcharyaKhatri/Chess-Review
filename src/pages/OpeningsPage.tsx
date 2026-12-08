@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { Chess } from 'chess.js';
 import openingsList from '../chess/openingsData.json';
 import { OpeningInfo } from '../chess/openings';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
@@ -93,7 +94,7 @@ export const OpeningsPage: React.FC = () => {
     if (currentPly === 0) return undefined;
     const subMoves = theoryMoves.slice(0, currentPly);
     try {
-      const chess = new (require('chess.js').Chess)();
+      const chess = new Chess();
       let lastM = undefined;
       for (const m of subMoves) {
         lastM = chess.move(m);

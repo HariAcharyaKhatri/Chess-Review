@@ -106,4 +106,13 @@ describe('PgnParser', () => {
     expect(parsed.metadata.id).toContain('Jose_Raul_Capablanca');
     expect(parsed.metadata.id).toContain('Alexander_Alekhine');
   });
+
+  it('imports valid FEN positions and rejects invalid FEN strings', () => {
+    const validFen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const game = PgnParser.fromFen(validFen, 'Test FEN');
+    expect(game.pgn).toContain(`[FEN "${validFen}"]`);
+    expect(game.event).toBe('Test FEN');
+
+    expect(() => PgnParser.fromFen('not-a-valid-fen')).toThrow();
+  });
 });

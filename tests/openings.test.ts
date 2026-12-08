@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lookupOpening, analyzeOpening, getOpeningContinuations } from '../src/chess/openings';
+import { lookupOpening, analyzeOpening, getOpeningContinuations, getOpeningGuidance } from '../src/chess/openings';
 
 describe('Opening Identification & Coach', () => {
   it('correctly identifies Sicilian Defense', () => {
@@ -37,5 +37,11 @@ describe('Opening Identification & Coach', () => {
     expect(continuations.length).toBeGreaterThan(0);
     const moves = continuations.map((c) => c.move);
     expect(moves).toContain('Nf3');
+  });
+
+  it('provides strategic plans and typical mistakes for opening guidance', () => {
+    const guidance = getOpeningGuidance('B90', 'Sicilian Defense: Najdorf Variation');
+    expect(guidance.plans.length).toBeGreaterThan(0);
+    expect(guidance.typicalMistakes.length).toBeGreaterThan(0);
   });
 });

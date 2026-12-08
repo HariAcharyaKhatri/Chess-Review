@@ -69,4 +69,17 @@ describe('UI Components', () => {
     expect(screen.getByTitle('Great')).toBeInTheDocument();
     expect(screen.getByText('!')).toBeInTheDocument();
   });
+
+  it('renders manual analysis arrows and highlights cleanly on ChessBoard', () => {
+    const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const { container } = render(
+      <ChessBoard
+        fen={fen}
+        manualArrows={[{ from: 'e2', to: 'e4', color: 'blue' }]}
+        manualHighlights={[{ square: 'd4', color: 'yellow' }]}
+      />
+    );
+    expect(container.querySelector('line[stroke="#38bdf8"]')).toBeInTheDocument();
+    expect(container.querySelector('.bg-amber-400\\/45')).toBeInTheDocument();
+  });
 });

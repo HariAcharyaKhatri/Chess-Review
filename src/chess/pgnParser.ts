@@ -221,4 +221,36 @@ export class PgnParser {
 
     return results;
   }
+
+  /**
+   * Creates a GameMetadata entry from a valid FEN position for direct Review Studio analysis.
+   */
+  static fromFen(fenText: string, title?: string): GameMetadata {
+    const cleanFen = fenText.trim();
+    const chess = new Chess();
+    try {
+      chess.load(cleanFen);
+    } catch {
+      throw new Error('Invalid FEN string. Please provide a valid Forsyth-Edwards Notation position.');
+    }
+
+    const validFen = chess.fen();
+    const safeId = `fen_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const today = new Date().toISOString().split('T')[0];
+    const pgn = `[Event "${PgnParser.sanitizeHeader(title) || 'Custom FEN Position'}"]\n[Site "Chess Review"]\n[Date "${today}"]\n[White "White"]\n[Black "Black"]\n[Result "*"]\n[SetUp "1"]\n[FEN "${validFen}"]\n\n*`;
+
+    return {
+      id: safeId,
+      platform: 'manual',
+      white: 'White',
+      black: 'Black',
+      result: '*',
+      date: today,
+      event: PgnParser.sanitizeHeader(title) || 'Custom FEN Position',
+      timeClass: 'classical',
+      openingName: 'Custom FEN Position',
+      pgn,
+      plyCount: 0,
+    };
+  }
 }

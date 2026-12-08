@@ -172,3 +172,74 @@ export function getOpeningContinuations(movesSan: string[]): {
   }
   return results.slice(0, 5);
 }
+
+/**
+ * Provides strategic principles and typical mistakes based on ECO code and opening name.
+ */
+export function getOpeningGuidance(eco?: string, name?: string): {
+  plans: string[];
+  typicalMistakes: string[];
+} {
+  const n = (name || '').toLowerCase();
+  const code = (eco || 'A00').toUpperCase();
+
+  if (n.includes('sicilian')) {
+    return {
+      plans: [
+        'Control the d4/d5 central squares and fight for the half-open c-file as Black.',
+        'White typically aims for kingside space, f4/e5 breaks, or opposite-side castling attacks.',
+      ],
+      typicalMistakes: [
+        'Playing ...d5 prematurely before king safety or piece coordination is ready.',
+        'Neglecting dark-square control around d6 and f7.',
+      ],
+    };
+  }
+  if (n.includes('italian') || n.includes('giuoco') || n.includes('ruy lopez') || code.startsWith('C')) {
+    return {
+      plans: [
+        'Build a strong pawn center with c3 and d4 while routing the b1-knight via d2-f1-g3.',
+        'Maintain tension in the center and target the f7/e5 weaknesses.',
+      ],
+      typicalMistakes: [
+        'Allowing early ...Bg4 pins without timely h3 or Be2/Re1 preparation.',
+        'Opening the center before completing kingside castling.',
+      ],
+    };
+  }
+  if (n.includes('queen\'s gambit') || n.includes('slav') || code.startsWith('D')) {
+    return {
+      plans: [
+        'Challenge Black\'s d5 foothold with c4 and Nc3 while contesting the c-file.',
+        'Black aims for timely ...c5 or ...e5 pawn breaks to free the light-squared bishop.',
+      ],
+      typicalMistakes: [
+        'Trying to hold the c4-pawn at all costs with ...b5 when White can undermine with a4.',
+        'Blocking the c-pawn behind Nc6 before challenging the center.',
+      ],
+    };
+  }
+  if (n.includes('indian') || code.startsWith('E') || n.includes('king\'s indian')) {
+    return {
+      plans: [
+        'Fianchetto the bishop on g7/g2 to exert long-diagonal pressure on the center.',
+        'Prepare dynamic pawn breaks (...e5 or ...c5) once minor pieces are mobilized.',
+      ],
+      typicalMistakes: [
+        'Leaving the fianchettoed bishop passive or trading it without compensation.',
+        'Overextending flank pawns before securing the king.',
+      ],
+    };
+  }
+
+  return {
+    plans: [
+      'Prioritize rapid minor-piece development, central control, and early castling.',
+      'Connect rooks toward open or half-open central files.',
+    ],
+    typicalMistakes: [
+      'Moving the same piece repeatedly in the opening without tactical justification.',
+      'Grabbing flank pawns while neglecting king safety.',
+    ],
+  };
+}

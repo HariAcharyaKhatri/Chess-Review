@@ -14,19 +14,38 @@ import {
   ArrowRight,
   Database,
   Cpu,
+  Zap,
+  Sparkles,
+  FileText,
+  Play,
 } from 'lucide-react';
+
+const SAMPLE_PGN = `[Event "Tata Steel Masters"]
+[Site "Wijk aan Zee NED"]
+[Date "2024.01.20"]
+[White "Gukesh, Dommaraju"]
+[Black "Sindarov, Javokhir"]
+[Result "1/2-1/2"]
+[WhiteElo "2725"]
+[BlackElo "2701"]
+[ECO "C50"]
+[Opening "Italian Game: Giuoco Pianissimo"]
+[TimeControl "5400+30"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. O-O d6 6. c3 a6 7. Bb3 Ba7 8. Nbd2 O-O 9. h3 h6 10. Re1 Re8 11. Nf1 Be6 12. Bxe6 Rxe6 13. Ng3 d5 14. Qc2 Qd7 15. b4 Rd8 16. Bb2 dxe4 17. dxe4 Qd3 18. Qb3 Qb5 19. a4 Qb6 20. Qc2 a5 21. b5 Nb8 22. c4 Nbd7 23. Rad1 Ree8 24. Ba3 Qe6 25. Nf5 Bc5 26. Bxc5 Nxc5 27. Rxd8 Rxd8 28. Qc3 Nfd7 29. Qxa5 b6 30. Qa7 Qxc4 31. Qxc7 Re8 32. Nd6 Qe6 33. Nxe8 Qxe8 34. Rd1 1/2-1/2`;
 
 export const ImportPage: React.FC = () => {
   const navigate = useNavigate();
-  const [platform, setPlatform] = useState<'chesscom' | 'lichess' | 'pgn'>('chesscom');
+  const [platform, setPlatform] = useState<'chesscom' | 'lichess' | 'pgn' | 'fen'>('pgn');
   const [username, setUsername] = useState('');
   const [pgnInput, setPgnInput] = useState('');
-  const [autoAnalyzeSingle, setAutoAnalyzeSingle] = useState(true);
+  const [fenInput, setFenInput] = useState('');
   const [gameLimit, setGameLimit] = useState(30);
   const [isFetching, setIsFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [importedGames, setImportedGames] = useState<GameMetadata[]>([]);
+  const [previewGame, setPreviewGame] = useState<GameMetadata | null>(null);
 
   useEffect(() => {
     loadGames();
@@ -34,13 +53,32 @@ export const ImportPage: React.FC = () => {
 
   const loadGames = async () => {
     const games = await storageService.getAllGames();
-    setImportedGames(games.reverse());
+    setImportedGames([...games].reverse());
+  };
+
+  const launchDirectReview = (gameId: string, depth?: number) => {
+    const depthParam = depth ? `&depth=${depth}` : '';
+    navigate(`/review?gameId=${encodeURIComponent(gameId)}&autoReview=1${depthParam}`);
+  };
+
+  const handleLoadSample = () => {
+    setError(null);
+    setPlatform('pgn');
+    setPgnInput(SAMPLE_PGN);
+    try {
+      const parsed = PgnParser.parseGame(SAMPLE_PGN);
+      setPreviewGame(parsed.metadata);
+      setSuccessMessage('Sample GM game loaded. Preview ready below — click Analyse Game to start Stockfish review!');
+    } catch (err: any) {
+      setError(err.message);
+    }
   };
 
   const handleFetch = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccessMessage(null);
+    setPreviewGame(null);
     setIsFetching(true);
 
     try {
@@ -53,6 +91,10 @@ export const ImportPage: React.FC = () => {
         if (!username.trim()) throw new Error('Please enter a Lichess username');
         fetched = await LichessImporter.fetchGames(username, gameLimit);
         if (fetched.length === 0) throw new Error(`No games found for Lichess user "${username}".`);
+      } else if (platform === 'fen') {
+        if (!fenInput.trim()) throw new Error('Please enter a valid FEN position');
+        const meta = PgnParser.fromFen(fenInput);
+        fetched = [meta];
       } else {
         if (!pgnInput.trim()) throw new Error('Please paste or upload valid PGN text');
         const parsed = PgnParser.parseMultiPgn(pgnInput);
@@ -61,15 +103,17 @@ export const ImportPage: React.FC = () => {
       }
 
       await storageService.saveGames(fetched);
-      setSuccessMessage(`Successfully imported ${fetched.length} games!`);
       await loadGames();
 
       if (fetched.length === 1) {
-        if (platform === 'pgn' && autoAnalyzeSingle) {
-          navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}&autoReview=1`);
-        } else {
-          navigate(`/review?gameId=${encodeURIComponent(fetched[0].id)}`);
-        }
+        setPreviewGame(fetched[0]);
+        setSuccessMessage(
+          platform === 'fen'
+            ? 'FEN position validated and saved! Open Review Studio to analyze live.'
+            : 'Game parsed and saved! Preview ready below — choose an analysis mode to start.'
+        );
+      } else {
+        setSuccessMessage(`Successfully imported ${fetched.length} games! Click Analyse on any game in your library.`);
       }
     } catch (err: any) {
       setError(err.message || 'An error occurred during import');
@@ -85,7 +129,9 @@ export const ImportPage: React.FC = () => {
     const reader = new FileReader();
     reader.onload = async (event) => {
       try {
+        setError(null);
         const text = event.target?.result as string;
+        setPgnInput(text);
         const parsed = PgnParser.parseMultiPgn(text);
         if (parsed.length === 0) {
           setError('No valid games found in uploaded PGN file.');
@@ -93,8 +139,11 @@ export const ImportPage: React.FC = () => {
         }
         const games = parsed.map((p) => p.metadata);
         await storageService.saveGames(games);
-        setSuccessMessage(`Successfully imported ${games.length} games from PGN file!`);
         await loadGames();
+        if (games.length === 1) {
+          setPreviewGame(games[0]);
+        }
+        setSuccessMessage(`Successfully imported ${games.length} game(s) from PGN file!`);
       } catch (err: any) {
         setError(err.message || 'Error parsing uploaded PGN');
       }
@@ -105,6 +154,7 @@ export const ImportPage: React.FC = () => {
   const handleClearGames = async () => {
     if (window.confirm('Are you sure you want to delete all saved games?')) {
       await storageService.clearAllGames();
+      setPreviewGame(null);
       await loadGames();
     }
   };
@@ -116,10 +166,10 @@ export const ImportPage: React.FC = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white flex items-center gap-2.5">
             <Database className="h-7 w-7 text-emerald-400" />
-            <span>Import Public Games &amp; PGN</span>
+            <span>Import Games &amp; Positions</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Fetch games directly from public APIs (Chess.com, Lichess) or upload custom PGN files.
+            Paste PGNs, upload .pgn files, load FEN positions, or fetch directly from Chess.com and Lichess.
           </p>
         </div>
 
@@ -138,132 +188,204 @@ export const ImportPage: React.FC = () => {
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Import Form */}
-        <div className="lg:col-span-5 bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
-          <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => { setPlatform('chesscom'); setError(null); }}
-              className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                platform === 'chesscom' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <span>Chess.com</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setPlatform('lichess'); setError(null); }}
-              className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                platform === 'lichess' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <span>Lichess</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setPlatform('pgn'); setError(null); }}
-              className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                platform === 'pgn' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <span>PGN Upload</span>
-            </button>
-          </div>
+        {/* Left: Import Form + Direct Preview */}
+        <div className="lg:col-span-5 space-y-4">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+            <div className="grid grid-cols-4 rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs font-semibold gap-1">
+              {(['pgn', 'fen', 'chesscom', 'lichess'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => {
+                    setPlatform(tab);
+                    setError(null);
+                  }}
+                  className={`py-2 px-1 rounded-lg transition-colors text-center cursor-pointer ${
+                    platform === tab ? 'bg-emerald-600 text-white shadow font-bold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab === 'pgn' ? 'PGN' : tab === 'fen' ? 'FEN' : tab === 'chesscom' ? 'Chess.com' : 'Lichess'}
+                </button>
+              ))}
+            </div>
 
-          <form onSubmit={handleFetch} className="space-y-4">
-            {platform !== 'pgn' ? (
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-400 block mb-1">
-                    {platform === 'chesscom' ? 'Chess.com Username' : 'Lichess Username'}
-                  </label>
+            <form onSubmit={handleFetch} className="space-y-4">
+              {platform === 'chesscom' || platform === 'lichess' ? (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-400 block mb-1">
+                      {platform === 'chesscom' ? 'Chess.com Username' : 'Lichess Username'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Hikaru, MagnusCarlsen"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-400 block mb-1">Game Limit</label>
+                    <select
+                      value={gameLimit}
+                      onChange={(e) => setGameLimit(Number(e.target.value))}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs font-medium focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value={10}>Last 10 Games</option>
+                      <option value={25}>Last 25 Games</option>
+                      <option value={50}>Last 50 Games</option>
+                      <option value={100}>Last 100 Games</option>
+                    </select>
+                  </div>
+                </div>
+              ) : platform === 'fen' ? (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-400 block">Paste FEN Position</label>
                   <input
                     type="text"
-                    required
-                    placeholder="e.g. Hikaru, MagnusCarlsen"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 font-medium"
+                    placeholder="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+                    value={fenInput}
+                    onChange={(e) => setFenInput(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-xs font-mono focus:outline-none focus:border-emerald-500"
                   />
+                  <p className="text-[11px] text-slate-500">
+                    Load any custom board position to explore lines and evaluate moves live with Stockfish.
+                  </p>
                 </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-bold text-slate-400">Paste PGN (Single or Multi-Game)</label>
+                      <button
+                        type="button"
+                        onClick={handleLoadSample}
+                        className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <FileText className="h-3 w-3" />
+                        <span>Load Sample Game</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={5}
+                      placeholder="[White &quot;Player 1&quot;]&#10;[Black &quot;Player 2&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6..."
+                      value={pgnInput}
+                      onChange={(e) => setPgnInput(e.target.value)}
+                      className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-xs font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
 
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>Or upload a .pgn file:</span>
+                    <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors">
+                      <Upload className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Choose File</span>
+                      <input type="file" accept=".pgn" onChange={handleFileUpload} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isFetching}
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/30 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isFetching
+                  ? 'Processing...'
+                  : platform === 'pgn'
+                  ? 'Parse & Preview PGN'
+                  : platform === 'fen'
+                  ? 'Load FEN Position'
+                  : 'Retrieve Games'}
+              </button>
+
+              {error && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {successMessage && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span>{successMessage}</span>
+                </div>
+              )}
+            </form>
+          </div>
+
+          {/* Direct Imported Game Preview & Immediate Analysis Launcher */}
+          {previewGame && (
+            <div className="bg-gradient-to-br from-slate-900 to-emerald-950/30 border border-emerald-500/40 rounded-2xl p-5 shadow-xl space-y-4">
+              <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-400 block mb-1">Game Limit</label>
-                  <select
-                    value={gameLimit}
-                    onChange={(e) => setGameLimit(Number(e.target.value))}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs font-medium focus:outline-none focus:border-emerald-500"
+                  <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-400 block">
+                    Ready for Analysis
+                  </span>
+                  <h3 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                    {previewGame.white}{' '}
+                    {previewGame.whiteElo ? <span className="text-slate-400 font-mono text-xs">({previewGame.whiteElo})</span> : null}{' '}
+                    <span className="text-slate-500 font-normal">vs</span> {previewGame.black}{' '}
+                    {previewGame.blackElo ? <span className="text-slate-400 font-mono text-xs">({previewGame.blackElo})</span> : null}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {previewGame.openingName || previewGame.eco || 'Chess Game'} • Result:{' '}
+                    <strong className="text-emerald-300 font-mono">{previewGame.result}</strong> •{' '}
+                    {Math.ceil((previewGame.plyCount || 0) / 2)} moves
+                    {previewGame.event ? ` • ${previewGame.event}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {previewGame.platform === 'manual' ? (
+                <Link
+                  to={`/review?gameId=${encodeURIComponent(previewGame.id)}`}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <Cpu className="h-4 w-4" />
+                  <span>Open in Review Studio (Live Engine)</span>
+                </Link>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    onClick={() => launchDirectReview(previewGame.id, 12)}
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/40 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <option value={10}>Last 10 Games</option>
-                    <option value={25}>Last 25 Games</option>
-                    <option value={50}>Last 50 Games</option>
-                    <option value={100}>Last 100 Games</option>
-                  </select>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Analyse Game (Standard Depth 12)</span>
+                  </button>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <button
+                      onClick={() => launchDirectReview(previewGame.id, 10)}
+                      className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Quick (d10)</span>
+                    </button>
+                    <button
+                      onClick={() => launchDirectReview(previewGame.id, 15)}
+                      className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>Deep (d15)</span>
+                    </button>
+                    <Link
+                      to={`/review?gameId=${encodeURIComponent(previewGame.id)}`}
+                      className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white font-semibold transition-colors flex items-center justify-center gap-1"
+                    >
+                      <Play className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Open Board</span>
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-400 block mb-1">Paste PGN</label>
-                  <textarea
-                    rows={4}
-                    placeholder="1. e4 e5 2. Nf3 Nc6..."
-                    value={pgnInput}
-                    onChange={(e) => setPgnInput(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-xs font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span>Or upload a .pgn file:</span>
-                  <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors">
-                    <Upload className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Choose File</span>
-                    <input type="file" accept=".pgn" onChange={handleFileUpload} className="hidden" />
-                  </label>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs text-slate-300 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoAnalyzeSingle}
-                    onChange={(e) => setAutoAnalyzeSingle(e.target.checked)}
-                    className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <Cpu className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>Automatically run Stockfish Game Review for pasted PGN</span>
-                </label>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isFetching}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/30 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {isFetching
-                ? 'Connecting to Server...'
-                : platform === 'pgn'
-                ? autoAnalyzeSingle
-                  ? 'Import & Analyze Game'
-                  : 'Import & Open Review Board'
-                : 'Retrieve Games'}
-            </button>
-
-            {error && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {successMessage && (
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span>{successMessage}</span>
-              </div>
-            )}
-          </form>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right: Imported Games Library */}
@@ -277,38 +399,47 @@ export const ImportPage: React.FC = () => {
             </div>
             <Link
               to="/analysis"
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition-colors flex items-center gap-1.5"
             >
-              <span>Batch Analyse</span>
+              <span>Batch Queue</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {importedGames.length > 0 ? (
-            <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
               {importedGames.map((g) => (
                 <div
                   key={g.id}
                   className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-800/40 transition-colors"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-white text-xs">
+                      <span className="font-bold text-white text-xs truncate">
                         {g.white} <span className="text-slate-500 font-normal">vs</span> {g.black}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800">
+                      <span className="font-mono text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 shrink-0">
                         {g.result}
                       </span>
                     </div>
-                    <span className="text-[11px] text-slate-400 block mt-0.5">
+                    <span className="text-[11px] text-slate-400 block mt-0.5 truncate">
                       {g.openingName || g.eco || 'Chess Game'} • {g.date}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => launchDirectReview(g.id, 12)}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                      title="Analyze directly in Review Studio"
+                    >
+                      <Cpu className="h-3 w-3" />
+                      <span>Analyse</span>
+                    </button>
+
                     <Link
                       to={`/review?gameId=${encodeURIComponent(g.id)}`}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition-colors flex items-center gap-1"
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition-colors flex items-center gap-1"
                     >
                       <Swords className="h-3 w-3" />
                       <span>Review</span>
@@ -316,7 +447,7 @@ export const ImportPage: React.FC = () => {
 
                     <Link
                       to={`/report?gameId=${encodeURIComponent(g.id)}`}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors"
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors"
                     >
                       <span>Report</span>
                     </Link>
@@ -327,7 +458,9 @@ export const ImportPage: React.FC = () => {
           ) : (
             <div className="py-16 text-center text-slate-500 space-y-2">
               <Database className="h-8 w-8 mx-auto text-slate-600" />
-              <p className="text-xs">No games imported yet. Enter a username or upload PGN on the left to begin.</p>
+              <p className="text-xs">
+                No games imported yet. Paste a PGN, load the sample game, or fetch from Chess.com/Lichess to begin.
+              </p>
             </div>
           )}
         </div>

@@ -25,21 +25,23 @@ export const AnalysisControls: React.FC<AnalysisControlsProps> = ({
   className = '',
 }) => {
   const [isPlaying, setIsPlaying] = useState(false);
+  const [speedMultiplier, setSpeedMultiplier] = useState<0.5 | 1 | 2>(1);
 
   // Autoplay timer
   useEffect(() => {
     let interval: any;
     if (isPlaying) {
+      const intervalMs = speedMultiplier === 2 ? 550 : speedMultiplier === 0.5 ? 2000 : 1100;
       interval = setInterval(() => {
         if (currentPly >= totalPlies) {
           setIsPlaying(false);
         } else {
           onSelectPly(currentPly + 1);
         }
-      }, 1200);
+      }, intervalMs);
     }
     return () => clearInterval(interval);
-  }, [isPlaying, currentPly, totalPlies, onSelectPly]);
+  }, [isPlaying, speedMultiplier, currentPly, totalPlies, onSelectPly]);
 
   // Global Keyboard shortcuts
   useEffect(() => {
@@ -132,9 +134,20 @@ export const AnalysisControls: React.FC<AnalysisControlsProps> = ({
         </button>
       </div>
 
-      {/* Move counter */}
-      <div className="text-xs font-mono text-slate-400">
-        Ply <span className="text-emerald-400 font-bold">{currentPly}</span> / {totalPlies}
+      {/* Speed + Move counter */}
+      <div className="flex items-center gap-2 text-xs font-mono text-slate-400">
+        <button
+          onClick={() =>
+            setSpeedMultiplier((s) => (s === 1 ? 2 : s === 2 ? 0.5 : 1))
+          }
+          title="Cycle autoplay speed"
+          className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300 hover:text-white cursor-pointer"
+        >
+          {speedMultiplier}x
+        </button>
+        <span>
+          <span className="text-emerald-400 font-bold">{currentPly}</span>/{totalPlies}
+        </span>
       </div>
     </div>
   );

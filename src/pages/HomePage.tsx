@@ -63,7 +63,7 @@ export const HomePage: React.FC = () => {
         await storageService.saveGames(games);
 
         if (games.length === 1) {
-          navigate(`/review?gameId=${encodeURIComponent(games[0].id)}`);
+          navigate(`/review?gameId=${encodeURIComponent(games[0].id)}&autoReview=1`);
         } else {
           navigate('/import');
         }

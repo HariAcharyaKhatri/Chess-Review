@@ -3,10 +3,13 @@ import { EngineScore, MoveAnalysis, GamePhaseMetrics, PhaseAccuracy } from '../t
 /**
  * Accuracy and Win-Probability Transformation Service
  *
- * Implements a transparent, documented win-probability model:
- * Win Probability = 50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)
- *
- * Move Accuracy = clamp(0, 100, 103.1668 * exp(-0.04354 * deltaWinProb) - 3.1668)
+ * Implements a transparent, Lichess-inspired winning-chance model:
+ * - Win Probability: 50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)
+ * - Move Accuracy:   clamp(0, 100, 103.1668 * exp(-0.04354 * effectiveDeltaWP) - 3.1668)
+ *   where effectiveDeltaWP = max(0, deltaWinProb - 0.55) absorbs minor WASM depth-horizon jitter,
+ *   and moves with deltaWinProb <= 0.65 and CPL <= 12 receive 100%.
+ * - Lost-position guard: when already clearly losing (winProbBefore < 20% and CPL > 60),
+ *   applies an auxiliary CPL decay so major material blunders in lost games are not over-scored.
  */
 export class AccuracyService {
   /**
@@ -14,15 +17,14 @@ export class AccuracyService {
    * White advantage is positive, Black advantage is negative.
    */
   static scoreToCentipawns(score: EngineScore): number {
+    if (!score || !Number.isFinite(score.value)) return 0;
     if (score.type === 'cp') {
       return Math.max(-2000, Math.min(2000, score.value));
     }
     // Mate score: mate in N
     if (score.value > 0) {
-      // White mate in score.value
       return Math.max(1000, 2500 - score.value * 50);
     } else if (score.value < 0) {
-      // Black mate in Math.abs(score.value)
       return Math.min(-1000, -2500 - score.value * 50);
     }
     return 0;
@@ -32,10 +34,11 @@ export class AccuracyService {
    * Calculates win probability (0 to 100%) from centipawns from White's perspective.
    */
   static centipawnsToWinProb(cp: number): number {
-    // Sigmoid curve with scaling constant 0.00368208
-    const scaled = 0.00368208 * cp;
+    if (!Number.isFinite(cp)) return 50;
+    const clamped = Math.max(-3000, Math.min(3000, cp));
+    const scaled = 0.00368208 * clamped;
     const probability = 2 / (1 + Math.exp(-scaled)) - 1;
-    return 50 + 50 * probability;
+    return Math.max(0, Math.min(100, 50 + 50 * probability));
   }
 
   /**
@@ -64,47 +67,54 @@ export class AccuracyService {
   }
 
   /**
-   * Calculates accuracy percentage for a single move based on CAPS2-calibrated
-   * win probability loss, with a lost-position guard for blunders in already hopeless games.
+   * Calculates accuracy percentage for a single move based on winning-chance loss,
+   * with a lost-position guard for blunders in already hopeless positions.
    */
   static calculateMoveAccuracy(
     winProbBefore: number,
     winProbAfter: number,
     centipawnLoss: number = 0
   ): number {
+    if (!Number.isFinite(winProbBefore) || !Number.isFinite(winProbAfter)) return 100;
+    const safeCpl = Number.isFinite(centipawnLoss) ? Math.max(0, centipawnLoss) : 0;
     const deltaWinProb = Math.max(0, winProbBefore - winProbAfter);
 
     // Absorb minor browser-WASM depth/horizon jitter (<= 0.65% win prob and <= 12 cp)
-    if (deltaWinProb <= 0.65 && centipawnLoss <= 12) return 100;
+    if (deltaWinProb <= 0.65 && safeCpl <= 12) return 100;
 
-    // CAPS2-calibrated exponential decay on win probability loss
+    // Winning-chance exponential decay
     const effectiveDelta = Math.max(0, deltaWinProb - 0.55);
     const wpAccuracy = 103.1668 * Math.exp(-0.04354 * effectiveDelta) - 3.1668;
 
     // Lost position anomaly guard: when already clearly losing (winProbBefore < 20%),
     // dropping significant material only moves win probability by a few percent.
     let cplAccuracy = 100;
-    if (winProbBefore < 20 && centipawnLoss > 60) {
-      cplAccuracy = 100 * Math.exp(-0.0045 * centipawnLoss);
+    if (winProbBefore < 20 && safeCpl > 60) {
+      cplAccuracy = 100 * Math.exp(-0.0045 * safeCpl);
     }
 
     const rawAccuracy = Math.min(wpAccuracy, cplAccuracy);
+    if (!Number.isFinite(rawAccuracy)) return 0;
     return Math.max(0, Math.min(100, Math.round(rawAccuracy * 10) / 10));
   }
 
   /**
    * Calculates average accuracy and average centipawn loss for a set of moves.
+   * Filters out any non-finite values to prevent NaN/Infinity propagation.
    */
   static calculateAggregateMetrics(moveAccuracies: number[], centipawnLosses: number[]): { accuracy: number; acpl: number } {
-    if (moveAccuracies.length === 0) {
-      return { accuracy: 100, acpl: 0 };
+    const validAcc = moveAccuracies.filter((v) => Number.isFinite(v));
+    const validCpl = centipawnLosses.filter((v) => Number.isFinite(v));
+
+    if (validAcc.length === 0) {
+      return { accuracy: 0, acpl: 0 };
     }
 
-    const totalAccuracy = moveAccuracies.reduce((sum, val) => sum + val, 0);
-    const totalCpl = centipawnLosses.reduce((sum, val) => sum + val, 0);
+    const totalAccuracy = validAcc.reduce((sum, val) => sum + Math.max(0, Math.min(100, val)), 0);
+    const totalCpl = validCpl.reduce((sum, val) => sum + Math.max(0, val), 0);
 
-    const accuracy = Math.round((totalAccuracy / moveAccuracies.length) * 10) / 10;
-    const acpl = Math.round((totalCpl / centipawnLosses.length) * 10) / 10;
+    const accuracy = Math.max(0, Math.min(100, Math.round((totalAccuracy / validAcc.length) * 10) / 10));
+    const acpl = validCpl.length > 0 ? Math.max(0, Math.round((totalCpl / validCpl.length) * 10) / 10) : 0;
 
     return { accuracy, acpl };
   }
