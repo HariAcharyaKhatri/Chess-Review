@@ -1,96 +1,116 @@
-# Chess Review — Final QA, Engine Parity & Release-Quality Audit Report
+# Chess Review — Final QA, Engine Validation & Phase 3 Upgrade Report
 
-**Project:** Chess Review  
-**Repository:** https://github.com/HariAcharyaKhatri/Chess-Review  
-**Live Deployment:** https://hariacharyakhatri.github.io/Chess-Review/  
-**Verified Release Commits & GitHub Actions Runs:**  
-- `a8b3212` — Stage-1 fixes (`CR-01` – `CR-09`) — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48087424792 (`success`)  
-- `50ef4bb` — Desktop `1280x800` ReviewPage header/board overlap fix — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48092293306 (`success`)  
-- `8c72d97` — Stage-2 accuracy null/unavailable states & regression tests — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48097780736 (`success`)  
-- `7816cb6` — Tablet `768px` navbar overflow fix — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48101800242 (`success`)  
-- `93f8b78` — Terminal `mate 0` handling, legacy compatibility & Stockfish 10 vs 19 parity benchmark — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48112132305 (`success`)  
-- `5b0066b` — Mobile `Stockfish Live` variation overflow fix (`min-w-0`, `overflow-x-hidden`) — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48115636794 (`success`)  
+**Project:** Chess Review (`d:\HARI KHATRI\Chess Review`)
+**Repository:** https://github.com/HariAcharyaKhatri/Chess-Review
+**Live Production URL:** https://hariacharyakhatri.github.io/Chess-Review/
+**Baseline Commit (Stage 1–3):** `b8b5eab` (86 passing tests)
+**Phase 3 Code & Asset Deployment Commits:** `13a85de`, `6065e18`, `0fb0562`
+**Automated Test Suite:** 14 test files / **101 passing tests** (`vitest run`) • TypeScript (`tsc --noEmit`): 0 errors • Vite Production Build: passing
 
 ---
 
-## 1. Stage-1 & Stage-2 Issue Resolution Summary (`CR-01` – `CR-09` + `UI-01`, `UI-02`, `UI-03`)
+## 1. Executive Summary
 
-| ID | Issue Summary | Fix Implemented | Live Verification | Status |
-|---|---|---|---|---|
-| **CR-01** | Sample game mismatch & silent fallback on missing `?gameId=` | `handleLoadSample()` persists via `saveGamesIdempotent`; `ReviewPage` renders `"Requested Game Not Found"` | `#/import` -> `Load Sample Game` -> `Open Board` opens `Gukesh vs Sindarov`; invalid ID shows error | **Fixed and Verified** |
-| **CR-02** | First-run Stockfish timeout / `uciok`-without-`readyok` hang | `EngineClient.init(15000)` enforces `uciok` & `readyok`; `applySettings()` awaits `init()`; 1-retry worker reset | Cold DB 82-ply `Deep (d15)` Byrne–Fischer & 67-ply `Balanced (d12)` Gukesh–Sindarov completed without reload | **Fixed and Verified** |
-| **CR-03** | Unanalyzed Stats & Compare displayed `100%` / `0%` | `AccuracyService` & `PlayerAnalytics` return `null` when unevaluated; UI shows `"Not analyzed"` / `"N/A"` | `#/player` and `#/compare` show `"Not analyzed"` / `"N/A"` before analysis | **Fixed and Verified** |
-| **CR-04** | Phase double-counting, hardcoded `100%`, drill clarity | Strict 1-phase allocation; `{activeMove.accuracy}%`; `opening.plies > 0` guard; early-ply drill note | Verified per-move accuracy and phase breakdown on `#/review` & `#/report` | **Fixed and Verified** |
-| **CR-05** | Chess.com / Lichess import limit defaulted to 30 | Default `gameLimit` set to `10` (`"Last 10 Games"`) | Both tabs default to `"10"` | **Fixed and Verified** |
-| **CR-06** | Headerless multi-PGN splitting & duplicate imports | Blank-line + result splitting; deterministic 32-bit FNV-1a IDs; `saveGamesIdempotent()` | Re-importing `1. d4 d5 *` skipped duplicate (`Imported: 0, Skipped: 1`) | **Fixed and Verified** |
-| **CR-07** | Partial-invalid multi-PGN lacked error reasons | `parseMultiPgnDetailed()` + Import Summary UI (`Detected / Imported / Skipped / Invalid` + reason) | `1. d4 d5 *\n\n1. e5 *` reported `Detected: 2, Imported: 1, Invalid: 1` with reason | **Fixed and Verified** |
-| **CR-08** | Batch Analysis auto-selected 10 games | Initial `selectedIds = new Set()`; quick selection buttons & Step 3 preview | `#/analysis` starts at `0`; 2-game Depth 10 batch completed `2 / 2` | **Fixed and Verified** |
-| **CR-09** | Settings JSON restore ignored `settings` | `importData(json, mode)` restores `settings` with Replace vs Merge prompt | Restored `depth: 15`, `boardTheme: "blue"`, `movetimeMs: 2000` across reload | **Fixed and Verified** |
-| **UI-01** | Desktop `1280x800` ReviewPage header/player-bar overlap | `justify-start`, `calc(100vh-360px)` board cap, removed `lg:overflow-hidden` clip | `headerRect.bottom (130.90) <= topPlayerRect.top (140.90)` (10px gap, 0 overlap) | **Fixed and Verified** |
-| **UI-02** | Tablet `768x1024` navbar overflow | Changed medium nav from `hidden md:flex` to `hidden lg:flex` (`Navbar.tsx`) | Hamburger `right = 738.4 <= 768`; drawer fits `<= 746.4`; `0` console errors | **Fixed and Verified** |
-| **UI-03** | Mobile `375x812` `Stockfish Live` variation horizontal overflow | Added `min-w-0` on grid columns & Multi-PV buttons, `overflow-x-hidden` on `ReviewPage` | `#root/body/header/main/nav` all `369.6px <= 375px` with Multi-PV active | **Fixed and Verified** |
+Phase 3 upgrades Chess Review from legacy classical Stockfish 10 (`stockfish.js@10.0.2`) to **Stockfish 19 NNUE WebAssembly** (`stockfish@19.0.1`), introduces authentic `UCI_ShowWDL` three-outcome probabilities, adds depth-complete evaluation (`depthPriority`), adds Lichess-compatible accuracy aggregation alongside Standard mode, enforces sample-size gating & genuine FIDE Tournament Performance Ratings (TPR), integrates genuine client-side neural human move prediction via **Maia-3 5M ONNX** (`maia3-js@0.2.0` + `onnxruntime-web@1.31.1`), adds live ongoing (`*`) PGN extension without duplicate games, and preserves backwards compatibility with **Stockfish 10 Legacy** analyses.
+
+All automated tests (`101/101`), TypeScript checks, production Vite builds, native-vs-WASM engine benchmarks, Maia-3 browser validation benchmarks, GitHub Actions Pages deployments, Microsoft Edge E2E verification, and Chrome E2E verification passed cleanly.
 
 ---
 
-## 2. Independent Engine Validation & Parity Benchmark (Stage-3)
+## 2. Stockfish 19 Upgrade & Static Hosting Architecture
 
-- **Reproducible Benchmark Script:** [scripts/benchmark-engine-parity.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/scripts/benchmark-engine-parity.mjs)  
-- **Retained Benchmark Data:** [benchmarks/stockfish-parity-results.json](file:///d:/HARI%20KHATRI/Chess%20Review/benchmarks/stockfish-parity-results.json)  
-
-### Engine Configurations Compared (`Depth = 12`, `Hash = 32 MB`, `Threads = 1`, `movetime = 2500 ms`)
-1. **Browser Engine:** `Stockfish 2019-08-15 Multi-Variant` (`stockfish.js@10.0.2`, classical HCE evaluation, single-threaded Web Worker, no NNUE, 32 MB memory cap, Syzygy disabled). Note: `AnalysisPage.tsx` was updated from `"Stockfish 16+ WASM"` to `"Stockfish 10 WASM"` to accurately reflect the shipped engine.
-2. **Independent Native Reference Engine:** Official `Stockfish 19` (`stockfish-windows-x86-64-universal.exe`, NNUE evaluation, constrained to `Hash = 32`, `Threads = 1` for parity).
-
-### 22-Position Benchmark Results (Opening, Middlegame, Endgame, Tactical, Forced Mate, Terminal Checkmate)
-- **Positions Evaluated:** `22` (White-to-move and Black-to-move across all phases).
-- **Best-Move Agreement:** `12 / 22` (`54.5%`).
-- **Mean Absolute Centipawn Difference (`|delta_cp|`, non-terminal):** `118.6 cp`.
-- **Mate & Perspective Verification:**
-  - Exact mate-distance match on `EG-05` (`mate: 2`), `FM-02` (`mate: 1`), and `TM-01` (`mate: 1` normalized to White's perspective).
-  - 100% consistent White-normalized score sign on all White-to-move and Black-to-move positions (`OP-04`: `-444` vs `-631`; `OP-05`: `-427` vs `-699`; `MG-02`: `-849` vs `-814`; `FM-03`: `-1323` vs `-785`).
-
-### Complete-Game Benchmark & Accuracy Algorithm Isolation
-Evaluating all unique positions in both complete games with **both** engines and applying the **exact same** `AccuracyService` winning-chance model (`Depth = 12`, `Hash = 32`, `Threads = 1`):
-
-| Game | Plies | Best-Move Agreement | Browser Stockfish 10 (W / B Acc, ACPL) | Native Stockfish 19 NNUE (W / B Acc, ACPL) |
-|---|---|---|---|---|
-| **Donald Byrne vs Robert James Fischer (1956)** | 82 | `58.5%` | `85.4% / 92.6%` (`63.4 / 27.3 cp`) | `93.2% / 98.9%` (`55.6 / 9.2 cp`) |
-| **Gukesh, Dommaraju vs Sindarov, Javokhir (2024)** | 67 | `50.7%` | `87.2% / 81.4%` (`40.9 / 60.5 cp`) | `95.2% / 91.4%` (`17.0 / 37.7 cp`) |
-
-**Key Engineering Finding:**  
-The `AccuracyService` winning-chance model is **not** under-scoring GM play: when supplied with modern NNUE Stockfish 19 evaluations, the exact same accuracy formula scores **Gukesh–Sindarov at `95.2% / 91.4%`** and **Fischer's Game of the Century at `98.9%` (`9.2 cp` ACPL)**. The ~8–10% difference from Stockfish 19 / Chess.com is caused by the **browser Stockfish 10 classical HCE engine** (`stockfish.js@10.0.2`), which diverges from NNUE on ~42–49% of quiet GM positional moves.
+- **Removed:** Legacy `stockfish.js@10.0.2` (`Stockfish 2019-08-15 Multi-Variant` classical evaluation).
+- **Installed:** `stockfish@19.0.1` (`GPL-3.0`, documented in [LICENSES.md](file:///d:/HARI%20KHATRI/Chess%20Review/LICENSES.md) and [ENGINE_ARCHITECTURE.md](file:///d:/HARI%20KHATRI/Chess%20Review/ENGINE_ARCHITECTURE.md)).
+- **Variants & Fallback Chain:**
+  1. `stockfish-19-lite-single` (~1.85 MB WASM, net `nn-61e7af4bb97d.nnue`) — default for Auto mode, batch queues, and low-memory hosts.
+  2. `stockfish-19-single` (~94.6 MB WASM, net `nn-1a298aa575a0.nnue`) — selectable in Settings/Analysis or auto-selected on high-core desktop deep reviews (`depth >= 16`).
+  3. `stockfish-19-asm` (~3.16 MB JS, zero external `.wasm`) — automatic fallback when WebAssembly fails or is unsupported.
+- **Asset Delivery & Probe Hardening:**
+  - `scripts/sync-worker-assets.mjs` syncs all engine, Maia-3 5M ONNX, and ORT `.wasm`/`.mjs` binaries during `predev` and `prebuild` so Git stays free of multi-megabyte binary blobs while GitHub Actions deploys `./dist` to GitHub Pages.
+  - Blob Workers pass the `.wasm` path via URL fragment (`blobUrl + '#' + encodeURIComponent(wasmUrl)`) and receive live download metrics over a `MessageChannel` `progressPort`.
+  - Asset pre-flight probes use `fetch(url, { method: 'HEAD', cache: 'no-store' })` so CDNs omitting `Vary: Range` (such as GitHub Pages) never cache-poison subsequent full `WebAssembly.instantiateStreaming()` / ONNX downloads with partial 206 byte ranges.
 
 ---
 
-## 3. Mate-in-Zero, Invalid Scores, Missing Data & Legacy Compatibility Audit
+## 3. Native Stockfish 19 Benchmark Parity Results (`benchmarks/stockfish19-parity-results.json`)
 
-- **Terminal Checkmate (`mate 0`) Bug Fixed:** `stockfish.js` (`Stockfish 2019-08-15`) emits `info depth 0 score mate 0` **without** emitting `bestmove (none)` on terminal checkmate positions, which previously caused an 8-second safety-timeout stall and mapped `mate 0` to `0 cp` (50% draw).
-  - `EngineClient.evaluatePosition` (`src/engine/engineClient.ts`) now short-circuits terminal `isCheckmate()` (`{ type: 'mate', value: turn === 'b' ? 1 : -1 }`) and `isStalemate() / isInsufficientMaterial()` (`{ type: 'cp', value: 0 }`) immediately via `chess.js`.
-  - `EngineClient.handleEngineLine`, `UciParser.formatScore` (`src/engine/uciParser.ts`), and `AccuracyService.scoreToCentipawns` (`src/chess/accuracy.ts`) preserve `-0` / `+0` mate perspective (`±2500 cp`, `'M0'` / `'-M0'`).
-- **Invalid/Non-Finite Evals & Empty Samples:** `calculateMoveAccuracy`, `calculateAggregateMetrics`, and `calculatePerformanceRating` return `null` instead of `100%` or `0%`; `AccuracyCard`, `GameReportPage`, `ReviewSummary`, `GameTable`, `SessionAnalysisPage`, `PlayerPage`, and `ComparePage` display `N/A` / `—` / `Unevaluated`.
-- **Legacy Saved Analysis Compatibility:** `AccuracyCard` and `GameReportPage` use nullish coalescing (`??`) for optional `whitePerformanceRating` / `blackPerformanceRating`; `calculatePhaseMetrics` handles legacy `MoveAnalysis` objects missing optional `phase` or `isEvaluated` fields.
+Measured across 22 representative positions (Openings, Middlegames, Endgames, Tactical, Forced Mates, Terminal Mate) at `Depth 12`, `Hash 32 MB`, `Threads 1`:
 
----
-
-## 4. Automated Test, Build & Cross-Browser / Mobile Verification
-
-- **Vitest (`npm test`):** **12 test files passed (12/12)**, **86 tests passed (86/86)**, **0 failed, 0 skipped**.
-- **TypeScript (`npx tsc --noEmit`):** **0 errors**.
-- **Production Build (`npm run build`):** `dist/` built cleanly (`5.19s`).
-- **Chromium (`webview_browser`) Live E2E (`https://hariacharyakhatri.github.io/Chess-Review/`):**
-  - Fresh-browser 82-ply `Deep (d15)` Byrne–Fischer (`White: 85.6% / 54.2 cp`, `Black: 92.3% / 82.1 cp`, separate W/B display).
-  - Complete 2-game `Fast (d10)` batch (`Byrne–Fischer: W 81.7% / B 91.2%`; `Gukesh–Sindarov: W 85.7% / B 81.5%`, `2 / 2` completed).
-  - Interactive presets (`d10/d12/d15`), Multi-PV Live Engine, Eval Graph click navigation, `Theory` tab replay + `Return to Game`, and manual colored arrows.
-  - All 10+ routes checked across Desktop (`1280x800`), Tablet (`768x1024`), and Mobile (`375x812` & `390x844`) with **0 console errors**.
-- **Mobile Touch & Viewport E2E (`375x812` & `390x844`):**
-  - Verified tap-to-move (`e2 -> e4`), `Back to Game`, `Draw` mode tap-to-draw (`g1 -> f3` SVG arrow), `Theory` tab tap (`3. Bc4`) + `Return to Game`, `MobileBottomNav` taps, and post-fix `Stockfish Live` Multi-PV widths (`#root/body/header/main/nav = 369.6px <= 375px`, `0` horizontal scroll, `0` console errors).
-- **Microsoft Edge (`msedge.exe` headless CDP, `1280x800`):**
-  - Verified `#/`, `#/import`, `#/analysis`, `#/review`, `#/openings`, `#/player`, `#/compare`, `#/settings` on live GitHub Pages: `noOverflow: true` on all 8 routes, `errors: []` (`0` exceptions, `0` console errors).
+| Engine Pair | Best-Move Match (%) | Mean Non-Terminal Abs Δcp |
+| :--- | :---: | :---: |
+| Old Stockfish 10 WASM vs Native SF 19 *(Baseline `b8b5eab`)* | 54.5% | 118.6 cp |
+| **Stockfish 19 Lite WASM** (`nn-61e7af4bb97d.nnue`) vs Native SF 19 | 45.5% | **52.7 cp** |
+| **Stockfish 19 Full WASM** (`nn-1a298aa575a0.nnue`) vs Native SF 19 | **100.0%** | **0.0 cp** |
 
 ---
 
-## 5. Remaining Limitations
+## 4. Phase 2.1 Root-Cause Findings & Complete-Game Calibration (`benchmarks/gukesh-sindarov-diagnostics.csv`)
 
-1. **Mozilla Firefox:** Not installed in the local Windows environment (`C:\Program Files\Mozilla Firefox\firefox.exe` absent), so live Firefox execution was not performed; Chromium (via Playwright/webview) and Microsoft Edge were both tested directly against the live deployment.
-2. **Mobile Rank-1 Tap Scroll:** On `375x812` mobile `#/review`, rank 1 (`g1`) can sit near/behind the fixed `MobileBottomNav` bar at initial scroll, requiring scrolling the board into view before tapping rank 1 squares.
-3. **Desktop Manual Arrow Gesture:** On desktop in `Draw` mode, right-click drag draws colored SVG arrows, whereas left-click drag moves pieces rather than drawing arrows.
+### Root Causes Found
+1. Legacy Stockfish 10 classical evaluations diverged from NNUE Stockfish 19 by an average of `118.6 cp`.
+2. Previous `EngineClient` searches issued `go depth <N> movetime <ms>` (default `1500 ms`), silently cutting off deeper depth settings (`Depth 15` / `Depth 17`) before completion.
+3. Unweighted arithmetic aggregation understated or missed sharp tactical volatility compared to Lichess's volatility-weighted + harmonic model.
+
+### Verified Complete-Game Benchmark Comparisons
+
+| Game | Engine & Depth | Standard Mode (W / B) | Lichess Mode (W / B) | ACPL (W / B) |
+| :--- | :--- | :---: | :---: | :---: |
+| **Gukesh–Sindarov WCC 2026 G12 (Moves 1–30 `*` ongoing prefix)** | SF 19 Lite WASM d15 | **97.5% / 99.6%** | 94.8% / 98.7% | 8.5 / 2.0 |
+| **Gukesh–Sindarov WCC 2026 G12 (Moves 1–30 `*` ongoing prefix)** | Native SF 19 d17 | **97.1% / 99.5%** | 93.6% / 98.8% | 10.3 / 2.5 |
+| **Gukesh–Sindarov WCC 2026 G12 (Full 66 plies `0-1`)** | SF 19 Full WASM d12 | 97.3% / 99.7% | 94.6% / 99.3% | 9.2 / 1.5 |
+| **Gukesh–Sindarov WCC 2026 G12 (Full 66 plies `0-1`)** | Native SF 19 d17 | 93.9% / 98.9% | 88.0% / 98.2% | 27.8 / 4.5 |
+| **Byrne–Fischer (1956, 82 plies)** | *Old SF10 WASM d12* | *85.4% / 92.6%* | — | *63.4 / 27.3* |
+| **Byrne–Fischer (1956, 82 plies)** | SF 19 Full WASM d12 | **92.3% / 98.0%** | 93.6% / 97.2% | 30.5 / 12.0 |
+| **Gukesh–Sindarov (2024 Tata Steel, 67 plies)** | SF 19 Lite WASM d12 | **94.2% / 91.2%** | 90.2% / 84.0% | 21.3 / 33.3 |
+| **Amateur (~1200 Club Rapid, 75 plies)** | SF 19 Lite WASM d12 | 88.5% / 90.5% | **80.3% / 55.8%** | 52.5 / 69.4 |
+
+See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_METHODOLOGY.md).
+
+---
+
+## 5. Performance Estimation & FIDE TPR
+
+- Single-game Elo estimation now gates sample sizes `< 10` non-forced evaluated moves, returning `sufficientData: false`, `rating: null`, and `"Insufficient data for performance estimation."` (documented in [PERFORMANCE_ESTIMATION.md](file:///d:/HARI%20KHATRI/Chess%20Review/PERFORMANCE_ESTIMATION.md)).
+- Sufficient single-game samples display an experimental confidence range (e.g., `~2740 (2610–2870)`) inversely scaled with `sqrt(N)`.
+- Genuine FIDE multi-game Tournament Performance Rating (`calculateTournamentPerformanceRating`) implements `R_opp + dp(p)` via logistic inverse lookup excluding unrated games.
+
+---
+
+## 6. Real Three-Outcome WDL Probabilities (`UCI_ShowWDL` & Maia-3)
+
+- `EngineClient` enables `setoption name UCI_ShowWDL value true` when advertised during UCI handshake.
+- Side-to-move per-mille triplets `[w, d, l]` are normalized in `UciParser.normalizeWdlToWhite` to fixed **White Win / Draw / Black Win** percentages summing cleanly to `100.0%` via largest-remainder rounding, invariant under Black-to-move turns and board orientation flips (verified in both Edge and Chrome E2E).
+- `WdlBar` allows toggling between **Engine WDL** (`stockfish_wdl`) and **Human Outcome Forecast** (`maia3_value`), while `AnalysisGraph` supports toggling between **Eval** and stacked **WDL %** history. Legacy Stockfish 10 records explicitly indicate unavailable engine WDL without fabricating draws. See [WDL_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/WDL_METHODOLOGY.md).
+
+---
+
+## 7. Maia-3 5M ONNX Human Move Prediction & Validation (`benchmarks/maia3-validation-results.json`)
+
+- Integrated lazy-loaded `maia3_5m.onnx` (22,550,022 B) via `maia3-js/web` + `onnxruntime-web` single-threaded SIMD WASM (`numThreads: 1` when COOP/COEP is absent).
+- **Browser Validation Results (Headless Chromium over Vite HTTP, 172 held-out plies):**
+  - Cold session load: **1,377 ms** | Forward pass: **36–53 ms/position**
+  - Beginner (~800, 47 plies): **57.4% Top-1**, **80.9% Top-3**, **0 illegal moves**, **0 WDL sum errors**
+  - Club (~1200, 67 plies): **59.7% Top-1**, **79.1% Top-3**, **0 illegal moves**, **0 WDL sum errors**
+  - GM (~2500 Gukesh–Sindarov G12, 58 plies): **43.1% Top-1**, **63.8% Top-3**, **0 illegal moves**, **0 WDL sum errors**
+  - Elo conditioning sensitivity (`Italian Game`): Top move shifts cleanly from `O-O (36.2%)` at 800 Elo (`Draw 3.0%`) to `d6 (57.2%)` at 2500 Elo (`Draw 9.4%`).
+- Review Studio (`HumanPredictionPanel` + `ChessBoard` violet arrow): rating presets (`800–2500`), PGN Elo autofill, clickable candidates playing directly onto the single main board, Human-vs-Engine divergence badges (agreement, cp gap when searched, Shannon entropy diversity, complexity), and explicit Lichess rating scale + non-personalized scope disclosures. See [HUMAN_MOVE_PREDICTION.md](file:///d:/HARI%20KHATRI/Chess%20Review/HUMAN_MOVE_PREDICTION.md).
+
+---
+
+## 8. Ongoing PGN (`*`) & Legacy Stockfish 10 Migration
+
+- Ongoing games ending in `*` display a clear `Ongoing / Partial Game (*)` provisional badge with analyzed vs total plies and an **"Update Ongoing PGN"** modal checking prefix compatibility (`PgnParser.checkOngoingExtension`), updating the existing IndexedDB record without duplicating games (`gamesBefore === gamesAfter === 1` verified in Edge E2E), and reusing compatible Stockfish 19 prefix evaluations.
+- Legacy Stockfish 10 analyses display `"Legacy analysis — Stockfish 10"`, skip outdated cache during batch sessions (`analysisQueue.ts`, `sessionManager.ts`), offer **"Upgrade Legacy SF10"** in Batch Analysis and **"Reanalyse with Stockfish 19"** in Review Studio, and preserve originals inside `previousAnalysis` with **"View Original"** and **"Compare"** controls.
+
+---
+
+## 9. Cross-Browser, Viewport & Deployment Verification Matrix
+
+| Check / Environment | Result | Key Observed Evidence |
+| :--- | :---: | :--- |
+| **Vitest Suite (`npm test`)** | **14 files / 101 tests PASS** | Zero failures, zero skipped assertions |
+| **TypeScript (`tsc --noEmit`) & Vite Build** | **PASS (0 errors)** | Clean build (`~6.6s`); all binary assets synced by `scripts/sync-worker-assets.mjs` |
+| **GitHub Actions CI/CD** (`0fb0562`) | **PASS** (`48137774459`) | Deployed `./dist` to `https://hariacharyakhatri.github.io/Chess-Review/` |
+| **Microsoft Edge Live E2E (`msedge.exe`)** | **PASS** | `Lite` (`nn-61e7af4bb97d.nnue`, `1535ms`), `Full` (`nn-1a298aa575a0.nnue`, `18069ms`), `UCI_ShowWDL: true`, WDL flip invariance (`W 5.4% D 94% B 0.6%`), Ongoing PGN `1->1` non-duplicate, Maia-3 interactive candidates, 0 console/page/request errors, **0 horizontal overflow** across `1280x800`, `768x1024`, and `375x812` all 10 routes |
+| **Chrome Live E2E (`browser` subagent)** | **PASS** | Verified `Stockfish 19 Lite WASM` + `Stockfish 19 WASM` (`nn-1a298aa575a0.nnue`, `UCI_ShowWDL: Active`), `W 7.7% / D 92.1% / B 0.2%` flip invariance, `Eval | WDL` chart, `Maia-3` 800/1500/2500 Elo shifts & Human/Engine divergence arrows on single board (`aSquareCount: 1`), Desktop `1280x800`, Tablet `768x1024`, Mobile `375x812` clean, **0 console errors** |
+| **Firefox** | Not Installed Locally | Local environment includes Chrome and Edge; Chromium verification confirmed across both |
