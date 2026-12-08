@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { getWorkerCandidateUrls } from '../src/engine/engineClient';
+import { describe, it, expect, vi } from 'vitest';
+import { EngineClient, getWorkerCandidateUrls } from '../src/engine/engineClient';
 
 describe('EngineClient Candidate URLs Discovery', () => {
   it('resolves correct root engine path for local dev', () => {
@@ -54,5 +54,119 @@ describe('EngineClient Candidate URLs Discovery', () => {
     const urls = getWorkerCandidateUrls('http://localhost:5173', '/', undefined, './');
     const set = new Set(urls);
     expect(urls.length).toBe(set.size);
+  });
+});
+
+describe('EngineClient Handshake & Recovery (CR-02)', () => {
+  it('rejects within bounded timeout if uciok arrives but readyok never arrives', async () => {
+    const mockWorker: any = {
+      onmessage: null,
+      onerror: null,
+      postMessage: vi.fn((cmd: string) => {
+        if (cmd === 'uci') {
+          setTimeout(() => {
+            mockWorker.onmessage?.({ data: 'uciok' });
+          }, 5);
+        }
+        // Intentionally never respond with 'readyok' to 'isready'
+      }),
+      terminate: vi.fn(),
+    };
+
+    const client = new EngineClient(async () => ({
+      worker: mockWorker,
+      workerUrl: 'blob:mock',
+    }));
+
+    await expect(client.init(60)).rejects.toThrow(/readyok/i);
+    client.destroy();
+  });
+
+  it('recovers via a single worker reset when evaluatePosition stalls on first attempt', async () => {
+    vi.useFakeTimers();
+    try {
+      let attemptCount = 0;
+      const createWorker = async () => {
+        attemptCount++;
+        const currentAttempt = attemptCount;
+        const mockWorker: any = {
+          onmessage: null,
+          onerror: null,
+          postMessage: vi.fn((cmd: string) => {
+            if (cmd === 'uci') {
+              setTimeout(() => mockWorker.onmessage?.({ data: 'uciok' }), 2);
+            } else if (cmd === 'isready') {
+              setTimeout(() => mockWorker.onmessage?.({ data: 'readyok' }), 2);
+            } else if (cmd.startsWith('go ')) {
+              if (currentAttempt === 1) {
+                // First attempt stalls and never emits bestmove
+                return;
+              }
+              setTimeout(() => {
+                mockWorker.onmessage?.({ data: 'info depth 10 score cp 25 pv e2e4 e7e5' });
+                mockWorker.onmessage?.({ data: 'bestmove e2e4' });
+              }, 5);
+            }
+          }),
+          terminate: vi.fn(),
+        };
+        return { worker: mockWorker, workerUrl: `blob:mock-${currentAttempt}` };
+      };
+
+      const client = new EngineClient(createWorker);
+      const initPromise = client.init(500);
+      await vi.advanceTimersByTimeAsync(20);
+      await initPromise;
+
+      const evalPromise = client.evaluatePosition(
+        'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        { depth: 10, timeLimitMs: 200, multipv: 1 }
+      );
+      await vi.advanceTimersByTimeAsync(9000);
+      const result = await evalPromise;
+
+      expect(attemptCount).toBe(2);
+      expect(result.bestMove).toBe('e2e4');
+      expect(result.score.value).toBe(25);
+      client.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('completes init + evaluatePosition with mocked worker', async () => {
+    const mockWorker: any = {
+      onmessage: null,
+      onerror: null,
+      postMessage: vi.fn((cmd: string) => {
+        if (cmd === 'uci') {
+          setTimeout(() => mockWorker.onmessage?.({ data: 'uciok' }), 2);
+        } else if (cmd === 'isready') {
+          setTimeout(() => mockWorker.onmessage?.({ data: 'readyok' }), 2);
+        } else if (cmd.startsWith('go ')) {
+          setTimeout(() => {
+            mockWorker.onmessage?.({ data: 'info depth 12 score cp 34 pv e2e4 e7e5' });
+            mockWorker.onmessage?.({ data: 'bestmove e2e4' });
+          }, 5);
+        }
+      }),
+      terminate: vi.fn(),
+    };
+
+    const client = new EngineClient(async () => ({
+      worker: mockWorker,
+      workerUrl: 'blob:mock',
+    }));
+
+    await client.init(500);
+    const evalRes = await client.evaluatePosition('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', {
+      depth: 12,
+      timeLimitMs: 500,
+      multipv: 1,
+    });
+    expect(evalRes.bestMove).toBe('e2e4');
+    expect(evalRes.score.value).toBe(34);
+    expect(evalRes.depth).toBe(12);
+    client.destroy();
   });
 });

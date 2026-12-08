@@ -71,29 +71,56 @@ export class PgnParser {
 
   /**
    * Splits a multi-game PGN string into individual PGN game strings.
+   * Supports both [Event "..."] separated games and headerless games separated by result markers + blank lines.
    */
   static splitMultiPgn(pgnText: string): string[] {
     const cleanText = pgnText.replace(/\r\n/g, '\n').trim();
     if (!cleanText) return [];
 
-    // Split on headers starting with [Event
     const games: string[] = [];
     const lines = cleanText.split('\n');
     let currentGameLines: string[] = [];
     let insideGame = false;
+    let sawMoves = false;
+    let endedWithResult = false;
+
+    const resultRegex = /(?:^|\s)(1-0|0-1|1\/2-1\/2|\*)\s*$/;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (line.startsWith('[Event ') && currentGameLines.length > 0 && insideGame) {
+      const trimmed = line.trim();
+
+      if (trimmed.startsWith('[Event ') && currentGameLines.length > 0 && insideGame) {
         const gameStr = currentGameLines.join('\n').trim();
         if (gameStr) games.push(gameStr);
         currentGameLines = [line];
-      } else {
-        if (line.trim().length > 0) {
-          insideGame = true;
-        }
-        currentGameLines.push(line);
+        sawMoves = false;
+        endedWithResult = false;
+        continue;
       }
+
+      // Split headerless games separated by a blank line after a game result marker
+      if (trimmed === '' && sawMoves && endedWithResult && currentGameLines.length > 0) {
+        const nextNonEmpty = lines.slice(i + 1).find((l) => l.trim().length > 0);
+        if (nextNonEmpty && !nextNonEmpty.trim().startsWith('[Event ')) {
+          const gameStr = currentGameLines.join('\n').trim();
+          if (gameStr) games.push(gameStr);
+          currentGameLines = [];
+          insideGame = false;
+          sawMoves = false;
+          endedWithResult = false;
+          continue;
+        }
+      }
+
+      if (trimmed.length > 0) {
+        insideGame = true;
+        if (!trimmed.startsWith('[')) {
+          sawMoves = true;
+          endedWithResult = resultRegex.test(trimmed);
+        }
+      }
+      currentGameLines.push(line);
     }
 
     if (currentGameLines.length > 0) {
@@ -173,12 +200,18 @@ export class PgnParser {
       }
     }
 
-    // Normalize unicode (NFKD) for player names so accented characters (e.g. José -> Jose) generate clean IDs
+    // Normalize unicode (NFKD) for player names and compute deterministic canonical fingerprint
     const safeWhite = white.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_');
     const safeBlack = black.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_');
     const safeDate = date.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const randomSuffix = Math.random().toString(36).substring(2, 7);
-    const id = defaultId || `${safeWhite}_vs_${safeBlack}_${safeDate}_${randomSuffix}`;
+    const fingerprintInput = `${safeWhite}|${safeBlack}|${safeDate}|${headers['FEN'] || ''}|${sanList.join(' ')}`;
+    let hash = 2166136261;
+    for (let i = 0; i < fingerprintInput.length; i++) {
+      hash ^= fingerprintInput.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const canonicalHash = (hash >>> 0).toString(36);
+    const id = defaultId || `${safeWhite}_vs_${safeBlack}_${safeDate}_${canonicalHash}`;
 
     const metadata: GameMetadata = {
       id,
@@ -204,22 +237,48 @@ export class PgnParser {
   }
 
   /**
-   * Parses multiple PGN games from a single text.
+   * Parses multiple PGN games and returns detailed valid/invalid breakdown.
    */
-  static parseMultiPgn(pgnText: string): ParsedGame[] {
+  static parseMultiPgnDetailed(pgnText: string): {
+    validGames: ParsedGame[];
+    totalDetected: number;
+    errors: { index: number; reason: string; preview: string }[];
+  } {
     const pgnStrings = this.splitMultiPgn(pgnText);
-    const results: ParsedGame[] = [];
+    const validGames: ParsedGame[] = [];
+    const errors: { index: number; reason: string; preview: string }[] = [];
 
     for (let i = 0; i < pgnStrings.length; i++) {
+      const raw = pgnStrings[i];
       try {
-        const game = this.parseGame(pgnStrings[i]);
-        results.push(game);
-      } catch (err) {
-        console.warn(`Skipping malformed PGN game index ${i}:`, err);
+        const game = this.parseGame(raw);
+        // Require at least 1 move unless explicit FEN setup
+        if (game.moves.length === 0 && !raw.includes('[FEN ')) {
+          throw new Error('No legal moves found in PGN entry');
+        }
+        validGames.push(game);
+      } catch (err: any) {
+        const firstLine = raw.split('\n').find((l) => l.trim().length > 0) || '';
+        errors.push({
+          index: i + 1,
+          reason: err?.message || 'Malformed PGN or illegal move',
+          preview: firstLine.slice(0, 60),
+        });
       }
     }
 
-    return results;
+    return {
+      validGames,
+      totalDetected: pgnStrings.length,
+      errors,
+    };
+  }
+
+  /**
+   * Parses multiple PGN games from a single text.
+   */
+  static parseMultiPgn(pgnText: string): ParsedGame[] {
+    return this.parseMultiPgnDetailed(pgnText).validGames;
   }
 
   /**

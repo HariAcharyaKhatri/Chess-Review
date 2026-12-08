@@ -70,10 +70,8 @@ export const AnalysisPage: React.FC = () => {
       }));
     }
 
-    // Default select first 10
-    if (loadedGames.length > 0) {
-      setSelectedIds(new Set(loadedGames.slice(0, 10).map((g) => g.id)));
-    }
+    // CR-08: Do not auto-select games by default so batch count always matches explicit user selection
+    setSelectedIds(new Set());
   };
 
   const handleToggleSelect = (gameId: string) => {
@@ -91,8 +89,21 @@ export const AnalysisPage: React.FC = () => {
   const handleSelectPreset = (preset: string) => {
     if (preset === 'all') {
       setSelectedIds(new Set(games.map((g) => g.id)));
-    } else if (preset === 'first10') {
+    } else if (preset === 'first10' || preset === 'recent_10') {
       setSelectedIds(new Set(games.slice(0, 10).map((g) => g.id)));
+    } else if (preset.startsWith('recent_')) {
+      const count = parseInt(preset.replace('recent_', ''), 10) || 10;
+      setSelectedIds(new Set(games.slice(0, count).map((g) => g.id)));
+    } else if (preset.startsWith('oldest_')) {
+      const count = parseInt(preset.replace('oldest_', ''), 10) || 25;
+      setSelectedIds(new Set(games.slice(-count).map((g) => g.id)));
+    } else if (preset.startsWith('compare_')) {
+      const count = parseInt(preset.replace('compare_', ''), 10) || 25;
+      const combined = new Set([
+        ...games.slice(0, count).map((g) => g.id),
+        ...games.slice(-count).map((g) => g.id),
+      ]);
+      setSelectedIds(combined);
     } else if (preset === 'unreviewed') {
       const unreviewed = games.filter((g) => !resultsMap.has(g.id)).map((g) => g.id);
       setSelectedIds(new Set(unreviewed));
@@ -247,18 +258,44 @@ export const AnalysisPage: React.FC = () => {
             <div>
               <h2 className="text-sm font-bold text-white">Select Games to Evaluate</h2>
               <p className="text-xs text-slate-400">
-                {games.length} games available. {selectedIds.size} currently checked.
+                {games.length} games available. <strong className="text-emerald-400">{selectedIds.size}</strong> currently selected.
               </p>
             </div>
 
-            <button
-              onClick={() => setWizardStep(2)}
-              disabled={selectedIds.size === 0}
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-colors disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>Next: Engine Budget</span>
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('all')}
+                disabled={games.length === 0}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('unreviewed')}
+                disabled={games.length === 0}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                Select Unanalysed
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPreset('clear')}
+                disabled={selectedIds.size === 0}
+                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                Clear Selection
+              </button>
+              <button
+                onClick={() => setWizardStep(2)}
+                disabled={selectedIds.size === 0}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-colors disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Next: Engine Budget</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {games.length > 0 ? (
@@ -493,6 +530,20 @@ export const AnalysisPage: React.FC = () => {
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     Once launched, you will be taken to a dedicated analysis session page showing live Stockfish UCI output, nodes per second, and running accuracy averages.
                   </p>
+
+                  {selectedGames.length > 0 && (
+                    <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1.5 max-h-36 overflow-y-auto">
+                      <div className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                        Selected Games ({selectedGames.length})
+                      </div>
+                      {selectedGames.map((g) => (
+                        <div key={g.id} className="flex items-center justify-between text-[11px] text-slate-300 border-b border-slate-800/50 pb-1 last:border-0 last:pb-0">
+                          <span className="truncate font-medium">{g.white} vs {g.black}</span>
+                          <span className="font-mono text-slate-500 shrink-0 ml-2">{g.date}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 

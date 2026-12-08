@@ -353,4 +353,25 @@ describe('AccuracyService', () => {
     expect(blackMetrics.accuracy).toBe(100);
     expect(blackMetrics.acpl).toBe(0);
   });
+
+  it('assigns every move to strictly one phase without double-counting into middlegame (CR-04)', () => {
+    const mkMove = (ply: number, isEndgame: boolean): any => ({
+      ply,
+      turn: ply % 2 === 1 ? 'w' : 'b',
+      accuracy: 90,
+      centipawnLoss: 10,
+      phase: isEndgame ? 'endgame' : 'opening',
+      fenBefore: isEndgame
+        ? '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1' // <= 10 non-king pieces (endgame)
+        : 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', // middlegame/opening piece count
+    });
+
+    // Only opening (ply <= 20) and endgame (low piece count), 0 true middlegame moves
+    const moves = [mkMove(1, false), mkMove(2, false), mkMove(21, true), mkMove(22, true)];
+    const phases = AccuracyService.calculatePhaseMetrics(moves);
+    expect(phases.opening.plies).toBe(2);
+    expect(phases.middlegame.plies).toBe(0);
+    expect(phases.endgame.plies).toBe(2);
+    expect(phases.opening.plies + phases.middlegame.plies + phases.endgame.plies).toBe(moves.length);
+  });
 });

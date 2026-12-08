@@ -115,4 +115,25 @@ describe('PgnParser', () => {
 
     expect(() => PgnParser.fromFen('not-a-valid-fen')).toThrow();
   });
+
+  it('generates deterministic canonical IDs when the same game is re-parsed (CR-06)', () => {
+    const first = PgnParser.parseGame(samplePgn);
+    const second = PgnParser.parseGame(samplePgn);
+    expect(first.metadata.id).toBe(second.metadata.id);
+  });
+
+  it('splits headerless multi-game PGNs and reports partial failures accurately (CR-06, CR-07)', () => {
+    const mixedPgn = `1. d4 d5 *
+
+1. e5 *`;
+    const chunks = PgnParser.splitMultiPgn(mixedPgn);
+    expect(chunks.length).toBe(2);
+
+    const detailed = PgnParser.parseMultiPgnDetailed(mixedPgn);
+    expect(detailed.totalDetected).toBe(2);
+    expect(detailed.validGames.length).toBe(1);
+    expect(detailed.errors.length).toBe(1);
+    expect(detailed.errors[0].index).toBe(2);
+    expect(detailed.errors[0].reason.length).toBeGreaterThan(0);
+  });
 });

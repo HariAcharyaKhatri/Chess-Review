@@ -109,6 +109,40 @@ class StorageService {
     await tx.done;
   }
 
+  /**
+   * Saves games idempotently without duplicating existing records or overwriting existing game entries.
+   */
+  async saveGamesIdempotent(games: GameMetadata[]): Promise<{
+    savedCount: number;
+    skippedDuplicates: number;
+    savedGames: GameMetadata[];
+  }> {
+    const db = await this.getDB();
+    const tx = db.transaction('games', 'readwrite');
+    let savedCount = 0;
+    let skippedDuplicates = 0;
+    const savedGames: GameMetadata[] = [];
+    const seenBatch = new Set<string>();
+
+    for (const g of games) {
+      if (seenBatch.has(g.id)) {
+        skippedDuplicates++;
+        continue;
+      }
+      seenBatch.add(g.id);
+      const existing = await tx.store.get(g.id);
+      if (existing) {
+        skippedDuplicates++;
+      } else {
+        await tx.store.put(g);
+        savedGames.push(g);
+        savedCount++;
+      }
+    }
+    await tx.done;
+    return { savedCount, skippedDuplicates, savedGames };
+  }
+
   async getGame(id: string): Promise<GameMetadata | undefined> {
     const db = await this.getDB();
     return db.get('games', id);
@@ -223,10 +257,17 @@ class StorageService {
     return JSON.stringify(data, null, 2);
   }
 
-  async importData(jsonString: string): Promise<{ gamesImported: number; resultsImported: number }> {
+  async importData(
+    jsonString: string,
+    mode: 'merge' | 'replace' = 'merge'
+  ): Promise<{ gamesImported: number; resultsImported: number; settingsRestored: boolean }> {
     const data = JSON.parse(jsonString);
-    if (!data || !Array.isArray(data.games)) {
+    if (!data || typeof data !== 'object' || !Array.isArray(data.games)) {
       throw new Error('Invalid backup file format: missing games list');
+    }
+
+    if (mode === 'replace') {
+      await this.clearAllData();
     }
 
     if (data.games.length > 0) {
@@ -238,8 +279,10 @@ class StorageService {
       const db = await this.getDB();
       const tx = db.transaction('analysisResults', 'readwrite');
       for (const res of data.analysisResults) {
-        await tx.store.put(res);
-        resultsImported++;
+        if (res && res.gameId) {
+          await tx.store.put(res);
+          resultsImported++;
+        }
       }
       await tx.done;
     }
@@ -248,14 +291,50 @@ class StorageService {
       const db = await this.getDB();
       const tx = db.transaction('sessions', 'readwrite');
       for (const s of data.sessions) {
-        await tx.store.put(s);
+        if (s && s.id) {
+          await tx.store.put(s);
+        }
       }
       await tx.done;
+    }
+
+    let settingsRestored = false;
+    if (data.settings && typeof data.settings === 'object') {
+      const sanitizedSettings: Partial<EngineSettings> = {};
+      if (typeof data.settings.depth === 'number' && data.settings.depth >= 6 && data.settings.depth <= 22) {
+        sanitizedSettings.depth = data.settings.depth;
+      }
+      if (typeof data.settings.movetimeMs === 'number' && data.settings.movetimeMs >= 200) {
+        sanitizedSettings.movetimeMs = data.settings.movetimeMs;
+      }
+      if (typeof data.settings.threads === 'number' && data.settings.threads >= 1) {
+        sanitizedSettings.threads = data.settings.threads;
+      }
+      if (typeof data.settings.hashMb === 'number' && data.settings.hashMb >= 16) {
+        sanitizedSettings.hashMb = data.settings.hashMb;
+      }
+      if (typeof data.settings.sessionTimeLimitMinutes === 'number') {
+        sanitizedSettings.sessionTimeLimitMinutes = data.settings.sessionTimeLimitMinutes;
+      }
+      if (['green', 'blue', 'brown', 'slate'].includes(data.settings.boardTheme)) {
+        sanitizedSettings.boardTheme = data.settings.boardTheme;
+      }
+      if (typeof data.settings.soundEnabled === 'boolean') {
+        sanitizedSettings.soundEnabled = data.settings.soundEnabled;
+      }
+      if (['fast', 'balanced', 'deep', 'custom'].includes(data.settings.preset)) {
+        sanitizedSettings.preset = data.settings.preset;
+      }
+      if (Object.keys(sanitizedSettings).length > 0) {
+        await this.saveSettings(sanitizedSettings);
+        settingsRestored = true;
+      }
     }
 
     return {
       gamesImported: data.games.length,
       resultsImported,
+      settingsRestored,
     };
   }
 

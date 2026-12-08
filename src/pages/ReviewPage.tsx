@@ -102,6 +102,7 @@ export const ReviewPage: React.FC = () => {
 
   const [games, setGames] = useState<GameMetadata[]>([]);
   const [activeGame, setActiveGame] = useState<GameMetadata | null>(null);
+  const [notFoundGameId, setNotFoundGameId] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<GameAnalysisResult | null>(null);
   const [currentPly, setCurrentPly] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
@@ -212,14 +213,25 @@ export const ReviewPage: React.FC = () => {
     const paramGameId = searchParams.get('gameId');
     const paramSessionId = searchParams.get('sessionId');
 
-    let targetGame = loadedGames.find((g) => g.id === paramGameId);
+    let targetGame = paramGameId ? loadedGames.find((g) => g.id === paramGameId) : undefined;
     if (!targetGame && paramSessionId) {
       const session = await storageService.getSession(paramSessionId);
       if (session && session.games.length > 0) {
-        targetGame = session.games.find((g) => g.id === paramGameId) || session.games[0];
+        targetGame = paramGameId
+          ? session.games.find((g) => g.id === paramGameId)
+          : session.games[0];
       }
     }
-    if (!targetGame && loadedGames.length > 0) {
+
+    // Never silently fall back to an unrelated game when an explicit gameId was requested
+    if (paramGameId && !targetGame) {
+      setActiveGame(null);
+      setNotFoundGameId(paramGameId);
+      return;
+    }
+
+    setNotFoundGameId(null);
+    if (!targetGame && !paramGameId && loadedGames.length > 0) {
       targetGame = loadedGames[0];
     }
 
@@ -887,7 +899,9 @@ export const ReviewPage: React.FC = () => {
       if (engineClient.getStatus() === 'error') {
         engineClient.destroy();
       }
+      await engineClient.init();
       engineClient.applySettings(settings.threads, settings.hashMb);
+      await engineClient.waitUntilReady(3000);
 
       const totalPlies = targetGame.plyCount || parsedMainlineMoves.length || 40;
       setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish...' });
@@ -1035,9 +1049,13 @@ export const ReviewPage: React.FC = () => {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
         <Swords className="h-12 w-12 text-slate-600 mx-auto" />
-        <h2 className="text-xl font-bold text-white">No Game Selected for Review</h2>
+        <h2 className="text-xl font-bold text-white">
+          {notFoundGameId ? 'Requested Game Not Found' : 'No Game Selected for Review'}
+        </h2>
         <p className="text-sm text-slate-400">
-          Import or select a game in the Analysis dashboard to begin reviewing.
+          {notFoundGameId
+            ? `Could not find game "${notFoundGameId}" in your local library. It may have been cleared or never saved.`
+            : 'Import or select a game in the Analysis dashboard to begin reviewing.'}
         </p>
         <div className="flex justify-center gap-3 pt-2">
           <Link

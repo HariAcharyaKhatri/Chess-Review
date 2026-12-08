@@ -279,6 +279,7 @@ export class PlayerAnalytics {
       return {
         label,
         gameCount: count,
+        analyzedGames: analyzed,
         dateRange: { from, to },
         avgAccuracy: analyzed > 0 ? Math.round((totalAcc / analyzed) * 10) / 10 : 0,
         avgAcpl: analyzed > 0 ? Math.round((totalCpl / analyzed) * 10) / 10 : 0,

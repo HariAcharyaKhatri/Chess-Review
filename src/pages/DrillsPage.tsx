@@ -364,6 +364,11 @@ export const DrillsPage: React.FC = () => {
               <p className="text-xs text-slate-400 mt-0.5">
                 In the game, <strong className="text-slate-200">{currentDrill.playedSan}</strong> was played. What should have been played instead?
               </p>
+              {currentDrill.ply <= 12 && (
+                <p className="text-[11px] text-amber-300/90 mt-1.5 leading-relaxed">
+                  Note: Even if a move appears in an opening line, Stockfish evaluates its tactical soundness in this exact move order.
+                </p>
+              )}
             </div>
 
             {/* Dynamic Feedback Box */}

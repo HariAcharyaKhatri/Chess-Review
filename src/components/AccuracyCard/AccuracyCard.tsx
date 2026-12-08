@@ -109,14 +109,16 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
 
           <div className="space-y-2 text-xs">
             {/* Opening */}
-            <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
-              <span className="font-semibold text-slate-300 w-24">Opening</span>
-              <div className="flex items-center gap-3 font-mono text-xs">
-                <span className="text-emerald-400 font-bold">{result.phaseMetrics.opening.whiteAccuracy}%</span>
-                <span className="text-slate-600">vs</span>
-                <span className="text-teal-400 font-bold">{result.phaseMetrics.opening.blackAccuracy}%</span>
+            {result.phaseMetrics.opening.plies > 0 && (
+              <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
+                <span className="font-semibold text-slate-300 w-24">Opening</span>
+                <div className="flex items-center gap-3 font-mono text-xs">
+                  <span className="text-emerald-400 font-bold">{result.phaseMetrics.opening.whiteAccuracy}%</span>
+                  <span className="text-slate-600">vs</span>
+                  <span className="text-teal-400 font-bold">{result.phaseMetrics.opening.blackAccuracy}%</span>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Middlegame */}
             {result.phaseMetrics.middlegame.plies > 0 && (

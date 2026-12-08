@@ -40,10 +40,16 @@ export const ImportPage: React.FC = () => {
   const [username, setUsername] = useState('');
   const [pgnInput, setPgnInput] = useState('');
   const [fenInput, setFenInput] = useState('');
-  const [gameLimit, setGameLimit] = useState(30);
+  const [gameLimit, setGameLimit] = useState(10);
   const [isFetching, setIsFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [importReport, setImportReport] = useState<{
+    detected: number;
+    imported: number;
+    duplicates: number;
+    errors: { index: number; reason: string; preview: string }[];
+  } | null>(null);
   const [importedGames, setImportedGames] = useState<GameMetadata[]>([]);
   const [previewGame, setPreviewGame] = useState<GameMetadata | null>(null);
 
@@ -61,14 +67,17 @@ export const ImportPage: React.FC = () => {
     navigate(`/review?gameId=${encodeURIComponent(gameId)}&autoReview=1${depthParam}`);
   };
 
-  const handleLoadSample = () => {
+  const handleLoadSample = async () => {
     setError(null);
+    setImportReport(null);
     setPlatform('pgn');
     setPgnInput(SAMPLE_PGN);
     try {
       const parsed = PgnParser.parseGame(SAMPLE_PGN);
+      await storageService.saveGamesIdempotent([parsed.metadata]);
+      await loadGames();
       setPreviewGame(parsed.metadata);
-      setSuccessMessage('Sample GM game loaded. Preview ready below — click Analyse Game to start Stockfish review!');
+      setSuccessMessage('Sample GM game loaded and saved. Preview ready below — open board or click Analyse Game!');
     } catch (err: any) {
       setError(err.message);
     }
@@ -78,42 +87,78 @@ export const ImportPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setSuccessMessage(null);
+    setImportReport(null);
     setPreviewGame(null);
     setIsFetching(true);
 
     try {
       let fetched: GameMetadata[] = [];
+      let totalDetected = 0;
+      let parseErrors: { index: number; reason: string; preview: string }[] = [];
+
       if (platform === 'chesscom') {
         if (!username.trim()) throw new Error('Please enter a Chess.com username');
         fetched = await ChessComImporter.fetchGames(username, 3, gameLimit);
+        totalDetected = fetched.length;
         if (fetched.length === 0) throw new Error(`No games found for Chess.com user "${username}".`);
       } else if (platform === 'lichess') {
         if (!username.trim()) throw new Error('Please enter a Lichess username');
         fetched = await LichessImporter.fetchGames(username, gameLimit);
+        totalDetected = fetched.length;
         if (fetched.length === 0) throw new Error(`No games found for Lichess user "${username}".`);
       } else if (platform === 'fen') {
         if (!fenInput.trim()) throw new Error('Please enter a valid FEN position');
         const meta = PgnParser.fromFen(fenInput);
         fetched = [meta];
+        totalDetected = 1;
       } else {
         if (!pgnInput.trim()) throw new Error('Please paste or upload valid PGN text');
-        const parsed = PgnParser.parseMultiPgn(pgnInput);
-        if (parsed.length === 0) throw new Error('Could not parse any valid chess games from the provided PGN.');
-        fetched = parsed.map((p) => p.metadata);
+        const detailed = PgnParser.parseMultiPgnDetailed(pgnInput);
+        totalDetected = detailed.totalDetected;
+        parseErrors = detailed.errors;
+        if (detailed.validGames.length === 0) {
+          if (parseErrors.length > 0) {
+            setImportReport({
+              detected: totalDetected,
+              imported: 0,
+              duplicates: 0,
+              errors: parseErrors,
+            });
+          }
+          throw new Error(
+            parseErrors[0]?.reason || 'Could not parse any valid chess games from the provided PGN.'
+          );
+        }
+        fetched = detailed.validGames.map((p) => p.metadata);
       }
 
-      await storageService.saveGames(fetched);
+      const { savedCount, skippedDuplicates } = await storageService.saveGamesIdempotent(fetched);
       await loadGames();
 
-      if (fetched.length === 1) {
+      if (totalDetected > 1 || parseErrors.length > 0 || skippedDuplicates > 0) {
+        setImportReport({
+          detected: totalDetected,
+          imported: savedCount,
+          duplicates: skippedDuplicates,
+          errors: parseErrors,
+        });
+      }
+
+      if (fetched.length === 1 && parseErrors.length === 0) {
         setPreviewGame(fetched[0]);
         setSuccessMessage(
           platform === 'fen'
             ? 'FEN position validated and saved! Open Review Studio to analyze live.'
+            : skippedDuplicates > 0
+            ? 'Game already in library (duplicate skipped). Preview ready below!'
             : 'Game parsed and saved! Preview ready below — choose an analysis mode to start.'
         );
       } else {
-        setSuccessMessage(`Successfully imported ${fetched.length} games! Click Analyse on any game in your library.`);
+        setSuccessMessage(
+          `Processed ${totalDetected} game(s): ${savedCount} imported, ${skippedDuplicates} duplicate(s) skipped${
+            parseErrors.length > 0 ? `, ${parseErrors.length} invalid` : ''
+          }.`
+        );
       }
     } catch (err: any) {
       setError(err.message || 'An error occurred during import');
@@ -130,20 +175,42 @@ export const ImportPage: React.FC = () => {
     reader.onload = async (event) => {
       try {
         setError(null);
+        setSuccessMessage(null);
+        setImportReport(null);
         const text = event.target?.result as string;
         setPgnInput(text);
-        const parsed = PgnParser.parseMultiPgn(text);
-        if (parsed.length === 0) {
-          setError('No valid games found in uploaded PGN file.');
+        const detailed = PgnParser.parseMultiPgnDetailed(text);
+        if (detailed.validGames.length === 0) {
+          if (detailed.errors.length > 0) {
+            setImportReport({
+              detected: detailed.totalDetected,
+              imported: 0,
+              duplicates: 0,
+              errors: detailed.errors,
+            });
+          }
+          setError(detailed.errors[0]?.reason || 'No valid games found in uploaded PGN file.');
           return;
         }
-        const games = parsed.map((p) => p.metadata);
-        await storageService.saveGames(games);
+        const games = detailed.validGames.map((p) => p.metadata);
+        const { savedCount, skippedDuplicates } = await storageService.saveGamesIdempotent(games);
         await loadGames();
-        if (games.length === 1) {
+        if (games.length === 1 && detailed.errors.length === 0) {
           setPreviewGame(games[0]);
         }
-        setSuccessMessage(`Successfully imported ${games.length} game(s) from PGN file!`);
+        if (detailed.totalDetected > 1 || detailed.errors.length > 0 || skippedDuplicates > 0) {
+          setImportReport({
+            detected: detailed.totalDetected,
+            imported: savedCount,
+            duplicates: skippedDuplicates,
+            errors: detailed.errors,
+          });
+        }
+        setSuccessMessage(
+          `File processed: ${savedCount} game(s) imported, ${skippedDuplicates} duplicate(s) skipped${
+            detailed.errors.length > 0 ? `, ${detailed.errors.length} invalid` : ''
+          }.`
+        );
       } catch (err: any) {
         setError(err.message || 'Error parsing uploaded PGN');
       }
@@ -313,6 +380,39 @@ export const ImportPage: React.FC = () => {
                 <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                   <span>{successMessage}</span>
+                </div>
+              )}
+
+              {importReport && (
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
+                  <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-slate-400 block">Detected</span>
+                      <strong className="text-white">{importReport.detected}</strong>
+                    </div>
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-emerald-400 block">Imported</span>
+                      <strong className="text-emerald-300">{importReport.imported}</strong>
+                    </div>
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-amber-400 block">Skipped</span>
+                      <strong className="text-amber-300">{importReport.duplicates}</strong>
+                    </div>
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-rose-400 block">Invalid</span>
+                      <strong className="text-rose-300">{importReport.errors.length}</strong>
+                    </div>
+                  </div>
+                  {importReport.errors.length > 0 && (
+                    <div className="space-y-1 max-h-28 overflow-y-auto pt-1 border-t border-slate-800">
+                      {importReport.errors.map((errItem) => (
+                        <div key={errItem.index} className="text-[11px] text-rose-300">
+                          <strong>Game #{errItem.index}:</strong> {errItem.reason}
+                          {errItem.preview ? ` ("${errItem.preview}...")` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </form>

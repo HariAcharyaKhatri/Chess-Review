@@ -122,8 +122,10 @@ export class SessionManager {
       engineClient.destroy();
     }
 
+    await engineClient.init();
     if (session.settings) {
       engineClient.applySettings(session.settings.threads, session.settings.hashMb);
+      await engineClient.waitUntilReady(3000);
     }
 
     session.status = 'running';

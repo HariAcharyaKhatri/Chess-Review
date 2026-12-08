@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { EngineSettings } from '../types/chess';
 import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
+import { soundService } from '../services/soundService';
 import {
   Settings as SettingsIcon,
   HardDrive,
@@ -58,9 +59,22 @@ export const SettingsPage: React.FC = () => {
     reader.onload = async (evt) => {
       try {
         const text = evt.target?.result as string;
-        const res = await storageService.importData(text);
-        alert(`Successfully imported ${res.gamesImported} games and ${res.resultsImported} analyses.`);
+        const replaceExisting =
+          gamesCount > 0
+            ? window.confirm(
+                'Replace all existing games & analyses with this backup?\n\nClick OK to Replace, or Cancel to Merge with existing data.'
+              )
+            : false;
+        const res = await storageService.importData(text, replaceExisting ? 'replace' : 'merge');
+        const loaded = await storageService.getSettings();
+        soundService.setEnabled(loaded.soundEnabled !== false);
+        setSettings(loaded);
         await loadSettingsAndStats();
+        alert(
+          `Backup restored (${replaceExisting ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
+            res.settingsRestored ? ', and engine/app settings restored' : ''
+          }.`
+        );
       } catch (err: any) {
         alert('Failed to import backup: ' + err.message);
       }

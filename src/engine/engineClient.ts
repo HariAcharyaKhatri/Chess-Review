@@ -83,8 +83,13 @@ export class EngineClient {
 
   // Ready listener for sequential command synchronization
   private readyResolve: (() => void) | null = null;
+  private workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string }>;
 
-  constructor() {}
+  constructor(
+    workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string }>
+  ) {
+    this.workerFactory = workerFactory;
+  }
 
   public getStatus(): EngineStatus {
     return this.status;
@@ -176,8 +181,9 @@ export class EngineClient {
 
   /**
    * Initializes the Stockfish Web Worker and executes the UCI handshake.
+   * Enforces bounded timeouts for both `uciok` and `readyok`.
    */
-  public async init(): Promise<void> {
+  public async init(timeoutMs: number = 15000): Promise<void> {
     if (this.status === 'ready') return;
     if (this.initPromise) return this.initPromise;
 
@@ -189,7 +195,9 @@ export class EngineClient {
       let targetUrl = '';
 
       try {
-        const { worker, workerUrl, blobUrl } = await this.createWorker();
+        const { worker, workerUrl, blobUrl } = this.workerFactory
+          ? await this.workerFactory()
+          : await this.createWorker();
         workerRef = worker;
         this.worker = worker;
         this.resolvedWorkerUrl = workerUrl;
@@ -207,11 +215,14 @@ export class EngineClient {
 
       await new Promise<void>((resolve, reject) => {
         let uciOkReceived = false;
+        let readyOkReceived = false;
 
         const timeout = setTimeout(() => {
-          if (!uciOkReceived) {
+          if (!readyOkReceived) {
             const err = new Error(
-              `Stockfish engine initialization timed out. Failed to receive uciok from ${targetUrl}`
+              !uciOkReceived
+                ? `Stockfish engine initialization timed out. Failed to receive uciok from ${targetUrl}`
+                : `Stockfish engine initialization timed out waiting for readyok after uciok from ${targetUrl}`
             );
             this.status = 'error';
             this.lastError = err.message;
@@ -219,7 +230,7 @@ export class EngineClient {
             this.destroy();
             reject(err);
           }
-        }, 10000);
+        }, timeoutMs);
 
         workerRef!.onmessage = (e: MessageEvent) => {
           const line = typeof e.data === 'string' ? e.data.trim() : '';
@@ -232,6 +243,7 @@ export class EngineClient {
             uciOkReceived = true;
             this.worker?.postMessage('isready');
           } else if (line === 'readyok') {
+            readyOkReceived = true;
             clearTimeout(timeout);
             this.status = 'ready';
             if (this.readyResolve) {
@@ -398,7 +410,7 @@ export class EngineClient {
 
   /**
    * Evaluates a chess position given its FEN and options.
-   * Emits live telemetry during the search.
+   * Includes controlled single-retry recovery if a cold worker stalls or times out.
    */
   public async evaluatePosition(
     fen: string,
@@ -406,12 +418,6 @@ export class EngineClient {
     legacyTimeLimitMs: number = 3000,
     legacySignal?: AbortSignal
   ): Promise<PositionEvaluation> {
-    await this.init();
-
-    if (!this.worker || this.status === 'error') {
-      throw new Error(`Stockfish engine is unavailable: ${this.lastError || 'Engine not initialized'}`);
-    }
-
     let depth = 12;
     let timeLimitMs = 3000;
     let multipv = 1;
@@ -430,9 +436,57 @@ export class EngineClient {
       signal = optionsOrDepth.signal;
     }
 
+    const maxAttempts = 2;
+    let lastErr: any = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (signal?.aborted) {
+        throw new DOMException('Evaluation aborted', 'AbortError');
+      }
+
+      try {
+        return await this.executeSingleSearch(fen, depth, timeLimitMs, multipv, onTelemetry, signal);
+      } catch (err: any) {
+        lastErr = err;
+        if (err?.name === 'AbortError' || signal?.aborted || attempt === maxAttempts) {
+          throw err;
+        }
+        // Reset stalled worker and retry once cleanly without requiring browser reload
+        console.warn(`[EngineClient] Search attempt ${attempt} failed (${err?.message}). Resetting worker and retrying...`);
+        this.destroy();
+      }
+    }
+
+    throw lastErr || new Error('Stockfish search failed.');
+  }
+
+  private async executeSingleSearch(
+    fen: string,
+    depth: number,
+    timeLimitMs: number,
+    multipv: number,
+    onTelemetry?: (t: EngineTelemetry) => void,
+    signal?: AbortSignal
+  ): Promise<PositionEvaluation> {
+    await this.init();
+
+    if (!this.worker || this.status === 'error') {
+      throw new Error(`Stockfish engine is unavailable: ${this.lastError || 'Engine not initialized'}`);
+    }
+
     // If already evaluating or awaiting a stop acknowledgment, synchronize cleanly via UCI isready
     if (this.isEvaluating || this.isStopping) {
       await this.stopAndWait();
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Evaluation aborted', 'AbortError');
+    }
+
+    if (multipv !== this.currentMultiPv) {
+      this.currentMultiPv = multipv;
+      this.worker?.postMessage(`setoption name MultiPV value ${multipv}`);
+      await this.waitUntilReady(3000);
     }
 
     if (signal?.aborted) {
@@ -449,11 +503,6 @@ export class EngineClient {
       this.currentReject = reject;
       this.currentTelemetryCallback = onTelemetry || null;
 
-      if (multipv !== this.currentMultiPv) {
-        this.currentMultiPv = multipv;
-        this.worker?.postMessage(`setoption name MultiPV value ${multipv}`);
-      }
-
       // Handle abort signal
       let abortHandler: (() => void) | null = null;
       if (signal) {
@@ -469,7 +518,8 @@ export class EngineClient {
         signal.addEventListener('abort', abortHandler, { once: true });
       }
 
-      // Safety timeout
+      // Generous safety timeout accounting for cold WASM compilation & hash allocation
+      const safetyTimeoutMs = Math.max(8000, timeLimitMs + 6000);
       const timer = setTimeout(() => {
         if (this.isEvaluating) {
           this.stop();
@@ -479,7 +529,7 @@ export class EngineClient {
             reject(new Error('Search timed out before receiving engine evaluation.'));
           }
         }
-      }, timeLimitMs + 3000);
+      }, safetyTimeoutMs);
 
       this.worker?.postMessage(`position fen ${fen}`);
       this.worker?.postMessage(`go depth ${depth} movetime ${timeLimitMs}`);

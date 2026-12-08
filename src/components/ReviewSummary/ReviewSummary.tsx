@@ -140,7 +140,7 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
               {activeMove.classification === 'brilliant' ? 'Masterful Piece Sacrifice!' : 'Only Move Preserving Victory!'}
             </span>
           </div>
-          <span className="font-mono text-emerald-400 font-bold">100% Accuracy</span>
+          <span className="font-mono text-emerald-400 font-bold">{activeMove.accuracy}% Accuracy</span>
         </div>
       )}
 

@@ -204,7 +204,9 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <span className="text-xs text-slate-400 block mb-1">Average Accuracy</span>
                       <span className="text-2xl font-extrabold text-white font-mono">
-                        {comparison.oldestSample.avgAccuracy}%
+                        {comparison.oldestSample.analyzedGames > 0
+                          ? `${comparison.oldestSample.avgAccuracy}%`
+                          : <span className="text-base text-slate-400">Not analyzed</span>}
                       </span>
                     </div>
 
@@ -218,14 +220,22 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <span className="text-xs text-slate-400 block mb-1">Centipawn Loss</span>
                       <span className="text-2xl font-extrabold text-slate-300 font-mono">
-                        {comparison.oldestSample.avgAcpl} <span className="text-xs text-slate-500 font-normal">cp</span>
+                        {comparison.oldestSample.analyzedGames > 0 ? (
+                          <>
+                            {comparison.oldestSample.avgAcpl} <span className="text-xs text-slate-500 font-normal">cp</span>
+                          </>
+                        ) : (
+                          <span className="text-base text-slate-400">N/A</span>
+                        )}
                       </span>
                     </div>
 
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <span className="text-xs text-slate-400 block mb-1">Blunders / Game</span>
                       <span className="text-2xl font-extrabold text-rose-400 font-mono">
-                        {comparison.oldestSample.blundersPerGame}
+                        {comparison.oldestSample.analyzedGames > 0
+                          ? comparison.oldestSample.blundersPerGame
+                          : <span className="text-base text-slate-400">N/A</span>}
                       </span>
                     </div>
                   </div>
@@ -247,7 +257,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Average Accuracy</span>
-                        {comparison.deltaAccuracy !== 0 && (
+                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaAccuracy !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaAccuracy > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -259,7 +269,9 @@ export const ComparePage: React.FC = () => {
                         )}
                       </div>
                       <span className="text-2xl font-extrabold text-emerald-400 font-mono">
-                        {comparison.recentSample.avgAccuracy}%
+                        {comparison.recentSample.analyzedGames > 0
+                          ? `${comparison.recentSample.avgAccuracy}%`
+                          : <span className="text-base text-slate-400">Not analyzed</span>}
                       </span>
                     </div>
 
@@ -285,7 +297,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Centipawn Loss</span>
-                        {comparison.deltaAcpl !== 0 && (
+                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaAcpl !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaAcpl < 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -297,14 +309,16 @@ export const ComparePage: React.FC = () => {
                         )}
                       </div>
                       <span className="text-2xl font-extrabold text-slate-300 font-mono">
-                        {comparison.recentSample.avgAcpl} <span className="text-xs text-slate-500 font-normal">cp</span>
+                        {comparison.recentSample.analyzedGames > 0
+                          ? <>{comparison.recentSample.avgAcpl} <span className="text-xs text-slate-500 font-normal">cp</span></>
+                          : <span className="text-base text-slate-400">N/A</span>}
                       </span>
                     </div>
 
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Blunders / Game</span>
-                        {comparison.deltaBlunders !== 0 && (
+                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaBlunders !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaBlunders < 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -316,7 +330,7 @@ export const ComparePage: React.FC = () => {
                         )}
                       </div>
                       <span className="text-2xl font-extrabold text-rose-400 font-mono">
-                        {comparison.recentSample.blundersPerGame}
+                        {comparison.recentSample.analyzedGames > 0 ? comparison.recentSample.blundersPerGame : <span className="text-base text-slate-400">N/A</span>}
                       </span>
                     </div>
                   </div>

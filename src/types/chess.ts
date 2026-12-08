@@ -207,6 +207,7 @@ export interface PlayerStats {
 export interface ComparisonSample {
   label: string;
   gameCount: number;
+  analyzedGames: number;
   dateRange: { from: string; to: string };
   avgAccuracy: number;
   avgAcpl: number;

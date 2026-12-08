@@ -227,10 +227,12 @@ export const PlayerPage: React.FC = () => {
                 <Target className="h-4 w-4 text-emerald-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400 font-mono">
-                {stats.averageAccuracy}%
+                {stats.analyzedGames > 0 ? `${stats.averageAccuracy}%` : 'Not analyzed'}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                W: {stats.averageWhiteAccuracy}% • B: {stats.averageBlackAccuracy}%
+                {stats.analyzedGames > 0
+                  ? `W: ${stats.averageWhiteAccuracy}% • B: ${stats.averageBlackAccuracy}%`
+                  : 'Run Stockfish analysis for accuracy'}
               </div>
             </div>
 
@@ -241,7 +243,13 @@ export const PlayerPage: React.FC = () => {
                 <TrendingUp className="h-4 w-4 text-blue-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono">
-                {stats.averageAcpl} <span className="text-xs text-slate-400 font-normal">cp</span>
+                {stats.analyzedGames > 0 ? (
+                  <>
+                    {stats.averageAcpl} <span className="text-xs text-slate-400 font-normal">cp</span>
+                  </>
+                ) : (
+                  <span className="text-lg text-slate-400">N/A</span>
+                )}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 {stats.analyzedGames} analyzed games
@@ -255,10 +263,10 @@ export const PlayerPage: React.FC = () => {
                 <AlertTriangle className="h-4 w-4 text-rose-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-rose-400 font-mono">
-                {stats.blundersPerGame}
+                {stats.analyzedGames > 0 ? stats.blundersPerGame : <span className="text-lg text-slate-400">N/A</span>}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                Mistakes: {stats.mistakesPerGame} / game
+                {stats.analyzedGames > 0 ? `Mistakes: ${stats.mistakesPerGame} / game` : 'Analysis pending'}
               </div>
             </div>
           </div>

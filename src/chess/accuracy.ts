@@ -152,6 +152,7 @@ export class AccuracyService {
 
   /**
    * Calculates breakdown of accuracy and ACPL across Opening, Middlegame, and Endgame.
+   * Guarantees every move belongs to strictly ONE phase with zero double-counting.
    */
   static calculatePhaseMetrics(moves: MoveAnalysis[]): GamePhaseMetrics {
     const calcPhase = (phaseMoves: MoveAnalysis[]): PhaseAccuracy => {
@@ -177,14 +178,26 @@ export class AccuracyService {
       };
     };
 
-    const openingMoves = moves.filter((m) => m.phase === 'opening');
-    const middlegameMoves = moves.filter((m) => m.phase === 'middlegame');
-    const endgameMoves = moves.filter((m) => m.phase === 'endgame');
+    const openingMoves: MoveAnalysis[] = [];
+    const middlegameMoves: MoveAnalysis[] = [];
+    const endgameMoves: MoveAnalysis[] = [];
+
+    for (const m of moves) {
+      const resolvedPhase =
+        m.phase || (m.ply <= 16 ? 'opening' : m.ply <= 40 ? 'middlegame' : 'endgame');
+      if (resolvedPhase === 'opening') {
+        openingMoves.push(m);
+      } else if (resolvedPhase === 'middlegame') {
+        middlegameMoves.push(m);
+      } else {
+        endgameMoves.push(m);
+      }
+    }
 
     return {
-      opening: calcPhase(openingMoves.length > 0 ? openingMoves : moves.slice(0, 16)),
-      middlegame: calcPhase(middlegameMoves.length > 0 ? middlegameMoves : moves.slice(16, 40)),
-      endgame: calcPhase(endgameMoves.length > 0 ? endgameMoves : moves.slice(40)),
+      opening: calcPhase(openingMoves),
+      middlegame: calcPhase(middlegameMoves),
+      endgame: calcPhase(endgameMoves),
     };
   }
 }
