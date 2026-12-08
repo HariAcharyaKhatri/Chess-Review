@@ -1,83 +1,96 @@
-# Chess Review — Final QA & Independent Stage-2 Audit Report
+# Chess Review — Final QA, Engine Parity & Release-Quality Audit Report
 
 **Project:** Chess Review  
 **Repository:** https://github.com/HariAcharyaKhatri/Chess-Review  
 **Live Deployment:** https://hariacharyakhatri.github.io/Chess-Review/  
-**Verified Commits:**  
-- `a8b3212` — Stage-1 fixes (`CR-01` – `CR-09`) — Actions Run: https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48087424792 (`success`)  
-- `50ef4bb` — Desktop `1280x800` ReviewPage header/board overlap fix — Actions Run: https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48092293306 (`success`)  
-- `8c72d97` — Stage-2 accuracy null/unavailable states & regression tests — Actions Run: https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48097780736 (`success`)  
-- `7816cb6` — Tablet `768px` navbar overflow fix — Actions Run: https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48101800242 (`success`)  
+**Verified Release Commits & GitHub Actions Runs:**  
+- `a8b3212` — Stage-1 fixes (`CR-01` – `CR-09`) — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48087424792 (`success`)  
+- `50ef4bb` — Desktop `1280x800` ReviewPage header/board overlap fix — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48092293306 (`success`)  
+- `8c72d97` — Stage-2 accuracy null/unavailable states & regression tests — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48097780736 (`success`)  
+- `7816cb6` — Tablet `768px` navbar overflow fix — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48101800242 (`success`)  
+- `93f8b78` — Terminal `mate 0` handling, legacy compatibility & Stockfish 10 vs 19 parity benchmark — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48112132305 (`success`)  
+- `5b0066b` — Mobile `Stockfish Live` variation overflow fix (`min-w-0`, `overflow-x-hidden`) — https://github.com/HariAcharyaKhatri/Chess-Review/actions/runs/48115636794 (`success`)  
 
 ---
 
-## 1. Stage-1 Issue Resolution Matrix (`CR-01` – `CR-09` + `UI-01`)
+## 1. Stage-1 & Stage-2 Issue Resolution Summary (`CR-01` – `CR-09` + `UI-01`, `UI-02`, `UI-03`)
 
-| ID | Issue Summary | Fix Implemented | Regression Test(s) | Live Browser Verification | Final Status |
-|---|---|---|---|---|---|
-| **CR-01** | Sample game mismatch & silent fallback on missing `?gameId=` | `handleLoadSample()` persists via `storageService.saveGamesIdempotent`; `ReviewPage.tsx` renders `"Requested Game Not Found"` | `tests/pgnParser.test.ts` | `#/import` -> `Load Sample Game` -> `Open Board` loads `Gukesh, Dommaraju vs Sindarov, Javokhir`; `#/review?gameId=invalid-missing-id` shows `"Requested Game Not Found"` | **Fixed and Verified** |
-| **CR-02** | First-run Stockfish timeout / `uciok`-without-`readyok` hang | `EngineClient.init(15000)` checks both `uciok` & `readyok`; `applySettings()` awaits `init()` + `waitUntilReady(3000)`; `evaluatePosition()` adds 1-retry worker reset | `tests/engineClient.test.ts` | Cold DB (`0` games) -> 82-ply `Deep (d15)` Byrne–Fischer & 67-ply `Balanced (d12)` Gukesh–Sindarov completed without page reload | **Fixed and Verified** |
-| **CR-03** | Unanalyzed Stats & Compare displayed `100%` / `0%` | `PlayerAnalytics` & `AccuracyService` return `null` when `analyzedGames === 0`; `PlayerPage` & `ComparePage` render `"Not analyzed"` / `"N/A"` | `tests/accuracy.test.ts`, `tests/queueAndAnalytics.test.ts` | Before analysis, `#/player` and `#/compare` display `"Not analyzed"` and `"N/A"` | **Fixed and Verified** |
-| **CR-04** | Phase double-counting, hardcoded `100%`, drill clarity | Strict 1-phase assignment in `calculatePhaseMetrics`; `{activeMove.accuracy}%` in `ReviewSummary`; `opening.plies > 0` guard in `AccuracyCard`; early-ply note in `DrillsPage` | `tests/accuracy.test.ts` | Verified per-move accuracy and non-overlapping phase breakdown on `#/review` & `#/report` | **Fixed and Verified** |
-| **CR-05** | Chess.com / Lichess import limit defaulted to 30 | Default `gameLimit` set to `10` (`"Last 10 Games"`) in `ImportPage.tsx` | — | Verified both Chess.com and Lichess tabs default to `"10"` | **Fixed and Verified** |
-| **CR-06** | Headerless multi-PGN splitting & duplicate imports | Blank-line + result splitting in `PgnParser.splitMultiPgn`; deterministic 32-bit FNV-1a IDs; `saveGamesIdempotent()` | `tests/pgnParser.test.ts` | Re-importing `1. d4 d5 *` reported `Detected: 1, Imported: 0, Skipped: 1` (0 duplicates) | **Fixed and Verified** |
-| **CR-07** | Partial-invalid multi-PGN lacked error reasons | `PgnParser.parseMultiPgnDetailed()` + Import Summary UI (`Detected / Imported / Skipped / Invalid` + reason) | `tests/pgnParser.test.ts` | `1. d4 d5 *\n\n1. e5 *` reported `Detected: 2, Imported: 1, Invalid: 1` with `Game #2` legality reason | **Fixed and Verified** |
-| **CR-08** | Batch Analysis auto-selected 10 games | Initial `selectedIds` set to `new Set()`; `Select All`, `Select Unanalysed`, `Clear Selection`, full preset support, Step 3 preview | — | Verified `#/analysis` starts at `0 currently selected`; 2-game Depth 10 batch ran and completed `2 / 2` | **Fixed and Verified** |
-| **CR-09** | Settings JSON restore ignored `settings` | `storageService.importData(json, mode)` restores `settings` with Replace vs Merge prompt | — | Verified export + restore of `backup_test.json` (`depth: 15`, `boardTheme: "blue"`, `movetimeMs: 2000`, `soundEnabled: false`) persisted across reload | **Fixed and Verified** |
-| **UI-01** | Desktop `1280x800` ReviewPage header/player-bar overlap | Removed `lg:overflow-hidden` clip, switched to `justify-start` & `calc(100vh-360px)` board cap | — | `headerRect.bottom (130.90) <= topPlayerRect.top (140.90)` (10px clearance, 0 horizontal overflow) | **Fixed and Verified** |
-
----
-
-## 2. Stage-2 Independent Audit & Improvements
-
-1. **Invalid / Non-Finite Evaluations (`src/chess/accuracy.ts`, `src/analysis/reviewPipeline.ts`):**
-   - Replaced the old `100` fallback on non-finite `winProbBefore`/`winProbAfter` with explicit `null` (`unavailable`/`unevaluated` state), added `AccuracyService.isValidScore()`, and marked unevaluated moves with `accuracy: null, isEvaluated: false`.
-2. **Consistent Missing-Data Handling Across Types, Analytics & UI:**
-   - Updated `MoveAnalysis`, `PhaseAccuracy`, `GameAnalysisResult`, `PlayerStats`, and `ComparisonSample` in `src/types/chess.ts` to type unavailable accuracy/ACPL/performance values as `number | null`.
-   - `AccuracyService.calculateAggregateMetrics` and `AccuracyService.calculatePerformanceRating` return `null` on empty/unevaluated samples rather than `0%` or `100%`.
-   - Fixed `PlayerAnalytics.generateStats` (`src/services/playerAnalytics.ts`) so opening and time-control averages divide by `analyzedGames` (not total `games`) and return `null` when `analyzedGames === 0`.
-   - Updated `AccuracyCard.tsx`, `ReviewSummary.tsx`, `GameTable.tsx`, `ReviewPage.tsx`, `GameReportPage.tsx`, `SessionAnalysisPage.tsx`, `PlayerPage.tsx`, `ComparePage.tsx`, and `improvementService.ts` via `AccuracyService.formatAccuracy(...)` (`N/A` / `—` / `Unevaluated`).
-3. **Tablet `768x1024` Navbar Overflow Fix (`src/components/Navbar.tsx`):**
-   - Fixed `hidden md:flex xl:hidden` -> `hidden lg:flex xl:hidden` so the 7-link medium nav no longer collides with the hamburger toggle at `768px`.
-   - Verified at `768x1024` on `#/` and `#/review`: hamburger button `right = 738.4 <= 768`, drawer opens cleanly with all 10 routes inside `746.4 <= 768`, and `0` console errors.
-4. **Separate White & Black Accuracy Display Confirmed:**
-   - Confirmed across `#/review`, `#/report`, `AccuracyCard`, `GameTable`, and `SessionAnalysisPage` that White and Black accuracies are always displayed separately (never replaced by a combined average as primary game accuracy).
+| ID | Issue Summary | Fix Implemented | Live Verification | Status |
+|---|---|---|---|---|
+| **CR-01** | Sample game mismatch & silent fallback on missing `?gameId=` | `handleLoadSample()` persists via `saveGamesIdempotent`; `ReviewPage` renders `"Requested Game Not Found"` | `#/import` -> `Load Sample Game` -> `Open Board` opens `Gukesh vs Sindarov`; invalid ID shows error | **Fixed and Verified** |
+| **CR-02** | First-run Stockfish timeout / `uciok`-without-`readyok` hang | `EngineClient.init(15000)` enforces `uciok` & `readyok`; `applySettings()` awaits `init()`; 1-retry worker reset | Cold DB 82-ply `Deep (d15)` Byrne–Fischer & 67-ply `Balanced (d12)` Gukesh–Sindarov completed without reload | **Fixed and Verified** |
+| **CR-03** | Unanalyzed Stats & Compare displayed `100%` / `0%` | `AccuracyService` & `PlayerAnalytics` return `null` when unevaluated; UI shows `"Not analyzed"` / `"N/A"` | `#/player` and `#/compare` show `"Not analyzed"` / `"N/A"` before analysis | **Fixed and Verified** |
+| **CR-04** | Phase double-counting, hardcoded `100%`, drill clarity | Strict 1-phase allocation; `{activeMove.accuracy}%`; `opening.plies > 0` guard; early-ply drill note | Verified per-move accuracy and phase breakdown on `#/review` & `#/report` | **Fixed and Verified** |
+| **CR-05** | Chess.com / Lichess import limit defaulted to 30 | Default `gameLimit` set to `10` (`"Last 10 Games"`) | Both tabs default to `"10"` | **Fixed and Verified** |
+| **CR-06** | Headerless multi-PGN splitting & duplicate imports | Blank-line + result splitting; deterministic 32-bit FNV-1a IDs; `saveGamesIdempotent()` | Re-importing `1. d4 d5 *` skipped duplicate (`Imported: 0, Skipped: 1`) | **Fixed and Verified** |
+| **CR-07** | Partial-invalid multi-PGN lacked error reasons | `parseMultiPgnDetailed()` + Import Summary UI (`Detected / Imported / Skipped / Invalid` + reason) | `1. d4 d5 *\n\n1. e5 *` reported `Detected: 2, Imported: 1, Invalid: 1` with reason | **Fixed and Verified** |
+| **CR-08** | Batch Analysis auto-selected 10 games | Initial `selectedIds = new Set()`; quick selection buttons & Step 3 preview | `#/analysis` starts at `0`; 2-game Depth 10 batch completed `2 / 2` | **Fixed and Verified** |
+| **CR-09** | Settings JSON restore ignored `settings` | `importData(json, mode)` restores `settings` with Replace vs Merge prompt | Restored `depth: 15`, `boardTheme: "blue"`, `movetimeMs: 2000` across reload | **Fixed and Verified** |
+| **UI-01** | Desktop `1280x800` ReviewPage header/player-bar overlap | `justify-start`, `calc(100vh-360px)` board cap, removed `lg:overflow-hidden` clip | `headerRect.bottom (130.90) <= topPlayerRect.top (140.90)` (10px gap, 0 overlap) | **Fixed and Verified** |
+| **UI-02** | Tablet `768x1024` navbar overflow | Changed medium nav from `hidden md:flex` to `hidden lg:flex` (`Navbar.tsx`) | Hamburger `right = 738.4 <= 768`; drawer fits `<= 746.4`; `0` console errors | **Fixed and Verified** |
+| **UI-03** | Mobile `375x812` `Stockfish Live` variation horizontal overflow | Added `min-w-0` on grid columns & Multi-PV buttons, `overflow-x-hidden` on `ReviewPage` | `#root/body/header/main/nav` all `369.6px <= 375px` with Multi-PV active | **Fixed and Verified** |
 
 ---
 
-## 3. Numerical Accuracy Validation & Engine Architecture Notes
+## 2. Independent Engine Validation & Parity Benchmark (Stage-3)
 
-- **Automated Mathematical Validation (`tests/accuracy.test.ts` & `tests/queueAndAnalytics.test.ts`):**
-  - **12 test files passed (12/12)**, **83 tests passed (83/83)**, **0 failed, 0 skipped** (`npm test`, Vitest v2.1.9).
-  - Validated: score perspective normalization (`EngineClient` flips sign when FEN turn is `'b'`), centipawn loss (`>= 0`), mate-in-N transitions (`mate+2 -> mate+1` = 0 CPL / 100%; `mate+2 -> +100cp` >= 2000 CPL / `< 20%`), custom tolerance band (`deltaWinProb <= 0.65 && CPL <= 12 -> 100%`), lost-position guard (`winProbBefore < 20 && CPL > 60`), strict single-phase allocation, null-safe empty samples, and performance Elo monotonicity (`[400, 2950]`).
-- **TypeScript & Production Build:**
-  - `npx tsc --noEmit`: `0` errors.
-  - `npm run build` (Vite 6.4.5): `dist/` built cleanly.
-- **Engine Variance & Chess.com Comparison Causes (Documented, Not Manipulated):**
-  - Browser `stockfish.js` / `stockfish.wasm.js` (`node_modules/stockfish.js/Readme.md`) runs as a single-threaded Web Worker (`Threads = 1`), capped at `32 MB` memory, with Syzygy tablebases disabled and iterative-deepening loop breaks for UI responsiveness.
-  - Chess Review uses a transparent Lichess-inspired winning-chance model (`50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)`), rather than Chess.com's proprietary CAPS curve or server-side multi-threaded NNUE depths.
+- **Reproducible Benchmark Script:** [scripts/benchmark-engine-parity.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/scripts/benchmark-engine-parity.mjs)  
+- **Retained Benchmark Data:** [benchmarks/stockfish-parity-results.json](file:///d:/HARI%20KHATRI/Chess%20Review/benchmarks/stockfish-parity-results.json)  
+
+### Engine Configurations Compared (`Depth = 12`, `Hash = 32 MB`, `Threads = 1`, `movetime = 2500 ms`)
+1. **Browser Engine:** `Stockfish 2019-08-15 Multi-Variant` (`stockfish.js@10.0.2`, classical HCE evaluation, single-threaded Web Worker, no NNUE, 32 MB memory cap, Syzygy disabled). Note: `AnalysisPage.tsx` was updated from `"Stockfish 16+ WASM"` to `"Stockfish 10 WASM"` to accurately reflect the shipped engine.
+2. **Independent Native Reference Engine:** Official `Stockfish 19` (`stockfish-windows-x86-64-universal.exe`, NNUE evaluation, constrained to `Hash = 32`, `Threads = 1` for parity).
+
+### 22-Position Benchmark Results (Opening, Middlegame, Endgame, Tactical, Forced Mate, Terminal Checkmate)
+- **Positions Evaluated:** `22` (White-to-move and Black-to-move across all phases).
+- **Best-Move Agreement:** `12 / 22` (`54.5%`).
+- **Mean Absolute Centipawn Difference (`|delta_cp|`, non-terminal):** `118.6 cp`.
+- **Mate & Perspective Verification:**
+  - Exact mate-distance match on `EG-05` (`mate: 2`), `FM-02` (`mate: 1`), and `TM-01` (`mate: 1` normalized to White's perspective).
+  - 100% consistent White-normalized score sign on all White-to-move and Black-to-move positions (`OP-04`: `-444` vs `-631`; `OP-05`: `-427` vs `-699`; `MG-02`: `-849` vs `-814`; `FM-03`: `-1323` vs `-785`).
+
+### Complete-Game Benchmark & Accuracy Algorithm Isolation
+Evaluating all unique positions in both complete games with **both** engines and applying the **exact same** `AccuracyService` winning-chance model (`Depth = 12`, `Hash = 32`, `Threads = 1`):
+
+| Game | Plies | Best-Move Agreement | Browser Stockfish 10 (W / B Acc, ACPL) | Native Stockfish 19 NNUE (W / B Acc, ACPL) |
+|---|---|---|---|---|
+| **Donald Byrne vs Robert James Fischer (1956)** | 82 | `58.5%` | `85.4% / 92.6%` (`63.4 / 27.3 cp`) | `93.2% / 98.9%` (`55.6 / 9.2 cp`) |
+| **Gukesh, Dommaraju vs Sindarov, Javokhir (2024)** | 67 | `50.7%` | `87.2% / 81.4%` (`40.9 / 60.5 cp`) | `95.2% / 91.4%` (`17.0 / 37.7 cp`) |
+
+**Key Engineering Finding:**  
+The `AccuracyService` winning-chance model is **not** under-scoring GM play: when supplied with modern NNUE Stockfish 19 evaluations, the exact same accuracy formula scores **Gukesh–Sindarov at `95.2% / 91.4%`** and **Fischer's Game of the Century at `98.9%` (`9.2 cp` ACPL)**. The ~8–10% difference from Stockfish 19 / Chess.com is caused by the **browser Stockfish 10 classical HCE engine** (`stockfish.js@10.0.2`), which diverges from NNUE on ~42–49% of quiet GM positional moves.
 
 ---
 
-## 4. Stage-2 Live Browser E2E Verification (`https://hariacharyakhatri.github.io/Chess-Review/`)
+## 3. Mate-in-Zero, Invalid Scores, Missing Data & Legacy Compatibility Audit
 
-- **Fresh-Browser 82-Ply Depth 15 Analysis (Byrne vs Fischer, 1956):**
-  - Cleared DB (`0` games) -> imported PGN -> ran **Deep (d15)** on `#/review` without reload -> completed all 82 plies:
-  - **Donald Byrne (White):** `85.6%` Accuracy, `54.2 cp` ACPL
-  - **Robert James Fischer (Black):** `92.3%` Accuracy, `82.1 cp` ACPL
-- **Complete Depth 10 Two-Game Batch (`#/analysis` -> `#/session/...`):**
-  - Selected 2 games, **Fast (Depth 10)** preset -> completed `2 / 2`:
-  - `Donald Byrne vs Robert James Fischer`: `W 81.7% / B 91.2%` (`6` blunders, `3` mistakes)
-  - `Gukesh, Dommaraju vs Sindarov, Javokhir`: `W 85.7% / B 81.5%` (`1` blunder, `10` mistakes)
-- **Interactive Review Controls:**
-  - Verified Depth presets (`Fast d10`, `Balanced d12`, `Deep d15`), Multi-PV Live Engine (`d14 • 60k n/s`, 3 variations), Evaluation Graph click navigation (`1/82 -> 49/82`), clickable `Theory` tab replay (`Nf6`) + `Return to Game`, and manual colored arrows (right-click drag renders SVG arrows).
-- **All 10+ Routes Across Desktop (`1280x800`), Tablet (`768x1024`), Mobile (`375x812`):**
-  - Visited `#/`, `#/import`, `#/analysis`, `#/analysis/session/...`, `#/review`, `#/report`, `#/drills`, `#/openings`, `#/player`, `#/compare`, `#/settings` with **0 console errors** and no page-level horizontal overflow.
+- **Terminal Checkmate (`mate 0`) Bug Fixed:** `stockfish.js` (`Stockfish 2019-08-15`) emits `info depth 0 score mate 0` **without** emitting `bestmove (none)` on terminal checkmate positions, which previously caused an 8-second safety-timeout stall and mapped `mate 0` to `0 cp` (50% draw).
+  - `EngineClient.evaluatePosition` (`src/engine/engineClient.ts`) now short-circuits terminal `isCheckmate()` (`{ type: 'mate', value: turn === 'b' ? 1 : -1 }`) and `isStalemate() / isInsufficientMaterial()` (`{ type: 'cp', value: 0 }`) immediately via `chess.js`.
+  - `EngineClient.handleEngineLine`, `UciParser.formatScore` (`src/engine/uciParser.ts`), and `AccuracyService.scoreToCentipawns` (`src/chess/accuracy.ts`) preserve `-0` / `+0` mate perspective (`±2500 cp`, `'M0'` / `'-M0'`).
+- **Invalid/Non-Finite Evals & Empty Samples:** `calculateMoveAccuracy`, `calculateAggregateMetrics`, and `calculatePerformanceRating` return `null` instead of `100%` or `0%`; `AccuracyCard`, `GameReportPage`, `ReviewSummary`, `GameTable`, `SessionAnalysisPage`, `PlayerPage`, and `ComparePage` display `N/A` / `—` / `Unevaluated`.
+- **Legacy Saved Analysis Compatibility:** `AccuracyCard` and `GameReportPage` use nullish coalescing (`??`) for optional `whitePerformanceRating` / `blackPerformanceRating`; `calculatePhaseMetrics` handles legacy `MoveAnalysis` objects missing optional `phase` or `isEvaluated` fields.
 
 ---
 
-## 5. Remaining Limitations & Scope Notes
+## 4. Automated Test, Build & Cross-Browser / Mobile Verification
 
-1. **Independent Stockfish Worker Parity Check via `page.evaluate`:** Blocked in `webview_browser` (`UNSUPPORTED_PAGE_EVALUATE`), and `public/engines/stockfish.js` is compiled strictly as an Emscripten Web Worker (`postMessage`/`importScripts`) rather than a Node CLI binary. Live browser Multi-PV and Depth 15/10 outputs were verified directly in the UI, while an isolated external-binary FEN-by-FEN parity diff was not executed in this environment.
-2. **Cross-Browser Matrix:** Automated browser verification ran in the Chromium-based `webview_browser` engine; Mozilla Firefox and Microsoft Edge were not separately launched in this environment.
-3. **Manual Arrow UX Note:** In `Draw` mode on desktop, right-click drag draws colored arrows on the board SVG, whereas left-click drag does not draw arrows.
+- **Vitest (`npm test`):** **12 test files passed (12/12)**, **86 tests passed (86/86)**, **0 failed, 0 skipped**.
+- **TypeScript (`npx tsc --noEmit`):** **0 errors**.
+- **Production Build (`npm run build`):** `dist/` built cleanly (`5.19s`).
+- **Chromium (`webview_browser`) Live E2E (`https://hariacharyakhatri.github.io/Chess-Review/`):**
+  - Fresh-browser 82-ply `Deep (d15)` Byrne–Fischer (`White: 85.6% / 54.2 cp`, `Black: 92.3% / 82.1 cp`, separate W/B display).
+  - Complete 2-game `Fast (d10)` batch (`Byrne–Fischer: W 81.7% / B 91.2%`; `Gukesh–Sindarov: W 85.7% / B 81.5%`, `2 / 2` completed).
+  - Interactive presets (`d10/d12/d15`), Multi-PV Live Engine, Eval Graph click navigation, `Theory` tab replay + `Return to Game`, and manual colored arrows.
+  - All 10+ routes checked across Desktop (`1280x800`), Tablet (`768x1024`), and Mobile (`375x812` & `390x844`) with **0 console errors**.
+- **Mobile Touch & Viewport E2E (`375x812` & `390x844`):**
+  - Verified tap-to-move (`e2 -> e4`), `Back to Game`, `Draw` mode tap-to-draw (`g1 -> f3` SVG arrow), `Theory` tab tap (`3. Bc4`) + `Return to Game`, `MobileBottomNav` taps, and post-fix `Stockfish Live` Multi-PV widths (`#root/body/header/main/nav = 369.6px <= 375px`, `0` horizontal scroll, `0` console errors).
+- **Microsoft Edge (`msedge.exe` headless CDP, `1280x800`):**
+  - Verified `#/`, `#/import`, `#/analysis`, `#/review`, `#/openings`, `#/player`, `#/compare`, `#/settings` on live GitHub Pages: `noOverflow: true` on all 8 routes, `errors: []` (`0` exceptions, `0` console errors).
+
+---
+
+## 5. Remaining Limitations
+
+1. **Mozilla Firefox:** Not installed in the local Windows environment (`C:\Program Files\Mozilla Firefox\firefox.exe` absent), so live Firefox execution was not performed; Chromium (via Playwright/webview) and Microsoft Edge were both tested directly against the live deployment.
+2. **Mobile Rank-1 Tap Scroll:** On `375x812` mobile `#/review`, rank 1 (`g1`) can sit near/behind the fixed `MobileBottomNav` bar at initial scroll, requiring scrolling the board into view before tapping rank 1 squares.
+3. **Desktop Manual Arrow Gesture:** On desktop in `Draw` mode, right-click drag draws colored SVG arrows, whereas left-click drag moves pieces rather than drawing arrows.
