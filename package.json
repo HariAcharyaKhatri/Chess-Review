@@ -4,7 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "sync-assets": "node scripts/sync-worker-assets.mjs",
+    "predev": "node scripts/sync-worker-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-worker-assets.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
@@ -15,11 +18,13 @@
     "clsx": "^2.1.1",
     "idb": "^8.0.0",
     "lucide-react": "^0.468.0",
+    "maia3-js": "^0.2.0",
+    "onnxruntime-web": "^1.31.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
     "recharts": "^2.13.3",
-    "stockfish.js": "^10.0.2",
+    "stockfish": "^19.0.1",
     "tailwind-merge": "^2.5.5"
   },
   "devDependencies": {

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, EngineSettings, AnalysisSession, BenchmarkResult } from '../types/chess';
-import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
+import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { sessionManager } from '../analysis/sessionManager';
 import { engineClient } from '../engine/engineClient';
 import { DeviceMonitor } from '../services/deviceMonitor';
@@ -107,6 +107,11 @@ export const AnalysisPage: React.FC = () => {
     } else if (preset === 'unreviewed') {
       const unreviewed = games.filter((g) => !resultsMap.has(g.id)).map((g) => g.id);
       setSelectedIds(new Set(unreviewed));
+    } else if (preset === 'outdated') {
+      const outdated = games
+        .filter((g) => isLegacyOrOutdatedAnalysis(resultsMap.get(g.id)))
+        .map((g) => g.id);
+      setSelectedIds(new Set(outdated));
     } else {
       setSelectedIds(new Set());
     }
@@ -169,6 +174,28 @@ export const AnalysisPage: React.FC = () => {
       navigate(`/analysis/session/${encodeURIComponent(session.id)}`);
     } catch (err: any) {
       setSessionError(err.message || 'Failed to start single game analysis');
+    }
+  };
+
+  const outdatedGames = games.filter((g) => isLegacyOrOutdatedAnalysis(resultsMap.get(g.id)));
+
+  const handleReanalyseOutdated = async () => {
+    if (outdatedGames.length === 0) return;
+    setIsStartingSession(true);
+    setSessionError(null);
+    try {
+      await storageService.saveSettings(settings);
+      const session = await sessionManager.createSession(
+        outdatedGames,
+        settings,
+        `Upgrade Legacy SF10 -> Stockfish 19 (${outdatedGames.length} Games)`,
+        outdatedGames[0]?.white
+      );
+      sessionManager.startSession(session.id);
+      navigate(`/analysis/session/${encodeURIComponent(session.id)}`);
+    } catch (err: any) {
+      setSessionError(err.message || 'Failed to start legacy upgrade session');
+      setIsStartingSession(false);
     }
   };
 
@@ -279,6 +306,17 @@ export const AnalysisPage: React.FC = () => {
               >
                 Select Unanalysed
               </button>
+              {outdatedGames.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleReanalyseOutdated}
+                  disabled={isStartingSession}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-bold transition-colors disabled:opacity-40 cursor-pointer"
+                  title="Upgrade all legacy Stockfish 10 analyses to Stockfish 19 while keeping originals"
+                >
+                  Upgrade {outdatedGames.length} Legacy SF10
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleSelectPreset('clear')}
@@ -405,6 +443,41 @@ export const AnalysisPage: React.FC = () => {
                 </div>
 
                 <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">Stockfish 19 NNUE Variant</label>
+                  <select
+                    value={settings.engineVariant || 'auto'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        engineVariant: e.target.value as any,
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="auto">Auto (Lite NNUE fast default)</option>
+                    <option value="lite">Stockfish 19 Lite (~1.85 MB NNUE)</option>
+                    <option value="full">Stockfish 19 Full (~94.6 MB Large NNUE)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">Accuracy Mode</label>
+                  <select
+                    value={settings.accuracyMode || 'standard'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        accuracyMode: e.target.value as any,
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="standard">Standard Balanced</option>
+                    <option value="lichess">Lichess Compatible</option>
+                  </select>
+                </div>
+
+                <div>
                   <label className="text-xs text-slate-300 font-semibold block mb-1">Session Maximum Duration</label>
                   <select
                     value={settings.sessionTimeLimitMinutes}
@@ -440,15 +513,21 @@ export const AnalysisPage: React.FC = () => {
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-400">Engine Build:</span>
-                  <span className="font-mono text-emerald-400 font-bold">Stockfish 10 WASM</span>
+                  <span className="font-mono text-emerald-400 font-bold">Stockfish 19 NNUE WASM</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Active Profile:</span>
+                  <span className="font-mono text-teal-300">
+                    {settings.engineVariant === 'full' ? 'Full Net (~94.6 MB)' : settings.engineVariant === 'lite' ? 'Lite Net (~1.85 MB)' : 'Auto (Lite/Full)'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Worker Architecture:</span>
-                  <span className="font-mono text-slate-200">Dedicated Blob Web Worker</span>
+                  <span className="font-mono text-slate-200">Dedicated Blob WASM Worker + UCI_ShowWDL</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Engine Hash Memory:</span>
-                  <span className="font-mono text-slate-200">32 MB Transposition Table</span>
+                  <span className="font-mono text-slate-200">{settings.hashMb || 32} MB Transposition Table</span>
                 </div>
               </div>
 

@@ -1,0 +1,358 @@
+{
+  "generatedAt": "2026-12-08T18:08:43.385Z",
+  "modelId": "maia3-5m",
+  "initMs": 1377,
+  "ratingScaleNote": "Lichess human Elo scale [600-2600]",
+  "datasets": [
+    {
+      "id": "beginner_800_heldout",
+      "label": "Held-out ~800 Novice Game",
+      "selfElo": 800,
+      "positionsEvaluated": 47,
+      "top1AccuracyPct": 57.4,
+      "top3AccuracyPct": 80.9,
+      "meanNegLogLikelihood": 1.518,
+      "illegalMovePredictions": 0,
+      "wdlSumErrors": 0,
+      "totalMs": 2504,
+      "avgMsPerPosition": 53,
+      "samples": [
+        {
+          "ply": 9,
+          "playedSan": "c3",
+          "predictedTop": [
+            "d3 (27.7%)",
+            "Nh3 (16.9%)",
+            "Nc3 (13.7%)"
+          ],
+          "humanWdl": {
+            "white": 45.5,
+            "draw": 2.6,
+            "black": 51.9,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 184
+        },
+        {
+          "ply": 10,
+          "playedSan": "Bc5",
+          "predictedTop": [
+            "Bc5 (26.7%)",
+            "d6 (22%)",
+            "d5 (15.6%)"
+          ],
+          "humanWdl": {
+            "white": 50.6,
+            "draw": 2.6,
+            "black": 46.8,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 54
+        },
+        {
+          "ply": 11,
+          "playedSan": "d3",
+          "predictedTop": [
+            "d4 (36.7%)",
+            "d3 (22%)",
+            "b4 (13.6%)"
+          ],
+          "humanWdl": {
+            "white": 54.7,
+            "draw": 2.4,
+            "black": 42.9,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 59
+        }
+      ]
+    },
+    {
+      "id": "club_1200_heldout",
+      "label": "Held-out ~1200 Club Rapid",
+      "selfElo": 1200,
+      "positionsEvaluated": 67,
+      "top1AccuracyPct": 59.7,
+      "top3AccuracyPct": 79.1,
+      "meanNegLogLikelihood": 1.513,
+      "illegalMovePredictions": 0,
+      "wdlSumErrors": 0,
+      "totalMs": 2421,
+      "avgMsPerPosition": 36,
+      "samples": [
+        {
+          "ply": 9,
+          "playedSan": "d4",
+          "predictedTop": [
+            "d4 (56.7%)",
+            "d3 (25.2%)",
+            "O-O (5.4%)"
+          ],
+          "humanWdl": {
+            "white": 53.7,
+            "draw": 2.1,
+            "black": 44.2,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 33
+        },
+        {
+          "ply": 10,
+          "playedSan": "exd4",
+          "predictedTop": [
+            "exd4 (89.4%)",
+            "Bb6 (5%)",
+            "Bd6 (1.2%)"
+          ],
+          "humanWdl": {
+            "white": 54.5,
+            "draw": 2.2,
+            "black": 43.3,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 32
+        },
+        {
+          "ply": 11,
+          "playedSan": "cxd4",
+          "predictedTop": [
+            "cxd4 (84.4%)",
+            "e5 (8.4%)",
+            "O-O (3.7%)"
+          ],
+          "humanWdl": {
+            "white": 51.4,
+            "draw": 1.8,
+            "black": 46.8,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 33
+        }
+      ]
+    },
+    {
+      "id": "gm_2500_gukesh_sindarov_g12",
+      "label": "Held-out GM WCC 2026 Gukesh-Sindarov Game 12",
+      "selfElo": 2500,
+      "positionsEvaluated": 58,
+      "top1AccuracyPct": 43.1,
+      "top3AccuracyPct": 63.8,
+      "meanNegLogLikelihood": 2.22,
+      "illegalMovePredictions": 0,
+      "wdlSumErrors": 0,
+      "totalMs": 2203,
+      "avgMsPerPosition": 38,
+      "samples": [
+        {
+          "ply": 9,
+          "playedSan": "Nc3",
+          "predictedTop": [
+            "d4 (42.4%)",
+            "Nc3 (33.1%)",
+            "d3 (8.3%)"
+          ],
+          "humanWdl": {
+            "white": 46.7,
+            "draw": 8.8,
+            "black": 44.5,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 31
+        },
+        {
+          "ply": 10,
+          "playedSan": "Nxc3",
+          "predictedTop": [
+            "Nxc3 (82.9%)",
+            "Nf6 (14.5%)",
+            "d5 (1.9%)"
+          ],
+          "humanWdl": {
+            "white": 48.2,
+            "draw": 9,
+            "black": 42.8,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 32
+        },
+        {
+          "ply": 11,
+          "playedSan": "dxc3",
+          "predictedTop": [
+            "dxc3 (97.8%)",
+            "bxc3 (2%)",
+            "d4 (0%)"
+          ],
+          "humanWdl": {
+            "white": 50.2,
+            "draw": 8.6,
+            "black": 41.2,
+            "source": "maia3_value"
+          },
+          "inferenceMs": 33
+        }
+      ]
+    }
+  ],
+  "ratingBandSensitivity": {
+    "fen": "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQ1RK1 b kq - 0 6",
+    "bands": [
+      {
+        "elo": 800,
+        "topMoves": [
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 36.2
+          },
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 29.3
+          },
+          {
+            "san": "d5",
+            "uci": "d7d5",
+            "pct": 12
+          }
+        ],
+        "humanWdl": {
+          "white": 49.2,
+          "draw": 3,
+          "black": 47.8,
+          "source": "maia3_value"
+        }
+      },
+      {
+        "elo": 1200,
+        "topMoves": [
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 39.7
+          },
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 28.1
+          },
+          {
+            "san": "d5",
+            "uci": "d7d5",
+            "pct": 11.4
+          }
+        ],
+        "humanWdl": {
+          "white": 51,
+          "draw": 2.5,
+          "black": 46.5,
+          "source": "maia3_value"
+        }
+      },
+      {
+        "elo": 1600,
+        "topMoves": [
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 38.5
+          },
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 31.8
+          },
+          {
+            "san": "h6",
+            "uci": "h7h6",
+            "pct": 14.3
+          }
+        ],
+        "humanWdl": {
+          "white": 51.2,
+          "draw": 2.7,
+          "black": 46.1,
+          "source": "maia3_value"
+        }
+      },
+      {
+        "elo": 1900,
+        "topMoves": [
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 38.4
+          },
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 35.3
+          },
+          {
+            "san": "h6",
+            "uci": "h7h6",
+            "pct": 17.8
+          }
+        ],
+        "humanWdl": {
+          "white": 51.4,
+          "draw": 3.4,
+          "black": 45.2,
+          "source": "maia3_value"
+        }
+      },
+      {
+        "elo": 2200,
+        "topMoves": [
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 50.1
+          },
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 26.4
+          },
+          {
+            "san": "h6",
+            "uci": "h7h6",
+            "pct": 16.9
+          }
+        ],
+        "humanWdl": {
+          "white": 50.8,
+          "draw": 5.2,
+          "black": 44,
+          "source": "maia3_value"
+        }
+      },
+      {
+        "elo": 2500,
+        "topMoves": [
+          {
+            "san": "d6",
+            "uci": "d7d6",
+            "pct": 57.2
+          },
+          {
+            "san": "O-O",
+            "uci": "e8g8",
+            "pct": 20.9
+          },
+          {
+            "san": "a6",
+            "uci": "a7a6",
+            "pct": 11.9
+          }
+        ],
+        "humanWdl": {
+          "white": 49.3,
+          "draw": 9.4,
+          "black": 41.3,
+          "source": "maia3_value"
+        }
+      }
+    ]
+  }
+}

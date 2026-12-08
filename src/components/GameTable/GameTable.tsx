@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GameMetadata, GameAnalysisResult } from '../../types/chess';
 import { AccuracyService } from '../../chess/accuracy';
+import { isLegacyOrOutdatedAnalysis } from '../../storage/indexedDb';
 import { Link } from 'react-router-dom';
 import { CheckSquare, Square, Eye, Clock } from 'lucide-react';
 
@@ -219,13 +220,25 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                     {/* Status */}
                     <td className="p-3">
-                      {analysis ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                          <span>{AccuracyService.formatAccuracy(analysis.whiteAccuracy)} / {AccuracyService.formatAccuracy(analysis.blackAccuracy)}</span>
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-500">Unanalyzed</span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {analysis ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                            <span>{AccuracyService.formatAccuracy(analysis.whiteAccuracy)} / {AccuracyService.formatAccuracy(analysis.blackAccuracy)}</span>
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-500">Unanalyzed</span>
+                        )}
+                        {analysis && isLegacyOrOutdatedAnalysis(analysis) && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Legacy SF10
+                          </span>
+                        )}
+                        {(game.result === '*' || analysis?.isPartialGame) && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                            Ongoing
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Action */}

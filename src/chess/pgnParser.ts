@@ -231,6 +231,7 @@ export class PgnParser {
       openingName,
       pgn: pgnText,
       plyCount: moves.length,
+      isPartial: result === '*',
     };
 
     return { metadata, moves };
@@ -310,6 +311,49 @@ export class PgnParser {
       openingName: 'Custom FEN Position',
       pgn,
       plyCount: 0,
+      isPartial: true,
     };
+  }
+
+  /**
+   * Checks whether `updatedPgn` extends `existingPgn` along the same starting move sequence
+   * so ongoing (`*`) live games can be updated without losing cached evaluations or duplicating games.
+   */
+  static checkOngoingExtension(existingPgn: string, updatedPgn: string): {
+    isValidUpdatedPgn: boolean;
+    isExtension: boolean;
+    existingPlies: number;
+    updatedPlies: number;
+    addedPlies: number;
+    error?: string;
+  } {
+    try {
+      const oldParsed = this.parseGame(existingPgn);
+      const newParsed = this.parseGame(updatedPgn);
+      const minLen = Math.min(oldParsed.moves.length, newParsed.moves.length);
+      let compatible = true;
+      for (let i = 0; i < minLen; i++) {
+        if (oldParsed.moves[i].uci !== newParsed.moves[i].uci) {
+          compatible = false;
+          break;
+        }
+      }
+      return {
+        isValidUpdatedPgn: true,
+        isExtension: compatible && newParsed.moves.length >= oldParsed.moves.length,
+        existingPlies: oldParsed.moves.length,
+        updatedPlies: newParsed.moves.length,
+        addedPlies: Math.max(0, newParsed.moves.length - oldParsed.moves.length),
+      };
+    } catch (err: any) {
+      return {
+        isValidUpdatedPgn: false,
+        isExtension: false,
+        existingPlies: 0,
+        updatedPlies: 0,
+        addedPlies: 0,
+        error: err?.message || 'Invalid updated PGN',
+      };
+    }
   }
 }

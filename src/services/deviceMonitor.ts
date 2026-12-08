@@ -1,7 +1,77 @@
-import { DeviceCapabilities, EnginePreset } from '../types/chess';
+import { DeviceCapabilities, EnginePreset, EngineVariant } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 
+const WASM_SIMD_PROBE = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d,
+  0x01, 0x00, 0x00, 0x00,
+  0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7b,
+  0x03, 0x02, 0x01, 0x00,
+  0x0a, 0x0a, 0x01, 0x08, 0x00, 0x41, 0x00, 0xfd, 0x0f, 0xfd, 0x62, 0x0b,
+]);
+
 export class DeviceMonitor {
+  /**
+   * Checks whether WebAssembly fixed-width SIMD is supported in the current runtime.
+   */
+  static isWasmSimdSupported(): boolean {
+    if (typeof WebAssembly !== 'object' || typeof WebAssembly.validate !== 'function') {
+      return false;
+    }
+    try {
+      return WebAssembly.validate(WASM_SIMD_PROBE);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Recommends Stockfish 19 WASM variant based on device capabilities and workload mode.
+   */
+  static getRecommendedEngineVariant(
+    caps: Pick<DeviceCapabilities, 'hardwareConcurrency' | 'deviceMemoryGb' | 'isWasmSupported'>,
+    purpose: 'interactive' | 'batch' = 'interactive'
+  ): Exclude<EngineVariant, 'auto'> {
+    if (!caps.isWasmSupported) return 'lite';
+    const isLowMemory = caps.deviceMemoryGb !== undefined && caps.deviceMemoryGb <= 2;
+    if (isLowMemory || purpose === 'batch') {
+      return 'lite';
+    }
+    if (caps.hardwareConcurrency >= 4 && (caps.deviceMemoryGb === undefined || caps.deviceMemoryGb >= 4)) {
+      return purpose === 'interactive' ? 'lite' : 'lite';
+    }
+    return 'lite';
+  }
+
+  /**
+   * Resolves concrete runtime choice when engineVariant is 'auto'.
+   * Auto prefers Stockfish 19 Lite (~1.85 MB WASM) for fast cold start and batch stability,
+   * while permitting Full (~94.6 MB NNUE WASM) when explicitly selected or for deep interactive desktop sessions.
+   */
+  static resolveAutoEngineVariant(
+    variant: EngineVariant,
+    caps?: Pick<DeviceCapabilities, 'hardwareConcurrency' | 'deviceMemoryGb' | 'isWasmSupported'>,
+    options?: { isBatch?: boolean; targetDepth?: number }
+  ): 'lite' | 'full' {
+    if (variant === 'lite' || variant === 'full') {
+      return variant;
+    }
+    const isBatch = Boolean(options?.isBatch);
+    const depth = options?.targetDepth ?? 12;
+    const lowMem = caps?.deviceMemoryGb !== undefined && caps.deviceMemoryGb <= 2;
+    if (lowMem || isBatch) return 'lite';
+    // Use Full NNUE automatically only on high-memory desktop machines doing single-game deep analysis (>= 16)
+    if (
+      !isBatch &&
+      depth >= 16 &&
+      caps &&
+      caps.isWasmSupported &&
+      caps.hardwareConcurrency >= 6 &&
+      (caps.deviceMemoryGb === undefined || caps.deviceMemoryGb >= 8)
+    ) {
+      return 'full';
+    }
+    return 'lite';
+  }
   /**
    * Retrieves honest, verified browser device capabilities.
    */
@@ -118,7 +188,7 @@ export class DeviceMonitor {
     }
 
     const memoryNote =
-      'Stockfish WASM runs single-threaded in a Web Worker with an Emscripten heap capped at 32 MB and hash tables configured to 32 MB. Browser JavaScript cannot read live operating system RAM usage directly.';
+      'Stockfish 19 NNUE WASM runs single-threaded in a Web Worker (Lite ~1.85 MB WASM / Full ~94.6 MB large-net WASM) with configurable Hash memory, and Maia-3 (5M ONNX ~22.6 MB) runs locally via onnxruntime-web. Browser JavaScript cannot read live operating system RAM usage directly.';
 
     const confidence: 'Calibrated from benchmark' | 'Approximate baseline estimate' =
       measuredNps && measuredNps > 10000

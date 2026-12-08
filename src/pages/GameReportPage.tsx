@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, MoveClassification } from '../types/chess';
-import { storageService } from '../storage/indexedDb';
+import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
 import { analyzeOpening } from '../chess/openings';
@@ -106,28 +106,32 @@ export const GameReportPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const whitePerf = useMemo(() => {
+  const whitePerfDetails = useMemo(() => {
     if (!analysisResult) return null;
-    return (
-      analysisResult.whitePerformanceRating ??
-      AccuracyService.calculatePerformanceRating(
-        analysisResult.whiteAccuracy,
-        analysisResult.whiteAcpl,
-        activeGame?.blackElo
-      )
-    );
+    if (analysisResult.whitePerformanceDetails) return analysisResult.whitePerformanceDetails;
+    const count = analysisResult.moves.filter(
+      (m) => m.turn === 'w' && m.accuracy !== null && m.classification !== 'forced'
+    ).length;
+    return AccuracyService.estimatePerformanceRatingDetails({
+      accuracy: analysisResult.whiteAccuracy,
+      acpl: analysisResult.whiteAcpl,
+      opponentElo: activeGame?.blackElo,
+      evaluatedMoveCount: count,
+    });
   }, [analysisResult, activeGame]);
 
-  const blackPerf = useMemo(() => {
+  const blackPerfDetails = useMemo(() => {
     if (!analysisResult) return null;
-    return (
-      analysisResult.blackPerformanceRating ??
-      AccuracyService.calculatePerformanceRating(
-        analysisResult.blackAccuracy,
-        analysisResult.blackAcpl,
-        activeGame?.whiteElo
-      )
-    );
+    if (analysisResult.blackPerformanceDetails) return analysisResult.blackPerformanceDetails;
+    const count = analysisResult.moves.filter(
+      (m) => m.turn === 'b' && m.accuracy !== null && m.classification !== 'forced'
+    ).length;
+    return AccuracyService.estimatePerformanceRatingDetails({
+      accuracy: analysisResult.blackAccuracy,
+      acpl: analysisResult.blackAcpl,
+      opponentElo: activeGame?.whiteElo,
+      evaluatedMoveCount: count,
+    });
   }, [analysisResult, activeGame]);
 
   // Turning points (blunders, mistakes, missed wins)
@@ -225,10 +229,23 @@ export const GameReportPage: React.FC = () => {
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                 OFFICIAL REPORT
               </span>
+              {analysisResult && (
+                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                  isLegacyOrOutdatedAnalysis(analysisResult)
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    : 'bg-slate-950 text-slate-300 border-slate-700'
+                }`}>
+                  {isLegacyOrOutdatedAnalysis(analysisResult)
+                    ? 'Legacy — Stockfish 10'
+                    : `${analysisResult.engineBuild || analysisResult.engineVersion}${
+                        analysisResult.nnueNetwork ? ` (${analysisResult.nnueNetwork})` : ''
+                      }`}
+                </span>
+              )}
               <span className="text-xs text-slate-400 font-mono">{openingEco} • {activeGame.date}</span>
             </div>
             <h1 className="text-lg sm:text-2xl font-extrabold text-white mt-0.5">
@@ -365,11 +382,18 @@ export const GameReportPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
+                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className="flex items-center gap-1.5"
+                      title={whitePerfDetails?.reason || 'Experimental single-game ACPL calibration band (not an official FIDE rating)'}
+                    >
                       <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Est. Performance:</span>
-                      <strong className="text-emerald-400 font-mono">{whitePerf !== null ? `~${whitePerf} Elo` : 'N/A'}</strong>
+                      <span>Est. Perf (Exp.):</span>
+                      <strong className="text-emerald-400 font-mono">
+                        {whitePerfDetails?.sufficientData && whitePerfDetails.rating !== null
+                          ? whitePerfDetails.label
+                          : 'Insufficient data'}
+                      </strong>
                     </span>
                     <span className="font-bold text-slate-200">
                       {analysisResult.whiteAccuracy === null
@@ -423,11 +447,18 @@ export const GameReportPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
+                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className="flex items-center gap-1.5"
+                      title={blackPerfDetails?.reason || 'Experimental single-game ACPL calibration band (not an official FIDE rating)'}
+                    >
                       <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Est. Performance:</span>
-                      <strong className="text-teal-400 font-mono">{blackPerf !== null ? `~${blackPerf} Elo` : 'N/A'}</strong>
+                      <span>Est. Perf (Exp.):</span>
+                      <strong className="text-teal-400 font-mono">
+                        {blackPerfDetails?.sufficientData && blackPerfDetails.rating !== null
+                          ? blackPerfDetails.label
+                          : 'Insufficient data'}
+                      </strong>
                     </span>
                     <span className="font-bold text-slate-200">
                       {analysisResult.blackAccuracy === null

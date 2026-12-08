@@ -1,54 +1,103 @@
 import { Chess } from 'chess.js';
-import { PositionEvaluation, EngineTelemetry, BenchmarkResult, EngineScore, EngineLine } from '../types/chess';
+import {
+  PositionEvaluation,
+  EngineTelemetry,
+  BenchmarkResult,
+  EngineScore,
+  EngineLine,
+  EngineVariant,
+  EngineRuntimeId,
+  EngineDownloadProgress,
+  EngineDiagnostics,
+  WdlProbability,
+} from '../types/chess';
 import { UciParser } from './uciParser';
+import { DeviceMonitor } from '../services/deviceMonitor';
 
 export type EngineStatus = 'uninitialized' | 'initializing' | 'ready' | 'evaluating' | 'error';
 
 export interface EvaluateOptions {
   depth?: number;
   timeLimitMs?: number;
+  depthPriority?: boolean;
   multipv?: number;
   onTelemetry?: (telemetry: EngineTelemetry) => void;
   signal?: AbortSignal;
 }
 
+export interface EngineRuntimeProfile {
+  id: EngineRuntimeId;
+  label: string;
+  scriptFile: string;
+  wasmFile?: string;
+  expectedWasmBytes?: number;
+  defaultNnue: string;
+}
+
+export const ENGINE_PROFILES: Record<Exclude<EngineRuntimeId, 'stockfish-10'>, EngineRuntimeProfile> = {
+  'stockfish-19-lite-single': {
+    id: 'stockfish-19-lite-single',
+    label: 'Stockfish 19 NNUE Lite',
+    scriptFile: 'engines/stockfish-19-lite-single.js',
+    wasmFile: 'engines/stockfish-19-lite-single.wasm',
+    expectedWasmBytes: 1845971,
+    defaultNnue: 'nn-61e7af4bb97d.nnue',
+  },
+  'stockfish-19-single': {
+    id: 'stockfish-19-single',
+    label: 'Stockfish 19 NNUE Full',
+    scriptFile: 'engines/stockfish-19-single.js',
+    wasmFile: 'engines/stockfish-19-single.wasm',
+    expectedWasmBytes: 99169054,
+    defaultNnue: 'nn-1a298aa575a0.nnue',
+  },
+  'stockfish-19-asm': {
+    id: 'stockfish-19-asm',
+    label: 'Stockfish 19 ASM.js Fallback',
+    scriptFile: 'engines/stockfish-19-asm.js',
+    defaultNnue: 'nn-61e7af4bb97d.nnue',
+  },
+};
+
 /**
- * Computes candidate URLs for the Stockfish worker script based on
+ * Computes candidate URLs for a static worker or model asset based on
  * current window location, base URI, and Vite configuration.
  */
 export function getWorkerCandidateUrls(
   origin: string = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173',
   pathname: string = typeof window !== 'undefined' ? window.location.pathname : '/',
   baseUri?: string,
-  rawBase: string = import.meta.env.BASE_URL || './'
+  rawBase: string = import.meta.env.BASE_URL || './',
+  assetRelativePath: string = 'engines/stockfish-19-lite-single.js'
 ): string[] {
+  const normalizedAsset = assetRelativePath.replace(/^\/+/, '');
   const baseDir = pathname.replace(/[^/]*$/, ''); // keeps trailing slash
 
   const candidates: string[] = [];
 
   // Candidate 1: relative to current base directory (handles subpaths like /Chess-Review/)
   try {
-    candidates.push(new URL('engines/stockfish.js', origin + baseDir).href);
+    candidates.push(new URL(normalizedAsset, origin + baseDir).href);
   } catch {}
 
-  // Candidate 2: first segment of path (standard GitHub Pages repo path: /<repo-name>/engines/stockfish.js)
+  // Candidate 2: first segment of path (standard GitHub Pages repo path: /<repo-name>/<asset>)
   const segments = pathname.split('/').filter(Boolean);
   if (segments.length > 0 && !segments[0].includes('.')) {
     try {
-      candidates.push(new URL(`/${segments[0]}/engines/stockfish.js`, origin).href);
+      candidates.push(new URL(`/${segments[0]}/${normalizedAsset}`, origin).href);
     } catch {}
   }
 
-  // Candidate 3: root /engines/stockfish.js
+  // Candidate 3: root /<asset>
   try {
-    candidates.push(new URL('/engines/stockfish.js', origin).href);
+    candidates.push(new URL(`/${normalizedAsset}`, origin).href);
   } catch {}
 
   // Candidate 4: baseUri if available
   if (baseUri) {
     try {
       const docBaseDir = baseUri.split(/[?#]/)[0].replace(/[^/]*$/, '');
-      candidates.push(new URL('engines/stockfish.js', docBaseDir).href);
+      candidates.push(new URL(normalizedAsset, docBaseDir).href);
     } catch {}
   }
 
@@ -57,11 +106,30 @@ export function getWorkerCandidateUrls(
     try {
       const cleanBase = rawBase.startsWith('/') ? rawBase : '/' + rawBase;
       const finalBase = cleanBase.endsWith('/') ? cleanBase : cleanBase + '/';
-      candidates.push(new URL(`${finalBase}engines/stockfish.js`, origin).href);
+      candidates.push(new URL(`${finalBase}${normalizedAsset}`, origin).href);
     } catch {}
   }
 
   return Array.from(new Set(candidates));
+}
+
+export function deriveMateWdl(score: EngineScore): WdlProbability {
+  if (score.value === 0) {
+    const whiteWon = !Object.is(score.value, -0);
+    return {
+      white: whiteWon ? 100 : 0,
+      draw: 0,
+      black: whiteWon ? 0 : 100,
+      source: 'stockfish_wdl',
+    };
+  }
+  const whiteWinning = score.value > 0;
+  return {
+    white: whiteWinning ? 100 : 0,
+    draw: 0,
+    black: whiteWinning ? 0 : 100,
+    source: 'stockfish_wdl',
+  };
 }
 
 export class EngineClient {
@@ -80,14 +148,34 @@ export class EngineClient {
   private isStopping = false;
   private initPromise: Promise<void> | null = null;
   private lastError: string | null = null;
-  private engineVersionString: string = 'Stockfish WASM';
+
+  // Stockfish 19 version, NNUE, WDL, and download progress metadata
+  private requestedVariant: EngineVariant = 'auto';
+  private currentRuntimeId: EngineRuntimeId | null = null;
+  private engineVersionString: string = 'Stockfish 19 Lite WASM';
+  private nnueNetworkString: string = 'nn-61e7af4bb97d.nnue';
+  private supportsWdl: boolean = false;
+  private fallbackReason: string | undefined;
+  private configuredThreads: number = 1;
+  private configuredHashMb: number = 32;
+  private lastInitMs: number | undefined;
+  private lastMeasuredNps: number | undefined;
+  private progressState: EngineDownloadProgress = {
+    stage: 'idle',
+    variant: 'stockfish-19-lite-single',
+    loadedBytes: 0,
+    totalBytes: 0,
+    percentage: null,
+    message: 'Engine idle',
+  };
+  private progressListeners = new Set<(progress: EngineDownloadProgress) => void>();
 
   // Ready listener for sequential command synchronization
   private readyResolve: (() => void) | null = null;
-  private workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string }>;
+  private workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string; runtimeId?: EngineRuntimeId }>;
 
   constructor(
-    workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string }>
+    workerFactory?: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string; runtimeId?: EngineRuntimeId }>
   ) {
     this.workerFactory = workerFactory;
   }
@@ -104,15 +192,161 @@ export class EngineClient {
     return this.engineVersionString;
   }
 
+  public getEngineId(): EngineRuntimeId | null {
+    return this.currentRuntimeId;
+  }
+
+  public getNnueNetwork(): string {
+    return this.nnueNetworkString;
+  }
+
+  public supportsNativeWdl(): boolean {
+    return this.supportsWdl;
+  }
+
+  public getRequestedVariant(): EngineVariant {
+    return this.requestedVariant;
+  }
+
   public getResolvedWorkerUrl(): string | null {
     return this.resolvedWorkerUrl;
   }
 
+  public getProgress(): EngineDownloadProgress {
+    return { ...this.progressState };
+  }
+
+  public onProgress(listener: (progress: EngineDownloadProgress) => void): () => void {
+    this.progressListeners.add(listener);
+    listener(this.getProgress());
+    return () => {
+      this.progressListeners.delete(listener);
+    };
+  }
+
+  private emitProgress(update: Partial<EngineDownloadProgress>): void {
+    this.progressState = {
+      ...this.progressState,
+      ...update,
+    };
+    const snapshot = this.getProgress();
+    for (const listener of this.progressListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Ignore subscriber error
+      }
+    }
+  }
+
+  public getDiagnostics(): EngineDiagnostics {
+    const wasmSupported = typeof WebAssembly === 'object' && typeof WebAssembly.validate === 'function';
+    const crossOriginIsolated = typeof self !== 'undefined' && Boolean((self as any).crossOriginIsolated);
+    return {
+      engineId: this.currentRuntimeId,
+      engineBuild: this.engineVersionString,
+      nnueNetwork: this.nnueNetworkString,
+      supportsWdl: this.supportsWdl,
+      threads: this.configuredThreads,
+      hashMb: this.configuredHashMb,
+      wasmSupported,
+      crossOriginIsolated,
+      assetUrl: this.resolvedWorkerUrl || undefined,
+      fallbackReason: this.fallbackReason,
+      measuredNps: this.lastMeasuredNps,
+      lastInitMs: this.lastInitMs,
+    };
+  }
+
   /**
-   * Discovers and instantiates the Stockfish Worker using candidate URL probing
-   * and Blob URL creation for 100% reliable cross-environment loading.
+   * Configures desired engine variant ('auto' | 'lite' | 'full').
+   * Destroys and re-initializes only if a different concrete runtime is needed.
    */
-  private async createWorker(): Promise<{ worker: Worker; workerUrl: string; blobUrl?: string }> {
+  public async configureVariant(
+    variant: EngineVariant,
+    context?: { isBatch?: boolean; targetDepth?: number }
+  ): Promise<void> {
+    this.requestedVariant = variant;
+    const resolved = await this.resolvePreferredRuntimeId(variant, context);
+    if (this.currentRuntimeId && this.currentRuntimeId !== resolved && !this.isEvaluating) {
+      // Do not switch away from ASM fallback if WASM isn't supported
+      if (resolved === 'stockfish-19-asm' || typeof WebAssembly === 'object') {
+        this.destroy();
+      }
+    }
+  }
+
+  private async resolvePreferredRuntimeId(
+    variant: EngineVariant = this.requestedVariant,
+    context?: { isBatch?: boolean; targetDepth?: number }
+  ): Promise<Exclude<EngineRuntimeId, 'stockfish-10'>> {
+    const wasmSupported = typeof WebAssembly === 'object' && typeof WebAssembly.validate === 'function';
+    if (!wasmSupported) {
+      return 'stockfish-19-asm';
+    }
+    try {
+      const caps = await DeviceMonitor.getDeviceCapabilities();
+      const chosen = DeviceMonitor.resolveAutoEngineVariant(variant, caps, context);
+      return chosen === 'full' ? 'stockfish-19-single' : 'stockfish-19-lite-single';
+    } catch {
+      return variant === 'full' ? 'stockfish-19-single' : 'stockfish-19-lite-single';
+    }
+  }
+
+  /**
+   * Validates that a `.wasm` binary exists at `wasmUrl`, is not HTML (SPA 404 fallback),
+   * and begins with the `\0asm` WebAssembly magic bytes — aborting immediately after reading
+   * the first chunk so multi-megabyte binaries are never downloaded twice.
+   */
+  private async validateWasmAsset(wasmUrl: string): Promise<{ ok: boolean; reason?: string }> {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    try {
+      const resp = await fetch(wasmUrl, controller ? { signal: controller.signal } : undefined);
+      if (!resp.ok) {
+        return { ok: false, reason: `HTTP ${resp.status} ${resp.statusText} from ${wasmUrl}` };
+      }
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        controller?.abort();
+        return { ok: false, reason: `Received text/html instead of application/wasm from ${wasmUrl}` };
+      }
+
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader();
+        try {
+          const { value } = await reader.read();
+          if (value && value.length >= 4) {
+            const isWasmMagic =
+              value[0] === 0x00 && value[1] === 0x61 && value[2] === 0x73 && value[3] === 0x6d;
+            if (!isWasmMagic) {
+              return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
+            }
+          }
+        } finally {
+          try {
+            await reader.cancel();
+          } catch {}
+          controller?.abort();
+        }
+      }
+
+      return { ok: true };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return { ok: true };
+      }
+      return { ok: false, reason: `WASM probe failed for ${wasmUrl}: ${err?.message || err}` };
+    }
+  }
+
+  /**
+   * Discovers and instantiates a Stockfish 19 Worker for the given runtime profile,
+   * validating JS + WASM availability and hooking Stockfish's `progressPort` when available.
+   */
+  private async createWorkerForProfile(
+    profile: EngineRuntimeProfile
+  ): Promise<{ worker: Worker; workerUrl: string; blobUrl?: string; runtimeId: EngineRuntimeId; progressPort?: MessagePort }> {
     if (typeof window === 'undefined' || typeof Worker === 'undefined') {
       throw new Error('Web Workers are not available in this environment.');
     }
@@ -122,13 +356,33 @@ export class EngineClient {
       window.location.origin,
       window.location.pathname,
       docBase,
-      import.meta.env.BASE_URL
+      import.meta.env.BASE_URL,
+      profile.scriptFile
     );
+
+    const wasmCandidates = profile.wasmFile
+      ? getWorkerCandidateUrls(
+          window.location.origin,
+          window.location.pathname,
+          docBase,
+          import.meta.env.BASE_URL,
+          profile.wasmFile
+        )
+      : [];
+
+    this.emitProgress({
+      stage: 'checking_cache',
+      variant: profile.id,
+      loadedBytes: 0,
+      totalBytes: profile.expectedWasmBytes || 0,
+      percentage: 0,
+      message: `Checking ${profile.label} assets...`,
+    });
 
     let lastProbeError = '';
 
-    // Probe candidates with fetch to find the script and create a reliable Blob worker
-    for (const candidateUrl of uniqueCandidates) {
+    for (let idx = 0; idx < uniqueCandidates.length; idx++) {
+      const candidateUrl = uniqueCandidates[idx];
       try {
         const resp = await fetch(candidateUrl);
         if (!resp.ok) {
@@ -136,7 +390,7 @@ export class EngineClient {
           continue;
         }
 
-        const contentType = resp.headers.get('content-type') || '';
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html')) {
           lastProbeError = `Received text/html instead of javascript from ${candidateUrl}`;
           continue;
@@ -148,141 +402,351 @@ export class EngineClient {
           !scriptText.includes('Stockfish') &&
           !scriptText.includes('Module')
         ) {
-          lastProbeError = `File at ${candidateUrl} did not match expected Stockfish engine signature`;
+          lastProbeError = `File at ${candidateUrl} did not match expected Stockfish signature`;
           continue;
         }
 
-        // Script content validated! Create Blob worker for optimal cross-origin / path resilience
+        let resolvedWasmUrl: string | undefined;
+        if (profile.wasmFile) {
+          // Derive matching wasm URL from the exact base directory that served scriptUrl
+          const derivedWasm = candidateUrl.replace(/\.js([?#].*)?$/i, '.wasm');
+          const wasmToTry = Array.from(new Set([derivedWasm, ...wasmCandidates]));
+          for (const wUrl of wasmToTry) {
+            const check = await this.validateWasmAsset(wUrl);
+            if (check.ok) {
+              resolvedWasmUrl = wUrl;
+              break;
+            } else {
+              lastProbeError = check.reason || lastProbeError;
+            }
+          }
+          if (!resolvedWasmUrl) {
+            throw new Error(lastProbeError || `WASM binary unavailable for ${profile.id}`);
+          }
+        }
+
+        this.emitProgress({
+          stage: profile.wasmFile ? 'downloading_wasm' : 'initializing_worker',
+          variant: profile.id,
+          loadedBytes: 0,
+          totalBytes: profile.expectedWasmBytes || 0,
+          percentage: 5,
+          message: profile.wasmFile
+            ? `Loading ${profile.label} (${Math.round((profile.expectedWasmBytes || 0) / 1024 / 1024 * 10) / 10} MB)...`
+            : `Starting ${profile.label}...`,
+        });
+
+        let worker: Worker;
+        let blobUrl: string | undefined;
         try {
           const blob = new Blob([scriptText], { type: 'application/javascript' });
-          const blobUrl = URL.createObjectURL(blob);
-          const worker = new Worker(blobUrl);
-          return { worker, workerUrl: candidateUrl, blobUrl };
+          blobUrl = URL.createObjectURL(blob);
+          const workerTarget = resolvedWasmUrl
+            ? `${blobUrl}#${encodeURIComponent(resolvedWasmUrl)}`
+            : blobUrl;
+          worker = new Worker(workerTarget);
         } catch (blobErr) {
           console.warn('Blob worker creation failed, falling back to direct URL worker:', blobErr);
-          const worker = new Worker(candidateUrl);
-          return { worker, workerUrl: candidateUrl };
+          const directTarget = resolvedWasmUrl
+            ? `${candidateUrl}#${encodeURIComponent(resolvedWasmUrl)}`
+            : candidateUrl;
+          worker = new Worker(directTarget);
+          blobUrl = undefined;
         }
+
+        let progressPort: MessagePort | undefined;
+        if (profile.wasmFile && typeof MessageChannel !== 'undefined') {
+          try {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = (ev: MessageEvent) => {
+              const data = ev.data;
+              if (data && typeof data.loaded === 'number') {
+                const total = data.total || profile.expectedWasmBytes || 0;
+                const pct = total > 0 ? Math.min(99, Math.round((data.loaded / total) * 100)) : null;
+                this.emitProgress({
+                  stage: 'downloading_wasm',
+                  variant: profile.id,
+                  loadedBytes: data.loaded,
+                  totalBytes: total,
+                  percentage: pct,
+                  message: data.speedText
+                    ? `Downloading ${profile.label}: ${pct ?? 0}% (${data.speedText})`
+                    : `Downloading ${profile.label}: ${pct ?? 0}%`,
+                });
+              }
+            };
+            worker.postMessage({ progressPort: channel.port2 }, [channel.port2]);
+            progressPort = channel.port1;
+          } catch {
+            // Optional progress channel unsupported
+          }
+        }
+
+        return {
+          worker,
+          workerUrl: candidateUrl,
+          blobUrl,
+          runtimeId: profile.id,
+          progressPort,
+        };
       } catch (fetchErr: any) {
         lastProbeError = `Fetch failed for ${candidateUrl}: ${fetchErr?.message || fetchErr}`;
       }
     }
 
-    // Direct fallback if all fetch requests failed (e.g. strict CORS or offline with cached assets)
-    const fallbackUrl = uniqueCandidates[0] || new URL('engines/stockfish.js', window.location.href).href;
-    try {
-      const worker = new Worker(fallbackUrl);
-      return { worker, workerUrl: fallbackUrl };
-    } catch (directErr: any) {
-      throw new Error(
-        `Failed to initialize Stockfish worker. Probed: ${uniqueCandidates.join(', ')}. Details: ${lastProbeError || directErr?.message || directErr}`
-      );
-    }
+    throw new Error(
+      `Failed to load ${profile.label}. Probed: ${uniqueCandidates.join(', ')}. Details: ${lastProbeError}`
+    );
   }
 
   /**
    * Initializes the Stockfish Web Worker and executes the UCI handshake.
-   * Enforces bounded timeouts for both `uciok` and `readyok`.
+   * Supports automatic fallback Full -> Lite -> ASM.js and bounded timeouts for `uciok`/`readyok`.
    */
-  public async init(timeoutMs: number = 15000): Promise<void> {
+  public async init(timeoutMs?: number): Promise<void> {
     if (this.status === 'ready') return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
+      const initStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.status = 'initializing';
       this.lastError = null;
+      this.supportsWdl = false;
 
-      let workerRef: Worker | null = null;
-      let targetUrl = '';
-
-      try {
-        const { worker, workerUrl, blobUrl } = this.workerFactory
-          ? await this.workerFactory()
-          : await this.createWorker();
-        workerRef = worker;
-        this.worker = worker;
-        this.resolvedWorkerUrl = workerUrl;
-        targetUrl = workerUrl;
-        if (blobUrl) {
-          this.workerBlobUrl = blobUrl;
-        }
-      } catch (err: any) {
-        const msg = err.message || `Failed to create Stockfish Worker: ${err}`;
-        this.status = 'error';
-        this.lastError = msg;
-        this.initPromise = null;
-        throw new Error(msg);
+      if (this.workerFactory) {
+        const effectiveTimeout = timeoutMs ?? 15000;
+        await this.initFromFactory(
+          () => this.workerFactory!(),
+          'stockfish-19-lite-single',
+          effectiveTimeout
+        );
+        this.lastInitMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - initStart);
+        return;
       }
 
-      await new Promise<void>((resolve, reject) => {
-        let uciOkReceived = false;
-        let readyOkReceived = false;
+      const preferred = await this.resolvePreferredRuntimeId(this.requestedVariant);
+      const fallbackOrder: Exclude<EngineRuntimeId, 'stockfish-10'>[] =
+        preferred === 'stockfish-19-single'
+          ? ['stockfish-19-single', 'stockfish-19-lite-single', 'stockfish-19-asm']
+          : preferred === 'stockfish-19-lite-single'
+          ? ['stockfish-19-lite-single', 'stockfish-19-asm']
+          : ['stockfish-19-asm'];
 
-        const timeout = setTimeout(() => {
-          if (!readyOkReceived) {
-            const err = new Error(
-              !uciOkReceived
-                ? `Stockfish engine initialization timed out. Failed to receive uciok from ${targetUrl}`
-                : `Stockfish engine initialization timed out waiting for readyok after uciok from ${targetUrl}`
-            );
+      const errors: string[] = [];
+
+      for (let i = 0; i < fallbackOrder.length; i++) {
+        const runtimeId = fallbackOrder[i];
+        const profile = ENGINE_PROFILES[runtimeId];
+        const perAttemptTimeout =
+          timeoutMs ??
+          (runtimeId === 'stockfish-19-single'
+            ? 60000
+            : runtimeId === 'stockfish-19-asm'
+            ? 30000
+            : 25000);
+
+        if (i > 0) {
+          this.fallbackReason = `${ENGINE_PROFILES[fallbackOrder[i - 1]].label} unavailable (${errors[errors.length - 1]}); using ${profile.label}.`;
+          this.emitProgress({
+            stage: runtimeId === 'stockfish-19-asm' ? 'fallback_asm' : 'initializing_worker',
+            variant: runtimeId,
+            percentage: 0,
+            message: this.fallbackReason,
+          });
+        }
+
+        try {
+          await this.initFromFactory(
+            () => this.createWorkerForProfile(profile),
+            runtimeId,
+            perAttemptTimeout
+          );
+          if (i === 0) {
+            this.fallbackReason =
+              runtimeId === 'stockfish-19-asm'
+                ? 'WebAssembly unsupported; running ASM.js fallback.'
+                : undefined;
+          }
+          this.lastInitMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - initStart);
+          return;
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          errors.push(msg);
+          this.cleanupWorkerOnly();
+          if (i === fallbackOrder.length - 1) {
             this.status = 'error';
-            this.lastError = err.message;
+            this.lastError = errors.join(' | ');
+            this.emitProgress({
+              stage: 'error',
+              variant: runtimeId,
+              percentage: null,
+              message: this.lastError,
+            });
             this.initPromise = null;
-            this.destroy();
-            reject(err);
+            throw new Error(this.lastError);
           }
-        }, timeoutMs);
-
-        workerRef!.onmessage = (e: MessageEvent) => {
-          const line = typeof e.data === 'string' ? e.data.trim() : '';
-
-          if (line.startsWith('id name ')) {
-            this.engineVersionString = line.replace('id name ', '').trim();
-          }
-
-          if (line === 'uciok') {
-            uciOkReceived = true;
-            this.worker?.postMessage('isready');
-          } else if (line === 'readyok') {
-            readyOkReceived = true;
-            clearTimeout(timeout);
-            this.status = 'ready';
-            if (this.readyResolve) {
-              const res = this.readyResolve;
-              this.readyResolve = null;
-              res();
-            }
-            resolve();
-          } else {
-            this.handleEngineLine(line);
-          }
-        };
-
-        workerRef!.onerror = (err: ErrorEvent) => {
-          clearTimeout(timeout);
-          console.error('[ENGINE ONERROR]', err);
-          const detail = err.message ? `: ${err.message}` : '';
-          const msg = `Stockfish Worker encountered an error${detail} (loaded from ${targetUrl})`;
-          console.error(msg, err);
-          this.status = 'error';
-          this.lastError = msg;
-          this.initPromise = null;
-          if (this.currentReject) {
-            const rejectFn = this.currentReject;
-            this.currentReject = null;
-            this.currentResolve = null;
-            rejectFn(new Error(msg));
-          }
-          this.destroy();
-          reject(new Error(msg));
-        };
-
-        // Send initial UCI handshake
-        workerRef!.postMessage('uci');
-      });
+        }
+      }
     })();
 
     return this.initPromise;
+  }
+
+  private cleanupWorkerOnly(): void {
+    if (this.worker) {
+      try {
+        this.worker.postMessage('quit');
+      } catch {}
+      this.worker.terminate();
+      this.worker = null;
+    }
+    if (this.workerBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.workerBlobUrl);
+      } catch {}
+      this.workerBlobUrl = null;
+    }
+  }
+
+  private async initFromFactory(
+    factory: () => Promise<{ worker: Worker; workerUrl: string; blobUrl?: string; runtimeId?: EngineRuntimeId; progressPort?: MessagePort }>,
+    defaultRuntimeId: Exclude<EngineRuntimeId, 'stockfish-10'>,
+    timeoutMs: number
+  ): Promise<void> {
+    let workerRef: Worker | null = null;
+    let targetUrl = '';
+    let progressPortRef: MessagePort | undefined;
+
+    try {
+      const created = await factory();
+      workerRef = created.worker;
+      this.worker = created.worker;
+      this.resolvedWorkerUrl = created.workerUrl;
+      targetUrl = created.workerUrl;
+      this.currentRuntimeId = created.runtimeId || defaultRuntimeId;
+      const fallbackProfile = ENGINE_PROFILES[defaultRuntimeId];
+      this.engineVersionString = fallbackProfile.label;
+      this.nnueNetworkString = fallbackProfile.defaultNnue;
+      if (created.blobUrl) {
+        this.workerBlobUrl = created.blobUrl;
+      }
+      progressPortRef = created.progressPort;
+    } catch (err: any) {
+      const msg = err?.message || `Failed to create Stockfish Worker: ${err}`;
+      this.status = 'error';
+      this.lastError = msg;
+      throw new Error(msg);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let uciOkReceived = false;
+      let readyOkReceived = false;
+
+      const timeout = setTimeout(() => {
+        if (!readyOkReceived) {
+          try {
+            progressPortRef?.close();
+          } catch {}
+          const err = new Error(
+            !uciOkReceived
+              ? `Stockfish engine initialization timed out. Failed to receive uciok from ${targetUrl}`
+              : `Stockfish engine initialization timed out waiting for readyok after uciok from ${targetUrl}`
+          );
+          this.status = 'error';
+          this.lastError = err.message;
+          if (!this.workerFactory) {
+            this.cleanupWorkerOnly();
+          } else {
+            this.initPromise = null;
+            this.destroy();
+          }
+          reject(err);
+        }
+      }, timeoutMs);
+
+      workerRef!.onmessage = (e: MessageEvent) => {
+        const line = typeof e.data === 'string' ? e.data.trim() : '';
+        if (!line) return;
+
+        if (line.startsWith('id name ')) {
+          this.engineVersionString = line.replace('id name ', '').trim();
+        } else if (line.startsWith('option name UCI_ShowWDL ')) {
+          this.supportsWdl = true;
+        } else if (line.startsWith('option name EvalFile ')) {
+          const match = line.match(/default\s+([^\s]+)/i);
+          if (match && match[1]) {
+            this.nnueNetworkString = match[1].trim();
+          }
+        }
+
+        if (line === 'uciok') {
+          uciOkReceived = true;
+          this.emitProgress({
+            stage: 'loading_nnue',
+            variant: this.currentRuntimeId || defaultRuntimeId,
+            percentage: 98,
+            message: `Initializing NNUE (${this.nnueNetworkString})...`,
+          });
+          if (this.supportsWdl) {
+            this.worker?.postMessage('setoption name UCI_ShowWDL value true');
+          }
+          this.worker?.postMessage('isready');
+        } else if (line === 'readyok') {
+          readyOkReceived = true;
+          clearTimeout(timeout);
+          try {
+            progressPortRef?.close();
+          } catch {}
+          this.status = 'ready';
+          this.emitProgress({
+            stage: 'ready',
+            variant: this.currentRuntimeId || defaultRuntimeId,
+            percentage: 100,
+            message: `${this.engineVersionString} ready`,
+          });
+          if (this.readyResolve) {
+            const res = this.readyResolve;
+            this.readyResolve = null;
+            res();
+          }
+          resolve();
+        } else {
+          this.handleEngineLine(line);
+        }
+      };
+
+      workerRef!.onerror = (err: ErrorEvent) => {
+        clearTimeout(timeout);
+        try {
+          progressPortRef?.close();
+        } catch {}
+        const detail = err.message ? `: ${err.message}` : '';
+        const msg = `Stockfish Worker encountered an error${detail} (loaded from ${targetUrl})`;
+        this.status = 'error';
+        this.lastError = msg;
+        if (this.currentReject) {
+          const rejectFn = this.currentReject;
+          this.currentReject = null;
+          this.currentResolve = null;
+          rejectFn(new Error(msg));
+        }
+        if (this.workerFactory) {
+          this.initPromise = null;
+          this.destroy();
+        } else {
+          this.cleanupWorkerOnly();
+        }
+        reject(new Error(msg));
+      };
+
+      this.emitProgress({
+        stage: 'initializing_worker',
+        variant: this.currentRuntimeId || defaultRuntimeId,
+        percentage: 95,
+        message: 'Running UCI handshake...',
+      });
+      workerRef!.postMessage('uci');
+    });
   }
 
   private handleEngineLine(line: string) {
@@ -291,13 +755,14 @@ export class EngineClient {
     }
 
     if (line.startsWith('info ')) {
-      const parsed = UciParser.parseInfoLine(line);
+      const fenTurn: 'w' | 'b' = this.currentEvaluatingFen
+        ? (this.currentEvaluatingFen.split(' ')[1] as 'w' | 'b') === 'b'
+          ? 'b'
+          : 'w'
+        : 'w';
+
+      const parsed = UciParser.parseInfoLine(line, fenTurn);
       if (parsed && parsed.score) {
-        // UCI specification: Stockfish reports score from the perspective of the side to move in that FEN.
-        // We normalize to White's perspective (positive = white advantage) as required by EngineScore.
-        const fenTurn = this.currentEvaluatingFen
-          ? (this.currentEvaluatingFen.split(' ')[1] as 'w' | 'b')
-          : 'w';
         const normalizedScore: EngineScore = {
           type: parsed.score.type,
           value:
@@ -309,8 +774,15 @@ export class EngineClient {
               ? -parsed.score.value
               : parsed.score.value,
         };
+
         const mpv = parsed.multipv || 1;
         const pvArr = parsed.pv || [];
+
+        const lineWdl: WdlProbability | undefined =
+          parsed.wdl ||
+          (this.supportsWdl && normalizedScore.type === 'mate'
+            ? deriveMateWdl(normalizedScore)
+            : this.latestMultiPvLines.get(mpv)?.wdl);
 
         this.latestMultiPvLines.set(mpv, {
           multipv: mpv,
@@ -318,13 +790,13 @@ export class EngineClient {
           score: normalizedScore,
           pv: pvArr,
           bestMove: parsed.bestMove || pvArr[0] || '',
+          wdl: lineWdl,
         });
 
         const sortedLines = Array.from(this.latestMultiPvLines.values()).sort(
           (a, b) => a.multipv - b.multipv
         );
 
-        // Keep primary latestEvaluation strictly tied to MultiPV line 1
         if (mpv === 1 || !this.latestEvaluation) {
           this.latestEvaluation = {
             score: normalizedScore,
@@ -339,6 +811,7 @@ export class EngineClient {
             currmove: parsed.currmove,
             currmovenumber: parsed.currmovenumber,
             hashfull: parsed.hashfull,
+            wdl: lineWdl,
           };
         } else if (this.latestEvaluation) {
           this.latestEvaluation.topLines = sortedLines;
@@ -360,6 +833,7 @@ export class EngineClient {
             currmovenumber: parsed.currmovenumber,
             hashfull: parsed.hashfull,
             rawScoreString: UciParser.formatScore(primary.score),
+            wdl: primary.wdl,
           };
           this.currentTelemetryCallback(telemetry);
         }
@@ -375,6 +849,9 @@ export class EngineClient {
         };
 
         finalEval.bestMove = parsed.bestMove;
+        if (!finalEval.wdl && this.supportsWdl && finalEval.score.type === 'mate') {
+          finalEval.wdl = deriveMateWdl(finalEval.score);
+        }
         this.isEvaluating = false;
         this.status = 'ready';
         this.currentTelemetryCallback = null;
@@ -418,7 +895,8 @@ export class EngineClient {
 
   /**
    * Evaluates a chess position given its FEN and options.
-   * Includes controlled single-retry recovery if a cold worker stalls or times out.
+   * Supports depth-priority searches (completing target depth without arbitrary mid-search movetime truncation)
+   * and bounded single-retry recovery if a cold worker stalls or times out.
    */
   public async evaluatePosition(
     fen: string,
@@ -428,6 +906,7 @@ export class EngineClient {
   ): Promise<PositionEvaluation> {
     let depth = 12;
     let timeLimitMs = 3000;
+    let depthPriority = false;
     let multipv = 1;
     let onTelemetry: ((t: EngineTelemetry) => void) | undefined;
     let signal: AbortSignal | undefined;
@@ -438,7 +917,8 @@ export class EngineClient {
       signal = legacySignal;
     } else {
       depth = optionsOrDepth.depth || 12;
-      timeLimitMs = optionsOrDepth.timeLimitMs || 3000;
+      depthPriority = Boolean(optionsOrDepth.depthPriority);
+      timeLimitMs = optionsOrDepth.timeLimitMs ?? (depthPriority ? 0 : 3000);
       multipv = Math.max(1, Math.min(5, optionsOrDepth.multipv || 1));
       onTelemetry = optionsOrDepth.onTelemetry;
       signal = optionsOrDepth.signal;
@@ -448,17 +928,24 @@ export class EngineClient {
       throw new DOMException('Evaluation aborted', 'AbortError');
     }
 
-    // Fast terminal check: Stockfish 10 asm.js emits `info depth 0 score mate 0` without `bestmove`
-    // on checkmate positions, which would otherwise stall for the full safety timeout.
+    // Fast terminal position short-circuit: exact ground truth for checkmate, stalemate & insufficient material
     try {
       const chess = new Chess(fen);
       if (chess.isCheckmate()) {
         const turn = chess.turn();
+        const whiteWon = turn === 'b';
         return {
-          score: { type: 'mate', value: turn === 'b' ? 1 : -1 },
+          score: { type: 'mate', value: whiteWon ? 1 : -1 },
           depth: 0,
           bestMove: '(none)',
           pv: [],
+          isTerminal: true,
+          wdl: {
+            white: whiteWon ? 100 : 0,
+            draw: 0,
+            black: whiteWon ? 0 : 100,
+            source: 'terminal',
+          },
         };
       }
       if (chess.isStalemate() || chess.isInsufficientMaterial()) {
@@ -467,10 +954,17 @@ export class EngineClient {
           depth: 0,
           bestMove: '(none)',
           pv: [],
+          isTerminal: true,
+          wdl: {
+            white: 0,
+            draw: 100,
+            black: 0,
+            source: 'terminal',
+          },
         };
       }
     } catch {
-      // Ignore FEN parse edge cases and proceed normally
+      // Proceed normally on non-standard FEN parse edge cases
     }
 
     const maxAttempts = 2;
@@ -482,13 +976,12 @@ export class EngineClient {
       }
 
       try {
-        return await this.executeSingleSearch(fen, depth, timeLimitMs, multipv, onTelemetry, signal);
+        return await this.executeSingleSearch(fen, depth, timeLimitMs, depthPriority, multipv, onTelemetry, signal);
       } catch (err: any) {
         lastErr = err;
         if (err?.name === 'AbortError' || signal?.aborted || attempt === maxAttempts) {
           throw err;
         }
-        // Reset stalled worker and retry once cleanly without requiring browser reload
         console.warn(`[EngineClient] Search attempt ${attempt} failed (${err?.message}). Resetting worker and retrying...`);
         this.destroy();
       }
@@ -501,6 +994,7 @@ export class EngineClient {
     fen: string,
     depth: number,
     timeLimitMs: number,
+    depthPriority: boolean,
     multipv: number,
     onTelemetry?: (t: EngineTelemetry) => void,
     signal?: AbortSignal
@@ -511,7 +1005,6 @@ export class EngineClient {
       throw new Error(`Stockfish engine is unavailable: ${this.lastError || 'Engine not initialized'}`);
     }
 
-    // If already evaluating or awaiting a stop acknowledgment, synchronize cleanly via UCI isready
     if (this.isEvaluating || this.isStopping) {
       await this.stopAndWait();
     }
@@ -540,7 +1033,6 @@ export class EngineClient {
       this.currentReject = reject;
       this.currentTelemetryCallback = onTelemetry || null;
 
-      // Handle abort signal
       let abortHandler: (() => void) | null = null;
       if (signal) {
         if (signal.aborted) {
@@ -555,8 +1047,11 @@ export class EngineClient {
         signal.addEventListener('abort', abortHandler, { once: true });
       }
 
-      // Generous safety timeout accounting for cold WASM compilation & hash allocation
-      const safetyTimeoutMs = Math.max(8000, timeLimitMs + 6000);
+      // Safety watchdog: generous timeout for depth-priority searches so cold WASM doesn't truncate
+      const safetyTimeoutMs = depthPriority || timeLimitMs <= 0
+        ? Math.max(30000, depth * 2500)
+        : Math.max(8000, timeLimitMs + 6000);
+
       const timer = setTimeout(() => {
         if (this.isEvaluating) {
           this.stop();
@@ -569,9 +1064,12 @@ export class EngineClient {
       }, safetyTimeoutMs);
 
       this.worker?.postMessage(`position fen ${fen}`);
-      this.worker?.postMessage(`go depth ${depth} movetime ${timeLimitMs}`);
+      const goCmd =
+        depthPriority || timeLimitMs <= 0
+          ? `go depth ${depth}`
+          : `go depth ${depth} movetime ${timeLimitMs}`;
+      this.worker?.postMessage(goCmd);
 
-      // Clear timer and remove event listener on complete or reject
       const origResolve = this.currentResolve;
       this.currentResolve = (result) => {
         clearTimeout(timer);
@@ -594,30 +1092,23 @@ export class EngineClient {
     });
   }
 
-  /**
-   * Sets a UCI engine option (e.g. Threads, Hash).
-   */
   public setOption(name: string, value: string | number): void {
     if (this.worker && (this.status === 'ready' || this.status === 'evaluating')) {
       this.worker.postMessage(`setoption name ${name} value ${value}`);
     }
   }
 
-  /**
-   * Applies configured thread and hash table settings to the engine.
-   */
   public applySettings(threads?: number, hashMb?: number): void {
     if (threads && threads >= 1) {
+      this.configuredThreads = threads;
       this.setOption('Threads', threads);
     }
     if (hashMb && hashMb >= 4) {
+      this.configuredHashMb = hashMb;
       this.setOption('Hash', hashMb);
     }
   }
 
-  /**
-   * Stops the current search.
-   */
   public stop(): void {
     if (this.worker && this.isEvaluating) {
       this.isStopping = true;
@@ -631,19 +1122,12 @@ export class EngineClient {
     }
   }
 
-  /**
-   * Stops search and waits until the engine confirms readyok.
-   */
   public async stopAndWait(): Promise<void> {
     this.stop();
     await this.waitUntilReady();
     this.isStopping = false;
   }
 
-  /**
-   * Benchmarks the local Stockfish WASM engine using standard positions.
-   * Measures actual elapsed time, total nodes searched, and real measured NPS.
-   */
   public async runBenchmark(
     targetDepth: number = 10,
     positions: string[] = [
@@ -660,13 +1144,14 @@ export class EngineClient {
     for (const fen of positions) {
       const res = await this.evaluatePosition(fen, {
         depth: targetDepth,
-        timeLimitMs: 8000,
+        depthPriority: true,
       });
       totalNodes += res.nodes || 0;
     }
 
     const elapsedMs = Math.round(performance.now() - startTime);
     const measuredNps = elapsedMs > 0 ? Math.round((totalNodes / elapsedMs) * 1000) : 0;
+    this.lastMeasuredNps = measuredNps;
 
     return {
       date: new Date().toISOString(),
@@ -680,25 +1165,8 @@ export class EngineClient {
     };
   }
 
-  /**
-   * Destroys worker instance and releases allocated blob resources.
-   */
   public destroy(): void {
-    if (this.worker) {
-      try {
-        this.worker.postMessage('quit');
-      } catch {
-        // Ignore if already terminated
-      }
-      this.worker.terminate();
-      this.worker = null;
-    }
-    if (this.workerBlobUrl) {
-      try {
-        URL.revokeObjectURL(this.workerBlobUrl);
-      } catch {}
-      this.workerBlobUrl = null;
-    }
+    this.cleanupWorkerOnly();
     this.status = 'uninitialized';
     this.initPromise = null;
     this.isEvaluating = false;
@@ -708,10 +1176,12 @@ export class EngineClient {
     this.currentResolve = null;
     this.currentReject = null;
     this.currentTelemetryCallback = null;
+    this.currentEvaluatingFen = null;
+    this.currentRuntimeId = null;
+    this.supportsWdl = false;
   }
 }
 
-// Export singleton instance for reuse across pages
 export const engineClient = new EngineClient();
 
 if (typeof window !== 'undefined') {

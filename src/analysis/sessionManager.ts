@@ -6,7 +6,7 @@ import {
   EngineTelemetry,
 } from '../types/chess';
 import { ReviewPipeline } from './reviewPipeline';
-import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
+import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { engineClient } from '../engine/engineClient';
 
 export type SessionListener = (session: AnalysisSession) => void;
@@ -122,6 +122,12 @@ export class SessionManager {
       engineClient.destroy();
     }
 
+    const desiredVariant = session.settings?.engineVariant || session.engineVariant || 'auto';
+    await engineClient.configureVariant(desiredVariant, {
+      isBatch: session.games.length > 1,
+      targetDepth: session.settings?.depth || 12,
+    });
+
     await engineClient.init();
     if (session.settings) {
       engineClient.applySettings(session.settings.threads, session.settings.hashMb);
@@ -156,9 +162,16 @@ export class SessionManager {
           continue;
         }
 
-        // Check IndexedDB cache
+        // Check IndexedDB cache (skip outdated Stockfish 10 legacy results or shorter ongoing captures)
         const cachedResult = await storageService.getAnalysisResult(game.id);
-        if (cachedResult && cachedResult.targetDepth >= session.settings.depth) {
+        const canReuseCache =
+          cachedResult &&
+          !isLegacyOrOutdatedAnalysis(cachedResult) &&
+          cachedResult.targetDepth >= session.settings.depth &&
+          !cachedResult.isPartialGame &&
+          (!game.plyCount || cachedResult.totalPlies >= game.plyCount);
+
+        if (canReuseCache) {
           this.recordGameCompletion(session, game, cachedResult);
           await storageService.saveSession(session);
           this.notify(sessionId);
@@ -181,6 +194,10 @@ export class SessionManager {
         const result = await ReviewPipeline.analyzeGame(game, {
           depth: session.settings.depth,
           movetimeMs: session.settings.movetimeMs,
+          depthPriority: true,
+          accuracyMode: session.settings.accuracyMode || session.accuracyMode || 'standard',
+          multipv: session.settings.multipv || 1,
+          existingAnalysis: cachedResult,
           signal: abortController.signal,
           onPositionStart: (ply, total, san, turn, fen) => {
             session!.currentPly = ply;
@@ -201,9 +218,9 @@ export class SessionManager {
           },
         });
 
-        // Save result
-        await storageService.saveAnalysisResult(result);
-        this.recordGameCompletion(session, game, result);
+        // Save result cleanly preserving any prior legacy/earlier version in previousAnalysis
+        const savedResult = await storageService.saveAnalysisResultWithHistory(result, true);
+        this.recordGameCompletion(session, game, savedResult);
         await storageService.saveSession(session);
         this.notify(sessionId);
 

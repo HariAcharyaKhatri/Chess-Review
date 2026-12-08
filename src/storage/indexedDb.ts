@@ -10,6 +10,15 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   sessionTimeLimitMinutes: 10,
   boardTheme: 'green',
   soundEnabled: true,
+  engineVariant: 'auto',
+  accuracyMode: 'standard',
+  showWdl: true,
+  humanPredictionEnabled: true,
+  humanSelfElo: 1500,
+  humanOppoElo: 1500,
+  showHumanArrow: true,
+  autoAnalyze: true,
+  multipv: 1,
 };
 
 interface ChessAppDB extends DBSchema {
@@ -44,6 +53,16 @@ interface ChessAppDB extends DBSchema {
 
 const DB_NAME = 'chess_player_analytics_db';
 const DB_VERSION = 2;
+
+export function isLegacyOrOutdatedAnalysis(result: GameAnalysisResult | undefined): boolean {
+  if (!result) return false;
+  if (result.engineId === 'stockfish-10') return true;
+  if (!result.engineId) {
+    const ver = (result.engineVersion || '').toLowerCase();
+    if (!ver || ver.includes('stockfish 10')) return true;
+  }
+  return false;
+}
 
 class StorageService {
   private dbPromise: Promise<IDBPDatabase<ChessAppDB>> | null = null;
@@ -166,6 +185,32 @@ class StorageService {
   async saveAnalysisResult(result: GameAnalysisResult): Promise<void> {
     const db = await this.getDB();
     await db.put('analysisResults', result);
+  }
+
+  async saveAnalysisResultWithHistory(
+    result: GameAnalysisResult,
+    preservePrevious: boolean = true
+  ): Promise<GameAnalysisResult> {
+    const existing = await this.getAnalysisResult(result.gameId);
+    let toSave = result;
+    if (preservePrevious && existing && !result.previousAnalysis) {
+      const { previousAnalysis: _ignored, ...existingFlat } = existing;
+      toSave = { ...result, previousAnalysis: existingFlat };
+    }
+    await this.saveAnalysisResult(toSave);
+    return toSave;
+  }
+
+  async updateOngoingGame(updatedGame: GameMetadata): Promise<GameMetadata> {
+    const existing = await this.getGame(updatedGame.id);
+    const merged: GameMetadata = {
+      ...(existing || updatedGame),
+      ...updatedGame,
+      id: existing ? existing.id : updatedGame.id,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.saveGame(merged);
+    return merged;
   }
 
   async getAnalysisResult(gameId: string): Promise<GameAnalysisResult | undefined> {
@@ -324,6 +369,33 @@ class StorageService {
       }
       if (['fast', 'balanced', 'deep', 'custom'].includes(data.settings.preset)) {
         sanitizedSettings.preset = data.settings.preset;
+      }
+      if (['auto', 'lite', 'full'].includes(data.settings.engineVariant)) {
+        sanitizedSettings.engineVariant = data.settings.engineVariant;
+      }
+      if (['standard', 'lichess'].includes(data.settings.accuracyMode)) {
+        sanitizedSettings.accuracyMode = data.settings.accuracyMode;
+      }
+      if (typeof data.settings.showWdl === 'boolean') {
+        sanitizedSettings.showWdl = data.settings.showWdl;
+      }
+      if (typeof data.settings.humanPredictionEnabled === 'boolean') {
+        sanitizedSettings.humanPredictionEnabled = data.settings.humanPredictionEnabled;
+      }
+      if (typeof data.settings.humanSelfElo === 'number' && data.settings.humanSelfElo >= 400 && data.settings.humanSelfElo <= 3200) {
+        sanitizedSettings.humanSelfElo = data.settings.humanSelfElo;
+      }
+      if (typeof data.settings.humanOppoElo === 'number' && data.settings.humanOppoElo >= 400 && data.settings.humanOppoElo <= 3200) {
+        sanitizedSettings.humanOppoElo = data.settings.humanOppoElo;
+      }
+      if (typeof data.settings.showHumanArrow === 'boolean') {
+        sanitizedSettings.showHumanArrow = data.settings.showHumanArrow;
+      }
+      if (typeof data.settings.autoAnalyze === 'boolean') {
+        sanitizedSettings.autoAnalyze = data.settings.autoAnalyze;
+      }
+      if (typeof data.settings.multipv === 'number' && data.settings.multipv >= 1 && data.settings.multipv <= 5) {
+        sanitizedSettings.multipv = data.settings.multipv;
       }
       if (Object.keys(sanitizedSettings).length > 0) {
         await this.saveSettings(sanitizedSettings);

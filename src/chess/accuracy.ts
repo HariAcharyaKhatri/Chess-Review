@@ -1,4 +1,11 @@
-import { EngineScore, MoveAnalysis, GamePhaseMetrics, PhaseAccuracy } from '../types/chess';
+import {
+  EngineScore,
+  MoveAnalysis,
+  GamePhaseMetrics,
+  PhaseAccuracy,
+  PerformanceEstimate,
+  TournamentPerformanceResult,
+} from '../types/chess';
 
 /**
  * Accuracy and Win-Probability Transformation Service
@@ -122,6 +129,87 @@ export class AccuracyService {
   }
 
   /**
+   * Computes single-move accuracy following the Lichess AccuracyPercent.scala formula:
+   *   103.1668 * exp(-0.04354 * max(0, winProbBefore - winProbAfter)) - 3.1668
+   */
+  static calculateLichessMoveAccuracy(winProbBefore: number, winProbAfter: number): number | null {
+    if (!Number.isFinite(winProbBefore) || !Number.isFinite(winProbAfter)) {
+      return null;
+    }
+    const delta = Math.max(0, winProbBefore - winProbAfter);
+    const raw = 103.1668 * Math.exp(-0.04354 * delta) - 3.1668;
+    if (!Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+  }
+
+  /**
+   * Computes Lichess-compatible game accuracy combining:
+   * 1. Win-probability volatility weighted mean (sliding-window stdev clamped to [0.5, 12])
+   * 2. Harmonic mean across evaluated moves
+   * Returns both aggregate accuracy and ACPL cleanly.
+   */
+  static calculateLichessAggregateMetrics(
+    moveAccuracies: Array<number | null | undefined>,
+    centipawnLosses: Array<number | null | undefined>,
+    winProbsBefore: Array<number | null | undefined>
+  ): { accuracy: number | null; acpl: number | null } {
+    const validPairs: { acc: number; wp: number }[] = [];
+    for (let i = 0; i < moveAccuracies.length; i++) {
+      const acc = moveAccuracies[i];
+      if (acc !== null && acc !== undefined && Number.isFinite(acc)) {
+        const wp =
+          winProbsBefore[i] !== null && winProbsBefore[i] !== undefined && Number.isFinite(winProbsBefore[i]!)
+            ? Math.max(0, Math.min(100, winProbsBefore[i]!))
+            : 50;
+        validPairs.push({ acc: Math.max(0, Math.min(100, acc)), wp });
+      }
+    }
+
+    const validCpl = centipawnLosses.filter(
+      (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
+    );
+
+    if (validPairs.length === 0) {
+      return { accuracy: null, acpl: null };
+    }
+
+    const acpl =
+      validCpl.length > 0
+        ? Math.max(0, Math.round((validCpl.reduce((s, v) => s + Math.max(0, v), 0) / validCpl.length) * 10) / 10)
+        : null;
+
+    if (validPairs.length === 1) {
+      return { accuracy: Math.round(validPairs[0].acc * 10) / 10, acpl };
+    }
+
+    const windowSize = Math.max(2, Math.min(8, Math.floor(validPairs.length / 2) || 2));
+    const weights: number[] = [];
+
+    for (let i = 0; i < validPairs.length; i++) {
+      const start = Math.max(0, i - Math.floor(windowSize / 2));
+      const end = Math.min(validPairs.length, start + windowSize);
+      const slice = validPairs.slice(start, end);
+      const mean = slice.reduce((s, item) => s + item.wp, 0) / slice.length;
+      const variance = slice.reduce((s, item) => s + Math.pow(item.wp - mean, 2), 0) / slice.length;
+      const stdev = Math.sqrt(variance);
+      weights.push(Math.max(0.5, Math.min(12, stdev)));
+    }
+
+    const weightSum = weights.reduce((s, w) => s + w, 0);
+    const weightedMean =
+      validPairs.reduce((s, item, idx) => s + item.acc * weights[idx], 0) / (weightSum || 1);
+
+    const harmonicDenom = validPairs.reduce((s, item) => s + 1 / Math.max(1, item.acc), 0);
+    const harmonicMean = harmonicDenom > 0 ? validPairs.length / harmonicDenom : weightedMean;
+
+    const combined = (weightedMean + harmonicMean) / 2;
+    return {
+      accuracy: Math.max(0, Math.min(100, Math.round(combined * 10) / 10)),
+      acpl,
+    };
+  }
+
+  /**
    * Calculates average accuracy and average centipawn loss for a set of moves.
    * Filters out null/non-finite values and returns null when no evaluated moves exist.
    */
@@ -191,6 +279,132 @@ export class AccuracyService {
 
     const clamped = Math.max(400, Math.min(2950, Math.round(baseRating / 10) * 10));
     return clamped;
+  }
+
+  /**
+   * Produces an honest, experimental single-game performance Elo estimate with sample-size gating
+   * and an approximate confidence interval. Explicitly gates low sample sizes (< 10 non-forced moves).
+   */
+  static estimatePerformanceRatingDetails(params: {
+    accuracy: number | null;
+    acpl: number | null;
+    opponentElo?: number;
+    evaluatedMoveCount: number;
+  }): PerformanceEstimate {
+    const { accuracy, acpl, opponentElo, evaluatedMoveCount } = params;
+    const MIN_MOVES_FOR_PERF = 10;
+
+    if (
+      accuracy === null ||
+      acpl === null ||
+      !Number.isFinite(accuracy) ||
+      !Number.isFinite(acpl) ||
+      evaluatedMoveCount < MIN_MOVES_FOR_PERF
+    ) {
+      return {
+        rating: null,
+        minRating: null,
+        maxRating: null,
+        confidence: 'insufficient',
+        label: 'Insufficient data',
+        isExperimental: true,
+        sufficientData: false,
+        evaluatedMoveCount,
+        method: 'acpl_calibrated_v2',
+        reason:
+          evaluatedMoveCount < MIN_MOVES_FOR_PERF
+            ? `Insufficient data for performance estimation (${evaluatedMoveCount}/${MIN_MOVES_FOR_PERF} non-forced evaluated moves).`
+            : 'Insufficient data for performance estimation.',
+      };
+    }
+
+    const pointEstimate = this.calculatePerformanceRating(accuracy, acpl, opponentElo);
+    if (pointEstimate === null) {
+      return {
+        rating: null,
+        minRating: null,
+        maxRating: null,
+        confidence: 'insufficient',
+        label: 'Insufficient data',
+        isExperimental: true,
+        sufficientData: false,
+        evaluatedMoveCount,
+        method: 'acpl_calibrated_v2',
+        reason: 'Insufficient data for performance estimation.',
+      };
+    }
+
+    // Uncertainty tightens roughly with sqrt(N): ~240 Elo at N=10, ~170 at N=20, ~120 at N>=40
+    const spread = Math.max(110, Math.min(280, Math.round(760 / Math.sqrt(evaluatedMoveCount) / 10) * 10));
+    const minRating = Math.max(400, pointEstimate - spread);
+    const maxRating = Math.min(2950, pointEstimate + spread);
+    const confidence: PerformanceEstimate['confidence'] =
+      evaluatedMoveCount >= 35 ? 'high' : evaluatedMoveCount >= 20 ? 'medium' : 'low';
+
+    return {
+      rating: pointEstimate,
+      minRating,
+      maxRating,
+      confidence,
+      label: `~${pointEstimate} (${minRating}–${maxRating})`,
+      isExperimental: true,
+      sufficientData: true,
+      evaluatedMoveCount,
+      method: 'acpl_calibrated_v2',
+    };
+  }
+
+  /**
+   * Computes genuine FIDE-style Tournament Performance Rating (TPR) across rated games:
+   *   TPR = averageOpponentRating + dp(scoreRatio)
+   * where dp(p) uses the standard Elo logistic inverse clipped at +/- 800 for 100%/0%.
+   */
+  static calculateTournamentPerformanceRating(
+    games: Array<{ opponentRating?: number | null; score: 0 | 0.5 | 1 }>
+  ): TournamentPerformanceResult {
+    const valid = games.filter(
+      (g): g is { opponentRating: number; score: 0 | 0.5 | 1 } =>
+        typeof g.opponentRating === 'number' &&
+        Number.isFinite(g.opponentRating) &&
+        g.opponentRating >= 400 &&
+        g.opponentRating <= 3500
+    );
+
+    if (valid.length === 0) {
+      return {
+        tpr: null,
+        gamesCount: 0,
+        score: 0,
+        expectedScore: null,
+        opponentAvgRating: null,
+        sufficientData: false,
+        reason: 'Insufficient data for tournament performance rating (no rated opponents).',
+      };
+    }
+
+    const totalScore = valid.reduce((s, g) => s + g.score, 0);
+    const oppAvg = valid.reduce((s, g) => s + g.opponentRating, 0) / valid.length;
+    const p = totalScore / valid.length;
+
+    let dp = 0;
+    if (p >= 1) {
+      dp = 800;
+    } else if (p <= 0) {
+      dp = -800;
+    } else {
+      dp = -400 * Math.log10(1 / p - 1);
+    }
+
+    const tpr = Math.round(oppAvg + dp);
+    return {
+      tpr: Math.max(400, Math.min(3200, tpr)),
+      gamesCount: valid.length,
+      score: totalScore,
+      expectedScore: Math.round(p * 1000) / 1000,
+      opponentAvgRating: Math.round(oppAvg),
+      sufficientData: valid.length >= 3,
+      reason: valid.length < 3 ? 'Small rated sample (< 3 games); variance is high.' : undefined,
+    };
   }
 
   /**

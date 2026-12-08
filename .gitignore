@@ -12,6 +12,15 @@ dist
 dist-ssr
 *.local
 
+# Generated static worker/WASM/ONNX assets synced from npm packages (predev/prebuild)
+public/engines/stockfish-*.js
+public/engines/*.wasm
+public/engines/stockfish.js
+public/engines/stockfish.wasm
+public/engines/stockfish.wasm.js
+public/models/
+public/ort/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

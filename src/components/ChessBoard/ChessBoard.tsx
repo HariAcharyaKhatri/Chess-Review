@@ -25,11 +25,13 @@ export interface ChessBoardProps {
   playedErrorMove?: { from: string; to: string } | string; // UCI format or object
   theoryMove?: string; // UCI format for Opening Theory recommendation
   threatMove?: string; // UCI format for threat arrow
+  humanMove?: string; // UCI format for Maia-3 Most Human Move prediction
   moveBadge?: { square: string; classification: MoveClassification };
   showBestMoveArrow?: boolean;
   showPlayedErrorArrow?: boolean;
   showTheoryArrow?: boolean;
   showThreatArrow?: boolean;
+  showHumanMoveArrow?: boolean;
   manualArrows?: ManualArrow[];
   manualHighlights?: ManualHighlight[];
   annotationMode?: boolean;
@@ -81,11 +83,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   playedErrorMove,
   theoryMove,
   threatMove,
+  humanMove,
   moveBadge,
   showBestMoveArrow = true,
   showPlayedErrorArrow = true,
   showTheoryArrow = true,
   showThreatArrow = true,
+  showHumanMoveArrow = true,
   manualArrows = [],
   manualHighlights = [],
   annotationMode = false,
@@ -278,11 +282,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     to: getSquareCenter(threatMove.substring(2, 4)),
   } : null;
 
+  const humanArrowCoords = humanMove && humanMove.length >= 4 ? {
+    from: getSquareCenter(humanMove.substring(0, 2)),
+    to: getSquareCenter(humanMove.substring(2, 4)),
+  } : null;
+
   const hasAnyArrows =
     (showBestMoveArrow && bestArrowCoords) ||
     (showPlayedErrorArrow && errorArrowCoords) ||
     (showTheoryArrow && theoryArrowCoords) ||
     (showThreatArrow && threatArrowCoords) ||
+    (showHumanMoveArrow && humanArrowCoords) ||
     manualArrows.length > 0;
 
   return (
@@ -440,6 +450,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             <marker id="threatArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
             </marker>
+            <marker id="humanMoveArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7" />
+            </marker>
             {(['green', 'red', 'blue', 'yellow'] as AnnotationColor[]).map((c) => (
               <marker key={c} id={`manualArrowHead_${c}`} viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill={MANUAL_HEX[c]} />
@@ -506,6 +519,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               strokeOpacity="0.9"
               strokeLinecap="round"
               markerEnd="url(#bestMoveArrowHead)"
+            />
+          )}
+
+          {/* Maia-3 Most Human Move Arrow (Violet, Distinct Dash/Width) */}
+          {showHumanMoveArrow && humanArrowCoords && (
+            <line
+              x1={`${humanArrowCoords.from.x}%`}
+              y1={`${humanArrowCoords.from.y}%`}
+              x2={`${humanArrowCoords.to.x}%`}
+              y2={`${humanArrowCoords.to.y}%`}
+              stroke="#a855f7"
+              strokeWidth="3.8"
+              strokeOpacity="0.88"
+              strokeDasharray={bestArrowCoords && humanMove === bestMove ? '6 4' : undefined}
+              strokeLinecap="round"
+              markerEnd="url(#humanMoveArrowHead)"
             />
           )}
 

@@ -4,8 +4,8 @@ import { EngineClient, getWorkerCandidateUrls } from '../src/engine/engineClient
 describe('EngineClient Candidate URLs Discovery', () => {
   it('resolves correct root engine path for local dev', () => {
     const urls = getWorkerCandidateUrls('http://localhost:5173', '/', undefined, './');
-    expect(urls).toContain('http://localhost:5173/engines/stockfish.js');
-    expect(urls[0]).toBe('http://localhost:5173/engines/stockfish.js');
+    expect(urls).toContain('http://localhost:5173/engines/stockfish-19-lite-single.js');
+    expect(urls[0]).toBe('http://localhost:5173/engines/stockfish-19-lite-single.js');
   });
 
   it('resolves GitHub Pages repository subpath correctly', () => {
@@ -15,9 +15,9 @@ describe('EngineClient Candidate URLs Discovery', () => {
       undefined,
       './'
     );
-    expect(urls).toContain('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish.js');
+    expect(urls).toContain('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish-19-lite-single.js');
     // First candidate must point to the repository subpath, not the user root
-    expect(urls[0]).toBe('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish.js');
+    expect(urls[0]).toBe('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish-19-lite-single.js');
   });
 
   it('resolves GitHub Pages with index.html in pathname correctly', () => {
@@ -27,7 +27,7 @@ describe('EngineClient Candidate URLs Discovery', () => {
       undefined,
       './'
     );
-    expect(urls[0]).toBe('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish.js');
+    expect(urls[0]).toBe('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish-19-lite-single.js');
   });
 
   it('resolves deep subdirectories correctly', () => {
@@ -37,7 +37,7 @@ describe('EngineClient Candidate URLs Discovery', () => {
       undefined,
       './'
     );
-    expect(urls[0]).toBe('https://example.com/apps/chess/engines/stockfish.js');
+    expect(urls[0]).toBe('https://example.com/apps/chess/engines/stockfish-19-lite-single.js');
   });
 
   it('handles explicit document.baseURI override', () => {
@@ -47,7 +47,18 @@ describe('EngineClient Candidate URLs Discovery', () => {
       'https://example.com/custom/base/index.html',
       './'
     );
-    expect(urls).toContain('https://example.com/custom/base/engines/stockfish.js');
+    expect(urls).toContain('https://example.com/custom/base/engines/stockfish-19-lite-single.js');
+  });
+
+  it('resolves full and asm engine script paths cleanly', () => {
+    const fullUrls = getWorkerCandidateUrls(
+      'https://hariacharyakhatri.github.io',
+      '/Chess-Review/',
+      undefined,
+      './',
+      'engines/stockfish-19-single.js'
+    );
+    expect(fullUrls[0]).toBe('https://hariacharyakhatri.github.io/Chess-Review/engines/stockfish-19-single.js');
   });
 
   it('deduplicates candidate paths', () => {

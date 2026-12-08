@@ -22,6 +22,8 @@ export interface GameMetadata {
   openingName?: string;
   pgn: string;
   plyCount: number;
+  isPartial?: boolean;
+  updatedAt?: string;
 }
 
 export type MoveClassification =
@@ -37,6 +39,26 @@ export type MoveClassification =
   | 'forced'
   | 'book';
 
+export type EngineVariant = 'auto' | 'lite' | 'full';
+
+export type EngineRuntimeId =
+  | 'stockfish-19-lite-single'
+  | 'stockfish-19-single'
+  | 'stockfish-19-asm'
+  | 'stockfish-10';
+
+export type AccuracyMode = 'standard' | 'lichess';
+
+export type WdlSource = 'stockfish_wdl' | 'maia3_value' | 'terminal' | 'unavailable';
+
+export interface WdlProbability {
+  white: number; // 0 to 100
+  draw: number;  // 0 to 100
+  black: number; // 0 to 100
+  source: WdlSource;
+  rawPerMille?: [number, number, number]; // [sideWin, draw, sideLoss] out of 1000
+}
+
 export interface EngineScore {
   type: 'cp' | 'mate';
   value: number; // centipawns or moves to mate (positive = white advantage)
@@ -49,6 +71,7 @@ export interface EngineLine {
   pv: string[];
   pvSan?: string[];
   bestMove: string;
+  wdl?: WdlProbability;
 }
 
 export interface PositionEvaluation {
@@ -66,6 +89,9 @@ export interface PositionEvaluation {
   currmove?: string;
   currmovenumber?: number;
   hashfull?: number;
+  wdl?: WdlProbability;
+  isTerminal?: boolean;
+  evalUnavailable?: boolean;
 }
 
 export interface EngineTelemetry {
@@ -83,6 +109,78 @@ export interface EngineTelemetry {
   currmovenumber?: number;
   hashfull?: number;
   rawScoreString: string;
+  wdl?: WdlProbability;
+}
+
+export interface PerformanceEstimate {
+  rating: number | null;
+  minRating: number | null;
+  maxRating: number | null;
+  confidence: 'insufficient' | 'low' | 'medium' | 'high';
+  label: string;
+  isExperimental: boolean;
+  sufficientData: boolean;
+  evaluatedMoveCount: number;
+  method: 'acpl_calibrated_v2' | 'fide_tpr';
+  reason?: string;
+}
+
+export interface TournamentPerformanceResult {
+  tpr: number | null;
+  gamesCount: number;
+  score: number;
+  expectedScore: number | null;
+  opponentAvgRating: number | null;
+  sufficientData: boolean;
+  reason?: string;
+}
+
+export type HumanSkillPreset =
+  | 'beginner'
+  | 'intermediate'
+  | 'advanced'
+  | 'expert'
+  | 'master'
+  | 'grandmaster'
+  | 'custom';
+
+export interface HumanMoveCandidate {
+  uci: string;
+  san: string;
+  probability: number; // 0 to 1
+  percentage: number;  // 0 to 100
+  centipawnEval?: number;
+  wdl?: WdlProbability;
+}
+
+export interface HumanPredictionComparison {
+  humanTopMove: string;
+  humanTopSan: string;
+  engineBestMove: string;
+  engineBestSan: string;
+  agreesWithEngine: boolean;
+  evalDifferenceCp: number | null;
+  entropyBits: number;
+  moveDiversityLabel: 'Sharp / Forced' | 'Focused' | 'Balanced' | 'Wide / Ambiguous';
+  positionComplexity: 'Low' | 'Moderate' | 'High';
+  humanMistakeRisk: number; // 0 to 100
+}
+
+export interface HumanPredictionResult {
+  fen: string;
+  turn: 'w' | 'b';
+  selfElo: number;
+  oppoElo: number;
+  clampedSelfElo: number;
+  clampedOppoElo: number;
+  ratingScaleNote: string;
+  modelId: string;
+  modelName: string;
+  topMoves: HumanMoveCandidate[];
+  otherProbability: number;
+  humanWdl: WdlProbability;
+  inferenceTimeMs: number;
+  comparison?: HumanPredictionComparison;
 }
 
 export interface MoveAnalysis {
@@ -94,6 +192,9 @@ export interface MoveAnalysis {
   fenAfter: string;
   evalBefore: PositionEvaluation;
   evalAfter: PositionEvaluation;
+  wdlBefore?: WdlProbability;
+  wdlAfter?: WdlProbability;
+  achievedDepth?: number;
   bestMove: string;
   bestMoveSan: string;
   centipawnLoss: number;
@@ -126,7 +227,16 @@ export interface GameAnalysisResult {
   gameId: string;
   analyzedAt: string;
   engineVersion: string;
+  engineId?: EngineRuntimeId | string;
+  engineBuild?: string;
+  nnueNetwork?: string;
+  accuracyVersion?: string;
+  accuracyMode?: AccuracyMode;
   targetDepth: number;
+  achievedDepthAvg?: number;
+  hasRealWdl?: boolean;
+  isPartialGame?: boolean;
+  analyzedPlies?: number;
   whiteAccuracy: number | null;
   blackAccuracy: number | null;
   whiteAcpl: number | null; // Average Centipawn Loss
@@ -137,7 +247,10 @@ export interface GameAnalysisResult {
   totalPlies: number;
   whitePerformanceRating?: number | null;
   blackPerformanceRating?: number | null;
+  whitePerformanceDetails?: PerformanceEstimate;
+  blackPerformanceDetails?: PerformanceEstimate;
   phaseMetrics?: GamePhaseMetrics;
+  previousAnalysis?: GameAnalysisResult;
 }
 
 export interface AnalysisQueueItem {
@@ -163,6 +276,49 @@ export interface EngineSettings {
   sessionTimeLimitMinutes: number; // 0 = unlimited
   boardTheme: 'green' | 'blue' | 'brown' | 'slate';
   soundEnabled: boolean;
+  engineVariant?: EngineVariant;
+  accuracyMode?: AccuracyMode;
+  showWdl?: boolean;
+  humanPredictionEnabled?: boolean;
+  humanSelfElo?: number;
+  humanOppoElo?: number;
+  showHumanArrow?: boolean;
+  autoAnalyze?: boolean;
+  multipv?: number;
+}
+
+export type EngineInitStage =
+  | 'idle'
+  | 'checking_cache'
+  | 'downloading_wasm'
+  | 'initializing_worker'
+  | 'loading_nnue'
+  | 'ready'
+  | 'fallback_asm'
+  | 'error';
+
+export interface EngineDownloadProgress {
+  stage: EngineInitStage;
+  variant: EngineRuntimeId;
+  loadedBytes: number;
+  totalBytes: number;
+  percentage: number | null;
+  message: string;
+}
+
+export interface EngineDiagnostics {
+  engineId: EngineRuntimeId | null;
+  engineBuild: string;
+  nnueNetwork: string;
+  supportsWdl: boolean;
+  threads: number;
+  hashMb: number;
+  wasmSupported: boolean;
+  crossOriginIsolated: boolean;
+  assetUrl?: string;
+  fallbackReason?: string;
+  measuredNps?: number;
+  lastInitMs?: number;
 }
 
 export interface PlayerStats {
@@ -251,6 +407,8 @@ export interface AnalysisSession {
   gameAccuracies: Record<string, number>;
   error?: string;
   stopAfterCurrent?: boolean;
+  engineVariant?: EngineVariant;
+  accuracyMode?: AccuracyMode;
 }
 
 export interface DeviceCapabilities {

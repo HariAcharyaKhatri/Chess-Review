@@ -8,12 +8,17 @@ import {
   PositionEvaluation,
   EngineTelemetry,
   MoveClassification,
+  EngineDownloadProgress,
+  HumanPredictionResult,
+  WdlProbability,
 } from '../types/chess';
-import { storageService } from '../storage/indexedDb';
+import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { ReviewPipeline } from '../analysis/reviewPipeline';
 import { PgnParser } from '../chess/pgnParser';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
 import { EvaluationBar } from '../components/EvaluationBar/EvaluationBar';
+import { WdlBar } from '../components/WdlBar/WdlBar';
+import { HumanPredictionPanel } from '../components/HumanPrediction/HumanPredictionPanel';
 import { MoveList } from '../components/MoveList/MoveList';
 import { AnalysisGraph } from '../components/AnalysisGraph/AnalysisGraph';
 import { AccuracyCard } from '../components/AccuracyCard/AccuracyCard';
@@ -29,6 +34,7 @@ import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
 import { engineClient } from '../engine/engineClient';
 import { UciParser } from '../engine/uciParser';
+import { maiaHumanService, MaiaProgress } from '../human/maiaService';
 import {
   Download,
   FileJson,
@@ -63,9 +69,12 @@ import {
   ChevronsLeft,
   ChevronLeft,
   ChevronsRight,
+  Brain,
+  AlertTriangle,
+  GitCompare,
 } from 'lucide-react';
 
-type ReviewTab = 'insight' | 'moves' | 'report' | 'opening' | 'drills';
+type ReviewTab = 'insight' | 'human' | 'moves' | 'report' | 'opening' | 'drills';
 
 interface VariationMove {
   ply: number;
@@ -110,9 +119,31 @@ export const ReviewPage: React.FC = () => {
   const [showArrows, setShowArrows] = useState(true);
   const [showErrorArrow, setShowErrorArrow] = useState(true);
   const [showTheoryArrow, setShowTheoryArrow] = useState(true);
+  const [showHumanArrow, setShowHumanArrow] = useState(true);
+  const [showWdlBar, setShowWdlBar] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFenCopied, setIsFenCopied] = useState(false);
   const [isPgnCopied, setIsPgnCopied] = useState(false);
+
+  // Engine download / initialization progress
+  const [engineProgress, setEngineProgress] = useState<EngineDownloadProgress>(() => engineClient.getProgress());
+
+  // Legacy & Ongoing (*) PGN workflow states
+  const [viewingOriginalLegacy, setViewingOriginalLegacy] = useState(false);
+  const [showCompareLegacy, setShowCompareLegacy] = useState(false);
+  const [isUpdatePgnOpen, setIsUpdatePgnOpen] = useState(false);
+  const [updatePgnText, setUpdatePgnText] = useState('');
+  const [updatePgnError, setUpdatePgnError] = useState<string | null>(null);
+
+  // Lazy Maia-3 Human Move Prediction states
+  const [humanEnabled, setHumanEnabled] = useState(false);
+  const humanOptedOutRef = useRef(false);
+  const [humanSelfElo, setHumanSelfElo] = useState(1500);
+  const [humanOppoElo, setHumanOppoElo] = useState(1500);
+  const [humanPrediction, setHumanPrediction] = useState<HumanPredictionResult | null>(null);
+  const [isHumanPredicting, setIsHumanPredicting] = useState(false);
+  const [humanError, setHumanError] = useState<string | null>(null);
+  const [maiaProgress, setMaiaProgress] = useState<MaiaProgress>(() => maiaHumanService.getProgress());
 
   // Manual board annotations (per-position storage)
   const [annotationMode, setAnnotationMode] = useState(false);
@@ -185,9 +216,13 @@ export const ReviewPage: React.FC = () => {
     loadGamesAndSettings();
   }, [searchParams]);
 
-  // Cleanup active searches on unmount
+  // Cleanup active searches & subscribe to engine / Maia-3 progress
   useEffect(() => {
+    const unsubEngine = engineClient.onProgress(setEngineProgress);
+    const unsubMaia = maiaHumanService.onProgress(setMaiaProgress);
     return () => {
+      unsubEngine();
+      unsubMaia();
       if (liveAbortRef.current) liveAbortRef.current.abort();
       if (fullReviewAbortRef.current) fullReviewAbortRef.current.abort();
     };
@@ -208,6 +243,10 @@ export const ReviewPage: React.FC = () => {
     const settings = await storageService.getSettings();
     setBoardTheme(settings.boardTheme || 'green');
     setReviewDepth(settings.depth || 12);
+    setShowWdlBar(settings.showWdl !== false);
+    setShowHumanArrow(settings.showHumanArrow !== false);
+    setHumanSelfElo(settings.humanSelfElo ?? 1500);
+    setHumanOppoElo(settings.humanOppoElo ?? 1500);
     setGames(loadedGames);
 
     const paramGameId = searchParams.get('gameId');
@@ -320,7 +359,12 @@ export const ReviewPage: React.FC = () => {
     }
   }, [activeGame]);
 
-  const totalMainlinePlies = analysisResult ? analysisResult.moves.length : parsedMainlineMoves.length;
+  const activeAnalysisResult =
+    viewingOriginalLegacy && analysisResult?.previousAnalysis
+      ? analysisResult.previousAnalysis
+      : analysisResult;
+
+  const totalMainlinePlies = activeAnalysisResult ? activeAnalysisResult.moves.length : parsedMainlineMoves.length;
   const isExploring = variationIndex >= 0 && variationIndex < variationMoves.length;
   const activeVarMove = isExploring ? variationMoves[variationIndex] : undefined;
   const theoryMovesList = useMemo(
@@ -356,6 +400,8 @@ export const ReviewPage: React.FC = () => {
   let theoryArrowUci: string | undefined;
   let activeMoveBadge: { square: string; classification: MoveClassification } | undefined;
   let currentScoreForBar = undefined as any;
+  let currentWdlForBar: WdlProbability | undefined = undefined;
+  let currentEngineEvalForHuman: PositionEvaluation | undefined = undefined;
 
   if (activeDrill) {
     currentFen = drillFen || activeDrill.fenBefore;
@@ -376,6 +422,8 @@ export const ReviewPage: React.FC = () => {
     const cachedEval = liveEvalCacheRef.current.get(currentFen);
     bestMove = liveTelemetry?.bestMove || cachedEval?.bestMove;
     currentScoreForBar = liveTelemetry?.score || cachedEval?.score;
+    currentWdlForBar = liveTelemetry?.wdl || cachedEval?.wdl;
+    currentEngineEvalForHuman = cachedEval;
   } else if (isExploring && activeVarMove) {
     currentFen = activeVarMove.fenAfter;
     lastMove = {
@@ -384,6 +432,8 @@ export const ReviewPage: React.FC = () => {
     };
     bestMove = liveTelemetry?.bestMove || activeVarMove.evalAfter?.bestMove;
     currentScoreForBar = liveTelemetry?.score || activeVarMove.evalAfter?.score;
+    currentWdlForBar = liveTelemetry?.wdl || activeVarMove.evalAfter?.wdl;
+    currentEngineEvalForHuman = activeVarMove.evalAfter;
 
     if (activeVarMove.classification) {
       activeMoveBadge = {
@@ -412,9 +462,9 @@ export const ReviewPage: React.FC = () => {
         };
       }
     }
-  } else if (analysisResult && analysisResult.moves.length > 0) {
-    if (currentPly > 0 && currentPly <= analysisResult.moves.length) {
-      activeMove = analysisResult.moves[currentPly - 1];
+  } else if (activeAnalysisResult && activeAnalysisResult.moves.length > 0) {
+    if (currentPly > 0 && currentPly <= activeAnalysisResult.moves.length) {
+      activeMove = activeAnalysisResult.moves[currentPly - 1];
       currentFen = activeMove.fenAfter;
       lastMove = {
         from: activeMove.uci.substring(0, 2),
@@ -422,14 +472,21 @@ export const ReviewPage: React.FC = () => {
       };
       bestMove = liveTelemetry?.bestMove || activeMove.evalAfter.bestMove;
       currentScoreForBar = liveTelemetry?.score || activeMove.evalAfter.score;
+      currentWdlForBar = liveTelemetry?.wdl || activeMove.wdlAfter || activeMove.evalAfter.wdl;
+      currentEngineEvalForHuman = activeMove.evalAfter;
       activeMoveBadge = {
         square: activeMove.uci.substring(2, 4),
         classification: activeMove.classification,
       };
-    } else if (currentPly === 0 && analysisResult.moves[0]) {
-      currentFen = analysisResult.moves[0].fenBefore;
-      bestMove = liveTelemetry?.bestMove || analysisResult.moves[0].evalBefore.bestMove;
-      currentScoreForBar = liveTelemetry?.score || analysisResult.moves[0].evalBefore.score;
+    } else if (currentPly === 0 && activeAnalysisResult.moves[0]) {
+      currentFen = activeAnalysisResult.moves[0].fenBefore;
+      bestMove = liveTelemetry?.bestMove || activeAnalysisResult.moves[0].evalBefore.bestMove;
+      currentScoreForBar = liveTelemetry?.score || activeAnalysisResult.moves[0].evalBefore.score;
+      currentWdlForBar =
+        liveTelemetry?.wdl ||
+        activeAnalysisResult.moves[0].wdlBefore ||
+        activeAnalysisResult.moves[0].evalBefore.wdl;
+      currentEngineEvalForHuman = activeAnalysisResult.moves[0].evalBefore;
     }
   } else if (parsedMainlineMoves.length > 0) {
     if (currentPly > 0 && currentPly <= parsedMainlineMoves.length) {
@@ -442,10 +499,29 @@ export const ReviewPage: React.FC = () => {
     const cachedEval = liveEvalCacheRef.current.get(currentFen);
     bestMove = liveTelemetry?.bestMove || cachedEval?.bestMove;
     currentScoreForBar = liveTelemetry?.score || cachedEval?.score;
+    currentWdlForBar = liveTelemetry?.wdl || cachedEval?.wdl;
+    currentEngineEvalForHuman = cachedEval;
   }
 
   const materialBalance = useMemo(() => PositionService.getMaterialBalance(currentFen), [currentFen]);
   const sideToMove = currentFen.split(' ')[1] as 'w' | 'b';
+
+  const priorFensForHuman = useMemo(() => {
+    const out: string[] = [];
+    const basePly = isExploring && branchBasePly !== null ? branchBasePly : currentPly;
+    if (parsedMainlineMoves.length > 0) {
+      const start = Math.max(0, basePly - 7);
+      for (let i = start; i < Math.min(basePly, parsedMainlineMoves.length); i++) {
+        out.push(parsedMainlineMoves[i].fenBefore);
+      }
+    }
+    if (isExploring && variationMoves.length > 0) {
+      for (let i = 0; i < Math.min(variationIndex + 1, variationMoves.length); i++) {
+        out.push(variationMoves[i].fenBefore);
+      }
+    }
+    return out.slice(-7);
+  }, [parsedMainlineMoves, currentPly, isExploring, branchBasePly, variationMoves, variationIndex]);
 
   const classifyVariationMove = useCallback(
     (varMove: VariationMove, evalBefore: PositionEvaluation, evalAfter: PositionEvaluation): VariationMove => {
@@ -679,6 +755,7 @@ export const ReviewPage: React.FC = () => {
           topLines: finalTopLines,
           bestMove: evalAfter.bestMove,
           rawScoreString: UciParser.formatScore(evalAfter.score),
+          wdl: evalAfter.wdl,
         });
 
         if (isExploring && activeVarMove && resolvedEvalBefore) {
@@ -712,6 +789,64 @@ export const ReviewPage: React.FC = () => {
     activeGame?.id,
     classifyVariationMove,
   ]);
+
+  // Lazy Maia-3 Human Move Prediction effect (only activates after user enables/opens Human tab)
+  const humanRunTokenRef = useRef(0);
+  const triggerHumanPrediction = useCallback(async () => {
+    if (!humanEnabled || !activeGame || isRunningFullReview) return;
+    const token = ++humanRunTokenRef.current;
+    setIsHumanPredicting(true);
+    setHumanError(null);
+    try {
+      const effectiveEngineEval =
+        liveTelemetry && liveTelemetry.bestMove
+          ? {
+              depth: liveTelemetry.depth,
+              score: liveTelemetry.score,
+              bestMove: liveTelemetry.bestMove,
+              pv: liveTelemetry.pv,
+              topLines: liveTelemetry.topLines,
+              wdl: liveTelemetry.wdl,
+            }
+          : currentEngineEvalForHuman;
+
+      const res = await maiaHumanService.predictHumanMoves({
+        fen: currentFen,
+        priorFens: priorFensForHuman,
+        selfElo: humanSelfElo,
+        oppoElo: humanOppoElo,
+        topN: 5,
+        engineEval: effectiveEngineEval,
+      });
+      if (humanRunTokenRef.current === token) {
+        setHumanPrediction(res);
+      }
+    } catch (err: any) {
+      if (humanRunTokenRef.current === token) {
+        setHumanError(err?.message || 'Human move prediction failed');
+      }
+    } finally {
+      if (humanRunTokenRef.current === token) {
+        setIsHumanPredicting(false);
+      }
+    }
+  }, [
+    humanEnabled,
+    activeGame,
+    isRunningFullReview,
+    currentFen,
+    priorFensForHuman,
+    humanSelfElo,
+    humanOppoElo,
+    liveTelemetry,
+    currentEngineEvalForHuman,
+  ]);
+
+  useEffect(() => {
+    if (humanEnabled) {
+      triggerHumanPrediction();
+    }
+  }, [humanEnabled, triggerHumanPrediction]);
 
   // Handle user making a move directly on the board
   const handleUserMove = useCallback(
@@ -871,11 +1006,12 @@ export const ReviewPage: React.FC = () => {
     handleUserMove(from, to, promo);
   };
 
-  // Run full Stockfish Game Review directly inside ReviewPage (Chess.com / Chessis style!)
+  // Run full Stockfish 19 Game Review directly inside ReviewPage (preserving prior results)
   const handleRunInPageReview = async (
     forceReanalyze: boolean = false,
     gameOverride?: GameMetadata,
-    depthOverride?: number
+    depthOverride?: number,
+    existingForIncremental?: GameAnalysisResult | null
   ) => {
     const targetGame = gameOverride || activeGame;
     if (!targetGame || isRunningFullReview) return;
@@ -888,17 +1024,19 @@ export const ReviewPage: React.FC = () => {
     setLiveEngineEnabled(false);
     clearVariation();
     setFullReviewError(null);
+    setViewingOriginalLegacy(false);
     setIsRunningFullReview(true);
 
     const abortController = new AbortController();
     fullReviewAbortRef.current = abortController;
 
     try {
-      if (forceReanalyze) {
-        await storageService.deleteAnalysisResult(targetGame.id);
-      }
-
       const settings = await storageService.getSettings();
+      const targetDepth = depthOverride || reviewDepth || settings.depth || 12;
+
+      await engineClient.configureVariant(settings.engineVariant || 'auto', {
+        targetDepth,
+      });
       if (engineClient.getStatus() === 'error') {
         engineClient.destroy();
       }
@@ -907,11 +1045,15 @@ export const ReviewPage: React.FC = () => {
       await engineClient.waitUntilReady(3000);
 
       const totalPlies = targetGame.plyCount || parsedMainlineMoves.length || 40;
-      setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish...' });
+      setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish 19...' });
 
       const result = await ReviewPipeline.analyzeGame(targetGame, {
-        depth: depthOverride || reviewDepth,
-        movetimeMs: settings.movetimeMs || 2000,
+        depth: targetDepth,
+        movetimeMs: settings.movetimeMs,
+        depthPriority: true,
+        accuracyMode: settings.accuracyMode || 'standard',
+        multipv: settings.multipv || 1,
+        existingAnalysis: existingForIncremental || (!forceReanalyze ? analysisResult || undefined : undefined),
         signal: abortController.signal,
         onPositionStart: (ply, total, san) => {
           setFullReviewProgress((prev) => ({
@@ -933,11 +1075,11 @@ export const ReviewPage: React.FC = () => {
         },
       });
 
-      await storageService.saveAnalysisResult(result);
-      setAnalysisResult(result);
-      seedCacheFromResult(result);
-      setImprovementPlan(ImprovementService.generatePlan(targetGame, result));
-      setCurrentPly(result.moves.length > 0 ? 1 : 0);
+      const saved = await storageService.saveAnalysisResultWithHistory(result, true);
+      setAnalysisResult(saved);
+      seedCacheFromResult(saved);
+      setImprovementPlan(ImprovementService.generatePlan(targetGame, saved));
+      setCurrentPly(saved.moves.length > 0 ? 1 : 0);
       setActiveTab('insight');
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
@@ -947,6 +1089,34 @@ export const ReviewPage: React.FC = () => {
       setIsRunningFullReview(false);
       setFullReviewProgress(null);
       fullReviewAbortRef.current = null;
+    }
+  };
+
+  const handleOpenUpdateOngoingPgn = () => {
+    if (!activeGame) return;
+    setUpdatePgnText(activeGame.pgn);
+    setUpdatePgnError(null);
+    setIsUpdatePgnOpen(true);
+  };
+
+  const handleSubmitOngoingPgnUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGame) return;
+    const extCheck = PgnParser.checkOngoingExtension(activeGame.pgn, updatePgnText);
+    if (!extCheck.isValidUpdatedPgn) {
+      setUpdatePgnError(extCheck.error || 'Updated text is not a valid PGN.');
+      return;
+    }
+    try {
+      const reparsed = PgnParser.parseGame(updatePgnText, activeGame.id);
+      const savedGame = await storageService.updateOngoingGame(reparsed.metadata);
+      setActiveGame(savedGame);
+      setGames((prev) => prev.map((g) => (g.id === savedGame.id ? savedGame : g)));
+      setIsUpdatePgnOpen(false);
+      setUpdatePgnError(null);
+      await handleRunInPageReview(false, savedGame, reviewDepth, extCheck.isExtension ? analysisResult : null);
+    } catch (err: any) {
+      setUpdatePgnError(err?.message || 'Failed to update game PGN');
     }
   };
 
@@ -1158,10 +1328,25 @@ export const ReviewPage: React.FC = () => {
               <span className="text-[11px] font-mono font-bold text-emerald-400 shrink-0">
                 ({activeGame.result})
               </span>
+              {(activeGame.result === '*' || analysisResult?.isPartialGame) && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 text-[10px] font-bold shrink-0">
+                  Ongoing
+                </span>
+              )}
+              {analysisResult && isLegacyOrOutdatedAnalysis(analysisResult) && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/35 text-[10px] font-bold shrink-0">
+                  Legacy SF10
+                </span>
+              )}
             </h1>
             <p className="text-[11px] text-slate-400 truncate hidden sm:block">
               {openingAnalysis?.opening.name || activeGame.openingName || activeGame.eco || 'Chess Game'} •{' '}
               {activeGame.date}
+              {analysisResult && !isLegacyOrOutdatedAnalysis(analysisResult) && (
+                <span className="ml-2 text-slate-500 font-mono">
+                  • {analysisResult.engineBuild || analysisResult.engineVersion}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -1273,11 +1458,17 @@ export const ReviewPage: React.FC = () => {
                       : undefined
                   }
                   theoryMove={showTheoryArrow && isTheoryMode ? theoryArrowUci : undefined}
+                  humanMove={
+                    showArrows && humanEnabled && showHumanArrow
+                      ? humanPrediction?.topMoves[0]?.uci
+                      : undefined
+                  }
                   moveBadge={activeMoveBadge}
                   theme={boardTheme}
                   showBestMoveArrow={showArrows}
                   showPlayedErrorArrow={showArrows && showErrorArrow}
                   showTheoryArrow={showArrows && showTheoryArrow}
+                  showHumanMoveArrow={showArrows && humanEnabled && showHumanArrow}
                   manualArrows={currentPosAnnotations.arrows}
                   manualHighlights={currentPosAnnotations.highlights}
                   annotationMode={annotationMode}
@@ -1342,6 +1533,21 @@ export const ReviewPage: React.FC = () => {
                         title="Toggle Opening Theory Arrows"
                       >
                         Book
+                      </button>
+                      <button
+                        onClick={() => {
+                          const next = !showHumanArrow;
+                          setShowHumanArrow(next);
+                          if (next && !humanEnabled) setHumanEnabled(true);
+                        }}
+                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                          showHumanArrow && humanEnabled
+                            ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
+                            : 'bg-slate-950 text-slate-500 border-slate-800'
+                        }`}
+                        title="Toggle Most Human Move Arrow (Maia-3)"
+                      >
+                        Hum
                       </button>
                     </>
                   )}
@@ -1472,12 +1678,141 @@ export const ReviewPage: React.FC = () => {
                 onSelectPly={handleControlSelectPly}
                 onFlipBoard={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
               />
+
+              {showWdlBar && (
+                <WdlBar
+                  engineWdl={currentWdlForBar}
+                  humanWdl={humanEnabled ? humanPrediction?.humanWdl : undefined}
+                  depth={liveTelemetry?.depth ?? activeMove?.achievedDepth ?? activeAnalysisResult?.targetDepth}
+                  isLegacyAnalysis={Boolean(activeAnalysisResult && isLegacyOrOutdatedAnalysis(activeAnalysisResult))}
+                  compact={true}
+                />
+              )}
             </div>
           </div>
         </div>
 
         {/* RIGHT COLUMN: Chess.com / Chessis / Lichess Analysis Inspector */}
         <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[420px] min-w-0 lg:h-[calc(100vh-10.5rem)]">
+          {/* Stockfish 19 WASM Download / Initialization Banner */}
+          {(engineProgress.stage === 'checking_cache' ||
+            engineProgress.stage === 'downloading_wasm' ||
+            engineProgress.stage === 'initializing_worker' ||
+            engineProgress.stage === 'loading_nnue' ||
+            engineProgress.stage === 'fallback_asm') && (
+            <div className="bg-slate-950/90 border-b border-emerald-500/30 px-3.5 py-2 space-y-1 shrink-0">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-emerald-300 font-semibold flex items-center gap-1.5">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>{engineProgress.message}</span>
+                </span>
+                {engineProgress.percentage !== null && (
+                  <span className="font-mono text-emerald-400">{engineProgress.percentage}%</span>
+                )}
+              </div>
+              <div className="w-full h-1 bg-slate-900 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-150"
+                  style={{ width: `${engineProgress.percentage ?? 50}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Legacy Stockfish 10 Migration Banner OR History Switcher */}
+          {analysisResult &&
+            (isLegacyOrOutdatedAnalysis(analysisResult) || analysisResult.previousAnalysis) && (
+              <div className="bg-amber-950/35 border-b border-amber-500/30 px-3.5 py-2 space-y-1.5 shrink-0 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-amber-200 font-semibold">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span>
+                      {isLegacyOrOutdatedAnalysis(analysisResult)
+                        ? 'Legacy analysis — Stockfish 10 (Classical eval, no WDL)'
+                        : viewingOriginalLegacy
+                        ? 'Viewing Original Analysis (Preserved)'
+                        : `Upgraded to ${analysisResult.engineBuild || 'Stockfish 19 NNUE'}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {isLegacyOrOutdatedAnalysis(analysisResult) && (
+                      <button
+                        type="button"
+                        onClick={() => handleRunInPageReview(true)}
+                        disabled={isRunningFullReview}
+                        className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Reanalyse with Stockfish 19
+                      </button>
+                    )}
+                    {analysisResult.previousAnalysis && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setViewingOriginalLegacy((v) => !v)}
+                          className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold cursor-pointer"
+                        >
+                          {viewingOriginalLegacy ? 'View New SF19' : 'View Original'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowCompareLegacy((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold cursor-pointer"
+                        >
+                          <GitCompare className="h-3 w-3" />
+                          <span>Compare</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {showCompareLegacy && analysisResult.previousAnalysis && (
+                  <div className="grid grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
+                    <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2">
+                      <div className="text-amber-300 font-bold mb-0.5">
+                        Previous ({analysisResult.previousAnalysis.engineVersion})
+                      </div>
+                      <div className="text-slate-300">
+                        W: {AccuracyService.formatAccuracy(analysisResult.previousAnalysis.whiteAccuracy)} ({analysisResult.previousAnalysis.whiteAcpl ?? '-'} cp)
+                      </div>
+                      <div className="text-slate-300">
+                        B: {AccuracyService.formatAccuracy(analysisResult.previousAnalysis.blackAccuracy)} ({analysisResult.previousAnalysis.blackAcpl ?? '-'} cp)
+                      </div>
+                    </div>
+                    <div className="bg-slate-950/90 border border-emerald-500/30 rounded-lg p-2">
+                      <div className="text-emerald-300 font-bold mb-0.5">
+                        Current ({analysisResult.engineBuild || analysisResult.engineVersion})
+                      </div>
+                      <div className="text-slate-100">
+                        W: {AccuracyService.formatAccuracy(analysisResult.whiteAccuracy)} ({analysisResult.whiteAcpl ?? '-'} cp)
+                      </div>
+                      <div className="text-slate-100">
+                        B: {AccuracyService.formatAccuracy(analysisResult.blackAccuracy)} ({analysisResult.blackAcpl ?? '-'} cp)
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* Ongoing Game (*) Provisional Badge & Live Incremental Updater */}
+          {(activeGame.result === '*' || analysisResult?.isPartialGame) && (
+            <div className="bg-indigo-950/35 border-b border-indigo-500/30 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+              <div className="text-indigo-200">
+                <strong className="text-indigo-300">Ongoing / Partial Game (*):</strong> Provisional review (
+                {analysisResult ? `${analysisResult.analyzedPlies ?? analysisResult.moves.length}/${parsedMainlineMoves.length}` : `${parsedMainlineMoves.length}`}{' '}
+                plies).
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenUpdateOngoingPgn}
+                className="px-2.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+              >
+                Update Ongoing PGN
+              </button>
+            </div>
+          )}
           {/* In-Page Stockfish Game Review Progress OR Quick Launch Bar */}
           {isRunningFullReview && fullReviewProgress ? (
             <div className="bg-emerald-950/50 border-b border-emerald-500/30 px-3.5 py-2.5 space-y-1.5 shrink-0">
@@ -1701,10 +2036,10 @@ export const ReviewPage: React.FC = () => {
           )}
 
           {/* Tab Bar */}
-          <div className="flex items-center border-b border-slate-800 bg-slate-950/70 p-1 gap-1 text-xs font-semibold shrink-0">
+          <div className="flex items-center border-b border-slate-800 bg-slate-950/70 p-1 gap-1 text-xs font-semibold shrink-0 overflow-x-auto scrollbar-none">
             <button
               onClick={() => setActiveTab('insight')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'insight'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1715,8 +2050,25 @@ export const ReviewPage: React.FC = () => {
             </button>
 
             <button
+              onClick={() => {
+                setActiveTab('human');
+                if (!humanEnabled && !humanOptedOutRef.current) {
+                  setHumanEnabled(true);
+                }
+              }}
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                activeTab === 'human'
+                  ? 'bg-slate-800 text-purple-400 font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Brain className="h-3.5 w-3.5" />
+              <span>Human</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('moves')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'moves'
                   ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
                   : 'text-slate-400 hover:text-white'
@@ -1769,7 +2121,7 @@ export const ReviewPage: React.FC = () => {
             {activeTab === 'insight' && (
               <div className="space-y-3">
                 {/* Quick Chess.com-style Accuracy Banner when analyzed */}
-                {analysisResult && !isExploring && (
+                {activeAnalysisResult && !isExploring && (
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
                       <div className="min-w-0">
@@ -1779,7 +2131,7 @@ export const ReviewPage: React.FC = () => {
                         </span>
                       </div>
                       <span className="text-lg font-extrabold font-mono text-emerald-400">
-                        {AccuracyService.formatAccuracy(analysisResult.whiteAccuracy)}
+                        {AccuracyService.formatAccuracy(activeAnalysisResult.whiteAccuracy)}
                       </span>
                     </div>
                     <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
@@ -1790,7 +2142,7 @@ export const ReviewPage: React.FC = () => {
                         </span>
                       </div>
                       <span className="text-lg font-extrabold font-mono text-teal-400">
-                        {AccuracyService.formatAccuracy(analysisResult.blackAccuracy)}
+                        {AccuracyService.formatAccuracy(activeAnalysisResult.blackAccuracy)}
                       </span>
                     </div>
                   </div>
@@ -1819,10 +2171,10 @@ export const ReviewPage: React.FC = () => {
                   <ReviewSummary game={activeGame} activeMove={activeMove} isVariation={isExploring} />
                 )}
 
-                {/* Evaluation Advantage Curve inside Review Inspector (no board clipping!) */}
-                {analysisResult && (
+                {/* Evaluation Advantage & WDL Curve inside Review Inspector (no board clipping!) */}
+                {activeAnalysisResult && (
                   <AnalysisGraph
-                    moves={analysisResult.moves}
+                    moves={activeAnalysisResult.moves}
                     currentPly={currentPly}
                     onSelectPly={(ply) => {
                       clearVariation();
@@ -1860,12 +2212,57 @@ export const ReviewPage: React.FC = () => {
               </div>
             )}
 
+            {/* TAB 1B: HUMAN MOVE PREDICTION (MAIA-3 5M ONNX) */}
+            {activeTab === 'human' && (
+              <HumanPredictionPanel
+                game={activeGame}
+                turn={sideToMove}
+                enabled={humanEnabled}
+                onToggleEnabled={(next) => {
+                  humanOptedOutRef.current = !next;
+                  setHumanEnabled(next);
+                }}
+                showArrow={showHumanArrow}
+                onToggleArrow={setShowHumanArrow}
+                selfElo={humanSelfElo}
+                oppoElo={humanOppoElo}
+                onChangeElos={(s, o) => {
+                  setHumanSelfElo(s);
+                  setHumanOppoElo(o);
+                }}
+                prediction={humanPrediction}
+                isPredicting={isHumanPredicting}
+                progress={maiaProgress}
+                error={humanError}
+                engineEval={
+                  liveTelemetry?.bestMove
+                    ? {
+                        depth: liveTelemetry.depth,
+                        score: liveTelemetry.score,
+                        bestMove: liveTelemetry.bestMove,
+                        pv: liveTelemetry.pv,
+                        topLines: liveTelemetry.topLines,
+                        wdl: liveTelemetry.wdl,
+                      }
+                    : currentEngineEvalForHuman
+                }
+                onPlayMove={handlePlayUciMove}
+                onRetry={triggerHumanPrediction}
+                onUnloadModel={async () => {
+                  humanOptedOutRef.current = true;
+                  setHumanEnabled(false);
+                  setHumanPrediction(null);
+                  await maiaHumanService.clearCacheAndUnload();
+                }}
+              />
+            )}
+
             {/* TAB 2: MOVES LIST */}
             {activeTab === 'moves' && (
               <div className="h-full min-h-[300px]">
-                {analysisResult ? (
+                {activeAnalysisResult ? (
                   <MoveList
-                    moves={analysisResult.moves}
+                    moves={activeAnalysisResult.moves}
                     currentPly={currentPly}
                     onSelectPly={(ply) => {
                       clearVariation();
@@ -1921,10 +2318,10 @@ export const ReviewPage: React.FC = () => {
             {/* TAB 3: REPORT & ACCURACY */}
             {activeTab === 'report' && (
               <div className="space-y-4">
-                {analysisResult ? (
+                {activeAnalysisResult ? (
                   <>
                     <AccuracyCard
-                      result={analysisResult}
+                      result={activeAnalysisResult}
                       whitePlayer={activeGame.white}
                       blackPlayer={activeGame.black}
                       whiteElo={activeGame.whiteElo}
@@ -2260,6 +2657,60 @@ export const ReviewPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Update Ongoing (*) PGN Modal */}
+      {isUpdatePgnOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsUpdatePgnOpen(false)}
+        >
+          <form
+            onSubmit={handleSubmitOngoingPgnUpdate}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <h3 className="font-bold text-white text-sm">Update Ongoing PGN</h3>
+              <button
+                type="button"
+                onClick={() => setIsUpdatePgnOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-slate-400">
+              Paste the updated PGN text for this ongoing game. Compatible prefix evaluations from Stockfish 19 are reused automatically and no duplicate game entry is created.
+            </p>
+            <textarea
+              rows={8}
+              value={updatePgnText}
+              onChange={(e) => setUpdatePgnText(e.target.value)}
+              className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
+            />
+            {updatePgnError && (
+              <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-rose-300">
+                {updatePgnError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsUpdatePgnOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+              >
+                Update &amp; Analyse New Moves
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Interactive Modals */}
       {improvementPlan && (

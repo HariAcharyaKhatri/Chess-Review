@@ -2,6 +2,7 @@ import React from 'react';
 import { GameAnalysisResult, MoveClassification } from '../../types/chess';
 import { ClassificationService } from '../../chess/classification';
 import { AccuracyService } from '../../chess/accuracy';
+import { isLegacyOrOutdatedAnalysis } from '../../storage/indexedDb';
 import { Trophy, Award, Layers } from 'lucide-react';
 
 interface AccuracyCardProps {
@@ -34,24 +35,49 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
     'blunder',
   ];
 
-  const whitePerf =
-    result.whitePerformanceRating ??
-    AccuracyService.calculatePerformanceRating(result.whiteAccuracy, result.whiteAcpl, blackElo);
+  const whiteEvalCount = result.moves.filter(
+    (m) => m.turn === 'w' && m.accuracy !== null && m.classification !== 'forced'
+  ).length;
+  const blackEvalCount = result.moves.filter(
+    (m) => m.turn === 'b' && m.accuracy !== null && m.classification !== 'forced'
+  ).length;
 
-  const blackPerf =
-    result.blackPerformanceRating ??
-    AccuracyService.calculatePerformanceRating(result.blackAccuracy, result.blackAcpl, whiteElo);
+  const whitePerfDetails =
+    result.whitePerformanceDetails ??
+    AccuracyService.estimatePerformanceRatingDetails({
+      accuracy: result.whiteAccuracy,
+      acpl: result.whiteAcpl,
+      opponentElo: blackElo,
+      evaluatedMoveCount: whiteEvalCount,
+    });
+
+  const blackPerfDetails =
+    result.blackPerformanceDetails ??
+    AccuracyService.estimatePerformanceRatingDetails({
+      accuracy: result.blackAccuracy,
+      acpl: result.blackAcpl,
+      opponentElo: whiteElo,
+      evaluatedMoveCount: blackEvalCount,
+    });
+
+  const isLegacy = isLegacyOrOutdatedAnalysis(result);
 
   return (
     <div className={`bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-md space-y-4 ${className}`}>
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
         <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
           <Award className="h-4 w-4 text-emerald-400" />
           <span>Performance &amp; Accuracy</span>
         </h3>
-        <span className="text-[11px] font-mono text-slate-400">
-          Target Depth: {result.targetDepth}
-        </span>
+        <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+          {isLegacy && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-sans font-bold">
+              Legacy SF10
+            </span>
+          )}
+          <span>Depth {result.targetDepth}</span>
+          {result.accuracyMode === 'lichess' && <span>• Lichess Mode</span>}
+        </div>
       </div>
 
       {/* Accuracy Header Grid */}
@@ -69,10 +95,19 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
-            <span className="text-xs font-mono font-bold text-emerald-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
-              <Trophy className="h-3 w-3 text-amber-400" />
-              <span>{whitePerf !== null ? `~${whitePerf} Elo` : 'N/A'}</span>
+            <span className="text-[10px] uppercase font-bold text-slate-500 block">
+              Est. Game Perf (Exp.)
+            </span>
+            <span
+              className="text-xs font-mono font-bold text-emerald-300 flex items-center justify-center gap-1"
+              title={whitePerfDetails.reason || 'Experimental single-game ACPL/accuracy band (not official FIDE rating)'}
+            >
+              <Trophy className="h-3 w-3 text-amber-400 shrink-0" />
+              <span>
+                {whitePerfDetails.sufficientData && whitePerfDetails.rating !== null
+                  ? whitePerfDetails.label
+                  : 'Insufficient data'}
+              </span>
             </span>
           </div>
         </div>
@@ -90,10 +125,19 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
-            <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
-            <span className="text-xs font-mono font-bold text-teal-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
-              <Trophy className="h-3 w-3 text-amber-400" />
-              <span>{blackPerf !== null ? `~${blackPerf} Elo` : 'N/A'}</span>
+            <span className="text-[10px] uppercase font-bold text-slate-500 block">
+              Est. Game Perf (Exp.)
+            </span>
+            <span
+              className="text-xs font-mono font-bold text-teal-300 flex items-center justify-center gap-1"
+              title={blackPerfDetails.reason || 'Experimental single-game ACPL/accuracy band (not official FIDE rating)'}
+            >
+              <Trophy className="h-3 w-3 text-amber-400 shrink-0" />
+              <span>
+                {blackPerfDetails.sufficientData && blackPerfDetails.rating !== null
+                  ? blackPerfDetails.label
+                  : 'Insufficient data'}
+              </span>
             </span>
           </div>
         </div>

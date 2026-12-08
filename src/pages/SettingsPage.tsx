@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { EngineSettings } from '../types/chess';
+import { EngineDiagnostics, EngineSettings } from '../types/chess';
 import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
 import { soundService } from '../services/soundService';
+import { engineClient } from '../engine/engineClient';
+import { maiaHumanService, MAIA_RATING_SCALE_NOTE } from '../human/maiaService';
 import {
   Settings as SettingsIcon,
   HardDrive,
@@ -11,6 +13,8 @@ import {
   Save,
   CheckCircle,
   AlertTriangle,
+  Cpu,
+  Brain,
 } from 'lucide-react';
 
 export const SettingsPage: React.FC = () => {
@@ -19,9 +23,15 @@ export const SettingsPage: React.FC = () => {
   const [resultsCount, setResultsCount] = useState(0);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<EngineDiagnostics>(() => engineClient.getDiagnostics());
+  const [maiaStatusMsg, setMaiaStatusMsg] = useState<string>(maiaHumanService.getProgress().message);
 
   useEffect(() => {
     loadSettingsAndStats();
+    const unsubMaia = maiaHumanService.onProgress((p) => setMaiaStatusMsg(p.message));
+    return () => {
+      unsubMaia();
+    };
   }, []);
 
   const loadSettingsAndStats = async () => {
@@ -36,8 +46,31 @@ export const SettingsPage: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     await storageService.saveSettings(settings);
+    await engineClient.configureVariant(settings.engineVariant || 'auto', {
+      targetDepth: settings.depth,
+    });
+    setDiagnostics(engineClient.getDiagnostics());
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 2500);
+  };
+
+  const handleProbeEngine = async () => {
+    try {
+      await engineClient.configureVariant(settings.engineVariant || 'auto', {
+        targetDepth: settings.depth,
+      });
+      await engineClient.init();
+      engineClient.applySettings(settings.threads, settings.hashMb);
+      setDiagnostics(engineClient.getDiagnostics());
+    } catch (err: any) {
+      setDiagnostics(engineClient.getDiagnostics());
+      alert('Engine probe warning: ' + (err?.message || err));
+    }
+  };
+
+  const handleUnloadMaia = async () => {
+    await maiaHumanService.clearCacheAndUnload();
+    setMaiaStatusMsg('Maia-3 session unloaded from browser memory.');
   };
 
   const handleExportBackup = async () => {
@@ -109,6 +142,53 @@ export const SettingsPage: React.FC = () => {
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            {/* Engine Variant */}
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1.5">
+                Stockfish 19 NNUE Variant
+              </label>
+              <select
+                value={settings.engineVariant || 'auto'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    engineVariant: e.target.value as any,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+              >
+                <option value="auto">Auto (Lite for speed/batch, Full when heavy)</option>
+                <option value="lite">Stockfish 19 Lite (~1.85 MB NNUE — Fast)</option>
+                <option value="full">Stockfish 19 Full (~94.6 MB Large NNUE — Strongest)</option>
+              </select>
+              <span className="text-[11px] text-slate-500 mt-1 block">
+                Full engine matches native Stockfish 19 (100% parity); Lite loads ~50x faster.
+              </span>
+            </div>
+
+            {/* Accuracy Mode */}
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1.5">
+                Accuracy Aggregation Formula
+              </label>
+              <select
+                value={settings.accuracyMode || 'standard'}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    accuracyMode: e.target.value as any,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
+              >
+                <option value="standard">Standard (Balanced Win% Mean)</option>
+                <option value="lichess">Lichess Compatible (Volatility-Weighted + Harmonic Mean)</option>
+              </select>
+              <span className="text-[11px] text-slate-500 mt-1 block">
+                Lichess mode weights sharp positions more heavily and penalizes major blunders.
+              </span>
+            </div>
+
             {/* Search Depth */}
             <div>
               <label className="text-slate-300 font-semibold block mb-1.5">
@@ -265,6 +345,25 @@ export const SettingsPage: React.FC = () => {
                 className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
               />
             </div>
+
+            {/* WDL Toggle */}
+            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800 sm:col-span-2">
+              <div>
+                <span className="text-slate-200 font-semibold block">UCI_ShowWDL (Win / Draw / Loss Bar)</span>
+                <span className="text-[11px] text-slate-500">Extract authentic three-outcome WDL probabilities from Stockfish 19 NNUE search.</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.showWdl !== false}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    showWdl: e.target.checked,
+                  })
+                }
+                className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-between pt-2">
@@ -284,6 +383,120 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </form>
+
+      {/* Human Move Prediction (Maia-3 ONNX) & Engine Diagnostics */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-4 text-xs">
+          <h2 className="text-base font-bold text-white border-b border-slate-800 pb-3 flex items-center gap-2">
+            <Brain className="h-5 w-5 text-purple-400" />
+            <span>Human Move Prediction (Maia-3 5M ONNX)</span>
+          </h2>
+
+          <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800">
+            <div>
+              <span className="text-slate-200 font-semibold block">Enable Most Human Move Forecast</span>
+              <span className="text-[11px] text-slate-500">Lazy-loads 22.6 MB ONNX model locally via onnxruntime-web.</span>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.humanPredictionEnabled !== false}
+              onChange={(e) => setSettings({ ...settings, humanPredictionEnabled: e.target.checked })}
+              className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-purple-500 cursor-pointer"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1">Default Self Elo</label>
+              <input
+                type="number"
+                min={600}
+                max={2600}
+                step={50}
+                value={settings.humanSelfElo ?? 1500}
+                onChange={(e) =>
+                  setSettings({ ...settings, humanSelfElo: parseInt(e.target.value, 10) || 1500 })
+                }
+                className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono"
+              />
+            </div>
+            <div>
+              <label className="text-slate-300 font-semibold block mb-1">Default Opponent Elo</label>
+              <input
+                type="number"
+                min={600}
+                max={2600}
+                step={50}
+                value={settings.humanOppoElo ?? 1500}
+                onChange={(e) =>
+                  setSettings({ ...settings, humanOppoElo: parseInt(e.target.value, 10) || 1500 })
+                }
+                className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-400">{MAIA_RATING_SCALE_NOTE}</p>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-400 truncate">{maiaStatusMsg}</span>
+            <button
+              type="button"
+              onClick={handleUnloadMaia}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold shrink-0 cursor-pointer"
+            >
+              Unload Model
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-4 text-xs">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Cpu className="h-5 w-5 text-emerald-400" />
+              <span>Engine Diagnostics</span>
+            </h2>
+            <button
+              type="button"
+              onClick={handleProbeEngine}
+              className="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-semibold cursor-pointer"
+            >
+              Probe Active Engine
+            </button>
+          </div>
+
+          <div className="bg-slate-950 rounded-xl border border-slate-800 p-3.5 space-y-2 font-mono text-[11px]">
+            <div className="flex justify-between">
+              <span className="text-slate-400">Active Build:</span>
+              <span className="text-emerald-400 font-bold">{diagnostics.engineBuild}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">Runtime Variant ID:</span>
+              <span className="text-slate-200">{diagnostics.engineId || 'Pending init'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">NNUE Network:</span>
+              <span className="text-teal-300">{diagnostics.nnueNetwork}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">UCI_ShowWDL:</span>
+              <span className={diagnostics.supportsWdl ? 'text-emerald-400' : 'text-amber-300'}>
+                {diagnostics.supportsWdl ? 'Active' : 'Verify on init'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">WASM / COOP+COEP:</span>
+              <span className="text-slate-200">
+                {diagnostics.wasmSupported ? 'WASM OK' : 'ASM Fallback'} •{' '}
+                {diagnostics.crossOriginIsolated ? 'Isolated' : 'Single-thread host'}
+              </span>
+            </div>
+            {diagnostics.fallbackReason && (
+              <div className="text-amber-300 pt-1">{diagnostics.fallbackReason}</div>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Storage and Backups */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-5">

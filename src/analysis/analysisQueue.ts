@@ -1,6 +1,7 @@
 import { GameMetadata, AnalysisQueueItem, GameAnalysisResult, EngineSettings } from '../types/chess';
 import { ReviewPipeline } from './reviewPipeline';
-import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
+import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
+import { engineClient } from '../engine/engineClient';
 
 export type QueueListener = (items: AnalysisQueueItem[], isRunning: boolean, isPaused: boolean) => void;
 
@@ -109,9 +110,16 @@ export class AnalysisQueue {
       item.progress = 0;
       this.notify();
 
-      // Check if already analyzed in IndexedDB
+      // Check if already analyzed in IndexedDB (skip outdated Stockfish 10 legacy results)
       const cached = await storageService.getAnalysisResult(item.game.id);
-      if (cached && cached.targetDepth >= engineSettings.depth) {
+      const canReuseCache =
+        cached &&
+        !isLegacyOrOutdatedAnalysis(cached) &&
+        cached.targetDepth >= engineSettings.depth &&
+        !cached.isPartialGame &&
+        (!item.game.plyCount || cached.totalPlies >= item.game.plyCount);
+
+      if (canReuseCache) {
         item.status = 'completed';
         item.progress = 100;
         item.result = cached;
@@ -123,10 +131,18 @@ export class AnalysisQueue {
       this.currentAbortController = new AbortController();
 
       try {
+        await engineClient.configureVariant(engineSettings.engineVariant || 'auto', {
+          isBatch: this.items.length > 1,
+          targetDepth: engineSettings.depth,
+        });
         const startPlyTime = Date.now();
         const result: GameAnalysisResult = await ReviewPipeline.analyzeGame(item.game, {
           depth: engineSettings.depth,
           movetimeMs: engineSettings.movetimeMs,
+          depthPriority: true,
+          accuracyMode: engineSettings.accuracyMode || 'standard',
+          multipv: engineSettings.multipv || 1,
+          existingAnalysis: cached,
           signal: this.currentAbortController.signal,
           onProgress: (currentPly, totalPlies) => {
             item.currentPly = currentPly;
@@ -136,16 +152,16 @@ export class AnalysisQueue {
           },
         });
 
-        // Save result incrementally to IndexedDB
-        await storageService.saveAnalysisResult(result);
+        // Save result incrementally to IndexedDB while preserving any earlier analysis
+        const saved = await storageService.saveAnalysisResultWithHistory(result, true);
 
         const duration = Date.now() - startPlyTime;
-        this.totalPliesAnalyzedInSession += result.totalPlies;
+        this.totalPliesAnalyzedInSession += saved.totalPlies;
         this.totalTimeMsInSession += duration;
 
         item.status = 'completed';
         item.progress = 100;
-        item.result = result;
+        item.result = saved;
         item.finishedAt = Date.now();
         this.notify();
       } catch (err: any) {
