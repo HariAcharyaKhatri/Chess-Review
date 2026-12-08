@@ -65,4 +65,10 @@ describe('UciParser', () => {
     const bound = UciParser.parseInfoLine('info depth 14 multipv 1 score cp 90 lowerbound pv e2e4');
     expect(bound).toBeNull();
   });
+
+  it('formats mate-in-0 and parses bestmove (none) cleanly', () => {
+    expect(UciParser.formatScore({ type: 'mate', value: 0 })).toBe('M0');
+    expect(UciParser.formatScore({ type: 'mate', value: -0 })).toBe('-M0');
+    expect(UciParser.parseBestMove('bestmove (none)')).toEqual({ bestMove: '(none)', ponder: undefined });
+  });
 });

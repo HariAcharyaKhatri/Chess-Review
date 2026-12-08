@@ -41,13 +41,13 @@ export class AccuracyService {
     if (score.type === 'cp') {
       return Math.max(-2000, Math.min(2000, score.value));
     }
-    // Mate score: mate in N
+    // Mate score: mate in N (0 = already checkmated; preserve -0 sign if Black delivered mate)
     if (score.value > 0) {
       return Math.max(1000, 2500 - score.value * 50);
     } else if (score.value < 0) {
       return Math.min(-1000, -2500 - score.value * 50);
     }
-    return 0;
+    return Object.is(score.value, -0) ? -2500 : 2500;
   }
 
   /**

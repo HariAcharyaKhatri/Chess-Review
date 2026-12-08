@@ -436,4 +436,22 @@ describe('AccuracyService', () => {
     expect(gmPerf!).toBeLessThanOrEqual(2950);
     expect(clubPerf!).toBeGreaterThanOrEqual(400);
   });
+
+  it('handles mate-in-0 scores and legacy saved analysis shapes safely', () => {
+    expect(AccuracyService.scoreToCentipawns({ type: 'mate', value: 0 })).toBe(2500);
+    expect(AccuracyService.scoreToCentipawns({ type: 'mate', value: -0 })).toBe(-2500);
+    expect(AccuracyService.getPlayerWinProbability({ type: 'mate', value: 0 }, 'w')).toBeGreaterThan(99);
+    expect(AccuracyService.getPlayerWinProbability({ type: 'mate', value: -0 }, 'b')).toBeGreaterThan(99);
+
+    // Legacy saved MoveAnalysis missing optional phase or isEvaluated fields
+    const legacyMoves: any[] = [
+      { ply: 1, turn: 'w', accuracy: 95, centipawnLoss: 5 },
+      { ply: 2, turn: 'b', accuracy: 88, centipawnLoss: 15 },
+    ];
+    const phases = AccuracyService.calculatePhaseMetrics(legacyMoves);
+    expect(phases.opening.plies).toBe(2);
+    expect(phases.opening.whiteAccuracy).toBe(95);
+    expect(phases.opening.blackAccuracy).toBe(88);
+    expect(phases.middlegame.whiteAccuracy).toBeNull();
+  });
 });

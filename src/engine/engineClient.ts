@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { PositionEvaluation, EngineTelemetry, BenchmarkResult, EngineScore, EngineLine } from '../types/chess';
 import { UciParser } from './uciParser';
 
@@ -299,7 +300,14 @@ export class EngineClient {
           : 'w';
         const normalizedScore: EngineScore = {
           type: parsed.score.type,
-          value: fenTurn === 'b' ? -parsed.score.value : parsed.score.value,
+          value:
+            parsed.score.type === 'mate' && parsed.score.value === 0
+              ? fenTurn === 'b'
+                ? 1
+                : -1
+              : fenTurn === 'b'
+              ? -parsed.score.value
+              : parsed.score.value,
         };
         const mpv = parsed.multipv || 1;
         const pvArr = parsed.pv || [];
@@ -434,6 +442,35 @@ export class EngineClient {
       multipv = Math.max(1, Math.min(5, optionsOrDepth.multipv || 1));
       onTelemetry = optionsOrDepth.onTelemetry;
       signal = optionsOrDepth.signal;
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Evaluation aborted', 'AbortError');
+    }
+
+    // Fast terminal check: Stockfish 10 asm.js emits `info depth 0 score mate 0` without `bestmove`
+    // on checkmate positions, which would otherwise stall for the full safety timeout.
+    try {
+      const chess = new Chess(fen);
+      if (chess.isCheckmate()) {
+        const turn = chess.turn();
+        return {
+          score: { type: 'mate', value: turn === 'b' ? 1 : -1 },
+          depth: 0,
+          bestMove: '(none)',
+          pv: [],
+        };
+      }
+      if (chess.isStalemate() || chess.isInsufficientMaterial()) {
+        return {
+          score: { type: 'cp', value: 0 },
+          depth: 0,
+          bestMove: '(none)',
+          pv: [],
+        };
+      }
+    } catch {
+      // Ignore FEN parse edge cases and proceed normally
     }
 
     const maxAttempts = 2;

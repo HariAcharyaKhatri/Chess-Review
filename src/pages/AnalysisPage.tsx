@@ -440,7 +440,7 @@ export const AnalysisPage: React.FC = () => {
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-400">Engine Build:</span>
-                  <span className="font-mono text-emerald-400 font-bold">Stockfish 16+ WASM</span>
+                  <span className="font-mono text-emerald-400 font-bold">Stockfish 10 WASM</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Worker Architecture:</span>

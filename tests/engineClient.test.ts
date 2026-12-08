@@ -169,4 +169,46 @@ describe('EngineClient Handshake & Recovery (CR-02)', () => {
     expect(evalRes.depth).toBe(12);
     client.destroy();
   });
+
+  it('normalizes terminal mate 0 scores to White perspective (+1 when Black is mated, -1 when White is mated)', async () => {
+    const mockWorker: any = {
+      onmessage: null,
+      onerror: null,
+      postMessage: vi.fn((cmd: string) => {
+        if (cmd === 'uci') {
+          setTimeout(() => mockWorker.onmessage?.({ data: 'uciok' }), 2);
+        } else if (cmd === 'isready') {
+          setTimeout(() => mockWorker.onmessage?.({ data: 'readyok' }), 2);
+        } else if (cmd.startsWith('go ')) {
+          setTimeout(() => {
+            mockWorker.onmessage?.({ data: 'info depth 0 score mate 0' });
+            mockWorker.onmessage?.({ data: 'bestmove (none)' });
+          }, 5);
+        }
+      }),
+      terminate: vi.fn(),
+    };
+
+    const client = new EngineClient(async () => ({
+      worker: mockWorker,
+      workerUrl: 'blob:mock',
+    }));
+
+    await client.init(500);
+
+    // Black to move is checkmated -> White won (+1)
+    const whiteWon = await client.evaluatePosition('rnb1kbnr/pppp1Qpp/8/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4', {
+      depth: 10,
+      timeLimitMs: 500,
+    });
+    expect(whiteWon.score).toEqual({ type: 'mate', value: 1 });
+
+    // White to move is checkmated -> Black won (-1)
+    const blackWon = await client.evaluatePosition('6k1/5ppp/8/8/8/8/2r5/2K5 w - - 0 42', {
+      depth: 10,
+      timeLimitMs: 500,
+    });
+    expect(blackWon.score).toEqual({ type: 'mate', value: -1 });
+    client.destroy();
+  });
 });

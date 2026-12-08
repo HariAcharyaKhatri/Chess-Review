@@ -107,9 +107,9 @@ export const GameReportPage: React.FC = () => {
   };
 
   const whitePerf = useMemo(() => {
-    if (!analysisResult) return 1500;
+    if (!analysisResult) return null;
     return (
-      analysisResult.whitePerformanceRating ||
+      analysisResult.whitePerformanceRating ??
       AccuracyService.calculatePerformanceRating(
         analysisResult.whiteAccuracy,
         analysisResult.whiteAcpl,
@@ -119,9 +119,9 @@ export const GameReportPage: React.FC = () => {
   }, [analysisResult, activeGame]);
 
   const blackPerf = useMemo(() => {
-    if (!analysisResult) return 1500;
+    if (!analysisResult) return null;
     return (
-      analysisResult.blackPerformanceRating ||
+      analysisResult.blackPerformanceRating ??
       AccuracyService.calculatePerformanceRating(
         analysisResult.blackAccuracy,
         analysisResult.blackAcpl,

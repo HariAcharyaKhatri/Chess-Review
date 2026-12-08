@@ -1,0 +1,1203 @@
+{
+  "generatedAt": "2026-12-08T16:55:16.203Z",
+  "settings": {
+    "depth": 12,
+    "hashMb": 32,
+    "threads": 1
+  },
+  "engines": {
+    "browser": {
+      "idName": "Stockfish 2019-08-15 Multi-Variant",
+      "packageVersion": "stockfish.js@10.0.2",
+      "optionCount": 16
+    },
+    "native": {
+      "idName": "Stockfish 19",
+      "optionCount": 19
+    }
+  },
+  "positionSummary": {
+    "totalPositions": 22,
+    "bestMoveMatches": 12,
+    "bestMoveMatchPct": 54.5,
+    "meanAbsDeltaCpNonTerminal": 118.6
+  },
+  "positions": [
+    {
+      "id": "OP-01",
+      "category": "opening",
+      "turn": "w",
+      "name": "Starting Position",
+      "browser": {
+        "bestMove": "e2e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 107
+        },
+        "nodes": 79054,
+        "pv": [
+          "e2e4"
+        ],
+        "cpWhite": 107
+      },
+      "native": {
+        "bestMove": "e2e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 32
+        },
+        "nodes": 19250,
+        "pv": [
+          "e2e4",
+          "c7c5",
+          "g1f3",
+          "d7d6",
+          "b1c3",
+          "c8g4"
+        ],
+        "cpWhite": 32
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 75,
+      "absDeltaCp": 75
+    },
+    {
+      "id": "OP-02",
+      "category": "opening",
+      "turn": "b",
+      "name": "Sicilian Najdorf (5...a6)",
+      "browser": {
+        "bestMove": "c1g5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 80
+        },
+        "nodes": 85516,
+        "pv": [
+          "c1g5",
+          "e7e5",
+          "g5f6",
+          "d8f6",
+          "c3d5",
+          "f6d8",
+          "d4f5",
+          "c8f5",
+          "e4f5",
+          "b8d7",
+          "d1f3"
+        ],
+        "cpWhite": 80
+      },
+      "native": {
+        "bestMove": "a2a4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 30
+        },
+        "nodes": 42806,
+        "pv": [
+          "a2a4",
+          "g7g6",
+          "c1e3",
+          "f8g7",
+          "f2f3"
+        ],
+        "cpWhite": 30
+      },
+      "bestMoveMatch": false,
+      "deltaCp": 50,
+      "absDeltaCp": 50
+    },
+    {
+      "id": "OP-03",
+      "category": "opening",
+      "turn": "b",
+      "name": "Italian Giuoco Pianissimo (4. d3)",
+      "browser": {
+        "bestMove": "g8f6",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 17
+        },
+        "nodes": 170303,
+        "pv": [
+          "g8f6",
+          "e1g1",
+          "d7d6",
+          "b1c3",
+          "h7h6",
+          "c3a4",
+          "e8g8",
+          "a4c5",
+          "d6c5",
+          "a2a4",
+          "c8g4",
+          "h2h3",
+          "g4f3",
+          "d1f3"
+        ],
+        "cpWhite": 17
+      },
+      "native": {
+        "bestMove": "g8f6",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 28
+        },
+        "nodes": 10888,
+        "pv": [
+          "g8f6",
+          "e1g1",
+          "e8g8",
+          "c1g5",
+          "h7h6",
+          "g5h4",
+          "g7g5",
+          "h4g3",
+          "d7d6",
+          "c2c3",
+          "c5b6",
+          "a2a4"
+        ],
+        "cpWhite": 28
+      },
+      "bestMoveMatch": true,
+      "deltaCp": -11,
+      "absDeltaCp": 11
+    },
+    {
+      "id": "OP-04",
+      "category": "opening",
+      "turn": "w",
+      "name": "Ruy Lopez Morphy Defense (5. O-O)",
+      "browser": {
+        "bestMove": "a6b5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -444
+        },
+        "nodes": 58179,
+        "pv": [
+          "a6b5",
+          "d2d4",
+          "e5d4",
+          "c2c3",
+          "d4c3",
+          "b1c3",
+          "b5b4",
+          "c3d5",
+          "h7h6",
+          "c1f4",
+          "d7d6"
+        ],
+        "cpWhite": -444
+      },
+      "native": {
+        "bestMove": "a6b5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -631
+        },
+        "nodes": 2041,
+        "pv": [
+          "a6b5",
+          "d2d4",
+          "e5d4",
+          "f3d4",
+          "d7d6",
+          "d4b5"
+        ],
+        "cpWhite": -631
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 187,
+      "absDeltaCp": 187
+    },
+    {
+      "id": "OP-05",
+      "category": "opening",
+      "turn": "b",
+      "name": "Queen's Gambit Declined (4. Bg5)",
+      "browser": {
+        "bestMove": "d8g5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -427
+        },
+        "nodes": 63750,
+        "pv": [
+          "d8g5",
+          "g1f3",
+          "g5d8",
+          "e2e3",
+          "g8f6",
+          "c4c5",
+          "c7c6",
+          "f1d3",
+          "f8e7",
+          "e1g1",
+          "e8g8",
+          "a1c1",
+          "b8d7",
+          "c1c2"
+        ],
+        "cpWhite": -427
+      },
+      "native": {
+        "bestMove": "d8g5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -699
+        },
+        "nodes": 3947,
+        "pv": [
+          "d8g5",
+          "c4d5",
+          "e6d5",
+          "e2e4",
+          "d5e4",
+          "d4d5",
+          "e4e3",
+          "d1a4",
+          "c7c6"
+        ],
+        "cpWhite": -699
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 272,
+      "absDeltaCp": 272
+    },
+    {
+      "id": "MG-01",
+      "category": "middlegame",
+      "turn": "b",
+      "name": "Byrne-Fischer before 11...Na4",
+      "browser": {
+        "bestMove": "d6d5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 169
+        },
+        "nodes": 62447,
+        "pv": [
+          "d6d5",
+          "f1e2",
+          "e7e5",
+          "d4e5",
+          "d5d4",
+          "e5f6",
+          "g7f6",
+          "e3h6",
+          "d4c3",
+          "b2c3",
+          "f6g7",
+          "h6g5",
+          "d8d2",
+          "e1d2"
+        ],
+        "cpWhite": 169
+      },
+      "native": {
+        "bestMove": "d8a5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 247
+        },
+        "nodes": 14538,
+        "pv": [
+          "d8a5",
+          "c3d1",
+          "a5c7",
+          "c2c3",
+          "f8b8",
+          "f1e2",
+          "b7b5",
+          "e1g1",
+          "b5b4",
+          "c3b4",
+          "c6b4",
+          "d1c3"
+        ],
+        "cpWhite": 247
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -78,
+      "absDeltaCp": 78
+    },
+    {
+      "id": "MG-02",
+      "category": "middlegame",
+      "turn": "b",
+      "name": "Byrne-Fischer before 17...Be6!!",
+      "browser": {
+        "bestMove": "e6c4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -849
+        },
+        "nodes": 106752,
+        "pv": [
+          "e6c4",
+          "c3e4",
+          "c4f1",
+          "d1f1",
+          "a8d8",
+          "a2a4",
+          "a5h5",
+          "g1g2",
+          "h5h4",
+          "e4g3",
+          "h4d4",
+          "f1b1",
+          "g7e5"
+        ],
+        "cpWhite": -849
+      },
+      "native": {
+        "bestMove": "e6c4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -814
+        },
+        "nodes": 2190,
+        "pv": [
+          "e6c4",
+          "d1e1",
+          "a5g5",
+          "g1h1",
+          "e8e1",
+          "f1e1",
+          "g5f4",
+          "e1e3"
+        ],
+        "cpWhite": -814
+      },
+      "bestMoveMatch": true,
+      "deltaCp": -35,
+      "absDeltaCp": 35
+    },
+    {
+      "id": "MG-03",
+      "category": "middlegame",
+      "turn": "w",
+      "name": "Gukesh-Sindarov Middlegame (move 20)",
+      "browser": {
+        "bestMove": "d2d4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 761
+        },
+        "nodes": 114221,
+        "pv": [
+          "d2d4",
+          "e7f8",
+          "a1d1",
+          "h7h6",
+          "d4e5",
+          "d6e5",
+          "g2h3",
+          "b7b5",
+          "g1g2",
+          "f8c5",
+          "c4b5"
+        ],
+        "cpWhite": 761
+      },
+      "native": {
+        "bestMove": "d2d3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 919
+        },
+        "nodes": 20313,
+        "pv": [
+          "d2d3",
+          "d8c8",
+          "c3d5",
+          "e7d8",
+          "c2b1",
+          "f6d5",
+          "e4d5",
+          "h7h6",
+          "b3b4",
+          "e5e4",
+          "d3e4"
+        ],
+        "cpWhite": 919
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -158,
+      "absDeltaCp": 158
+    },
+    {
+      "id": "MG-04",
+      "category": "middlegame",
+      "turn": "w",
+      "name": "Carlsbad Minority Attack",
+      "browser": {
+        "bestMove": "e3e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 38
+        },
+        "nodes": 173840,
+        "pv": [
+          "e3e4",
+          "d5c4",
+          "d3c4",
+          "e6e5",
+          "c1e3",
+          "e5d4",
+          "d1d4",
+          "d8c7",
+          "f1d1",
+          "d7e5",
+          "d4d6",
+          "c7d6",
+          "d1d6",
+          "e5c4"
+        ],
+        "cpWhite": 38
+      },
+      "native": {
+        "bestMove": "e3e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 31
+        },
+        "nodes": 26337,
+        "pv": [
+          "e3e4",
+          "d5c4",
+          "d3c4",
+          "e6e5",
+          "c1e3",
+          "b7b5",
+          "c4d3",
+          "e5d4",
+          "e3d4",
+          "f8e8",
+          "f1e1"
+        ],
+        "cpWhite": 31
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 7,
+      "absDeltaCp": 7
+    },
+    {
+      "id": "MG-05",
+      "category": "middlegame",
+      "turn": "b",
+      "name": "King's Indian Classical Mar del Plata",
+      "browser": {
+        "bestMove": "a6c5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 115
+        },
+        "nodes": 71233,
+        "pv": [
+          "a6c5",
+          "d1c2",
+          "a7a5",
+          "c1e3",
+          "b7b6",
+          "h2h3",
+          "c8d7",
+          "b2b3",
+          "d8b8",
+          "a1c1",
+          "b8b7",
+          "f1d1"
+        ],
+        "cpWhite": 115
+      },
+      "native": {
+        "bestMove": "a6c5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 27
+        },
+        "nodes": 17385,
+        "pv": [
+          "a6c5",
+          "d1c2",
+          "a7a5",
+          "c1e3",
+          "b7b6",
+          "f3d2",
+          "f6g4",
+          "e2g4",
+          "c8g4",
+          "a2a3",
+          "a5a4",
+          "e3c5",
+          "b6c5",
+          "c3a4",
+          "g4d7"
+        ],
+        "cpWhite": 27
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 88,
+      "absDeltaCp": 88
+    },
+    {
+      "id": "MG-06",
+      "category": "middlegame",
+      "turn": "w",
+      "name": "Opposite-Side Castling Sharp Position",
+      "browser": {
+        "bestMove": "a2a3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 569
+        },
+        "nodes": 77984,
+        "pv": [
+          "a2a3",
+          "f8d6",
+          "c1b1",
+          "c8b8",
+          "d2d3",
+          "h7h6",
+          "g2g3",
+          "a5c7",
+          "e3d2",
+          "d7b6",
+          "h2h4"
+        ],
+        "cpWhite": 569
+      },
+      "native": {
+        "bestMove": "d2e2",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 731
+        },
+        "nodes": 4217,
+        "pv": [
+          "d2e2",
+          "f8b4",
+          "c3b1",
+          "a5a2",
+          "c2c3",
+          "b4d6",
+          "e2c2",
+          "f6d5",
+          "f1d3"
+        ],
+        "cpWhite": 731
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -162,
+      "absDeltaCp": 162
+    },
+    {
+      "id": "EG-01",
+      "category": "endgame",
+      "turn": "w",
+      "name": "Lucena Rook Endgame",
+      "browser": {
+        "bestMove": "e1d1",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 419
+        },
+        "nodes": 12667,
+        "pv": [
+          "e1d1",
+          "d8e7",
+          "d1b1",
+          "e7d7",
+          "b1b6",
+          "a2a3",
+          "b6b4",
+          "d7c6"
+        ],
+        "cpWhite": 419
+      },
+      "native": {
+        "bestMove": "e1e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 431
+        },
+        "nodes": 6750,
+        "pv": [
+          "e1e4",
+          "a2b2",
+          "e4h4",
+          "d8d7"
+        ],
+        "cpWhite": 431
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -12,
+      "absDeltaCp": 12
+    },
+    {
+      "id": "EG-02",
+      "category": "endgame",
+      "turn": "b",
+      "name": "Philidor Rook Endgame",
+      "browser": {
+        "bestMove": "d2h2",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 9
+        },
+        "nodes": 110979,
+        "pv": [
+          "d2h2",
+          "f1b1",
+          "e8e7",
+          "b1b7",
+          "e7e8",
+          "e5f4",
+          "h2h1",
+          "f4f3",
+          "h1d1",
+          "f3g3",
+          "d1c1",
+          "g3f2",
+          "c1d1",
+          "e6e7"
+        ],
+        "cpWhite": 9
+      },
+      "native": {
+        "bestMove": "e8e7",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 12
+        },
+        "nodes": 23953,
+        "pv": [
+          "e8e7",
+          "f1f7",
+          "e7e8",
+          "f7a7",
+          "d2d1",
+          "a7a8",
+          "e8e7",
+          "a8a6",
+          "d1e1",
+          "e5d4",
+          "e1c1"
+        ],
+        "cpWhite": 12
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -3,
+      "absDeltaCp": 3
+    },
+    {
+      "id": "EG-03",
+      "category": "endgame",
+      "turn": "w",
+      "name": "King & Pawn Opposition",
+      "browser": {
+        "bestMove": "d4d5",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 9
+        },
+        "nodes": 19038,
+        "pv": [
+          "d4d5",
+          "d6c7",
+          "d3d4",
+          "c7d7",
+          "d4c5",
+          "d7c7",
+          "d5d6",
+          "c7d7",
+          "c5d5",
+          "d7d8",
+          "d5d4",
+          "d8e8",
+          "d4c4",
+          "e8d8"
+        ],
+        "cpWhite": 9
+      },
+      "native": {
+        "bestMove": "d3e4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 18
+        },
+        "nodes": 6263,
+        "pv": [
+          "d3e4",
+          "d6e6",
+          "d4d5",
+          "e6f7",
+          "d5d6",
+          "f7e6",
+          "d6d7",
+          "e6d7"
+        ],
+        "cpWhite": 18
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -9,
+      "absDeltaCp": 9
+    },
+    {
+      "id": "EG-04",
+      "category": "endgame",
+      "turn": "b",
+      "name": "Bishop vs Knight Endgame",
+      "browser": {
+        "bestMove": "d5b7",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -3
+        },
+        "nodes": 114668,
+        "pv": [
+          "d5b7",
+          "f2f4",
+          "g8f8",
+          "g1f2",
+          "h7h5",
+          "c3e2",
+          "h5h4",
+          "f4f5",
+          "f8e7",
+          "e2d4",
+          "e7d6"
+        ],
+        "cpWhite": -3
+      },
+      "native": {
+        "bestMove": "d5c6",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 1
+        },
+        "nodes": 12671,
+        "pv": [
+          "d5c6",
+          "h2h4",
+          "g8f8",
+          "c3e2",
+          "f8e7",
+          "g1h2",
+          "h7h5"
+        ],
+        "cpWhite": 1
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -4,
+      "absDeltaCp": 4
+    },
+    {
+      "id": "EG-05",
+      "category": "endgame",
+      "turn": "w",
+      "name": "Queen vs Rook Technical Endgame",
+      "browser": {
+        "bestMove": "e1f2",
+        "depth": 12,
+        "score": {
+          "type": "mate",
+          "value": 2
+        },
+        "nodes": 408,
+        "pv": [
+          "e1f2",
+          "g8h8",
+          "f2f8"
+        ],
+        "cpWhite": 2400
+      },
+      "native": {
+        "bestMove": "e1f2",
+        "depth": 12,
+        "score": {
+          "type": "mate",
+          "value": 2
+        },
+        "nodes": 446,
+        "pv": [
+          "e1f2",
+          "g8h8",
+          "f2f8"
+        ],
+        "cpWhite": 2400
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 0,
+      "absDeltaCp": 0
+    },
+    {
+      "id": "TC-01",
+      "category": "tactical",
+      "turn": "w",
+      "name": "Greek Gift Sacrifice Bxh7+",
+      "browser": {
+        "bestMove": "e1g1",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 573
+        },
+        "nodes": 83825,
+        "pv": [
+          "e1g1",
+          "f8e8",
+          "f3e5",
+          "c6e5",
+          "d4e5",
+          "f6d7",
+          "f2f4",
+          "d7c5",
+          "d3e2",
+          "b7b6",
+          "b2b3",
+          "c8a6",
+          "c1b2",
+          "a6e2"
+        ],
+        "cpWhite": 573
+      },
+      "native": {
+        "bestMove": "a2a4",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 801
+        },
+        "nodes": 11822,
+        "pv": [
+          "a2a4",
+          "f6e4",
+          "d3e2",
+          "f8e8"
+        ],
+        "cpWhite": 801
+      },
+      "bestMoveMatch": false,
+      "deltaCp": -228,
+      "absDeltaCp": 228
+    },
+    {
+      "id": "TC-02",
+      "category": "tactical",
+      "turn": "w",
+      "name": "Fork / Double Attack Motif",
+      "browser": {
+        "bestMove": "d2d3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 60
+        },
+        "nodes": 129338,
+        "pv": [
+          "d2d3",
+          "f8c5",
+          "e1g1",
+          "e8g8",
+          "b1c3",
+          "d7d6",
+          "c3a4",
+          "c8g4",
+          "a4c5",
+          "d6c5",
+          "c1e3",
+          "g4f3",
+          "d1f3",
+          "c6d4"
+        ],
+        "cpWhite": 60
+      },
+      "native": {
+        "bestMove": "d2d3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 24
+        },
+        "nodes": 22635,
+        "pv": [
+          "d2d3",
+          "f8e7",
+          "b1c3",
+          "d7d6",
+          "a2a4",
+          "e8g8",
+          "h2h3"
+        ],
+        "cpWhite": 24
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 36,
+      "absDeltaCp": 36
+    },
+    {
+      "id": "FM-01",
+      "category": "mate",
+      "turn": "w",
+      "name": "Forced Mate in 2 (White)",
+      "browser": {
+        "bestMove": "f2e3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 1320
+        },
+        "nodes": 42379,
+        "pv": [
+          "f2e3",
+          "g8f8",
+          "e3a3",
+          "f8e8",
+          "a3a8",
+          "e8e7",
+          "a8g8",
+          "g7g6",
+          "g8h7",
+          "e7f6",
+          "h2h3",
+          "f6e6",
+          "h7g7",
+          "e6e7",
+          "g1h2",
+          "e7e6",
+          "h2g3",
+          "e6e7",
+          "g7e5",
+          "e7f8"
+        ],
+        "cpWhite": 1320
+      },
+      "native": {
+        "bestMove": "f2e3",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": 782
+        },
+        "nodes": 7812,
+        "pv": [
+          "f2e3",
+          "g7g6",
+          "e3h6",
+          "f7f5",
+          "h6h3",
+          "g8g7",
+          "h3c3",
+          "g7h6",
+          "c3c1",
+          "h6g7"
+        ],
+        "cpWhite": 782
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 538,
+      "absDeltaCp": 538
+    },
+    {
+      "id": "FM-02",
+      "category": "mate",
+      "turn": "w",
+      "name": "Back-Rank Mate in 2 (White)",
+      "browser": {
+        "bestMove": "d1d8",
+        "depth": 12,
+        "score": {
+          "type": "mate",
+          "value": 1
+        },
+        "nodes": 204,
+        "pv": [
+          "d1d8"
+        ],
+        "cpWhite": 2450
+      },
+      "native": {
+        "bestMove": "d1d8",
+        "depth": 12,
+        "score": {
+          "type": "mate",
+          "value": 1
+        },
+        "nodes": 204,
+        "pv": [
+          "d1d8"
+        ],
+        "cpWhite": 2450
+      },
+      "bestMoveMatch": true,
+      "deltaCp": 0,
+      "absDeltaCp": 0
+    },
+    {
+      "id": "FM-03",
+      "category": "mate",
+      "turn": "b",
+      "name": "Forced Mate in 2 (Black)",
+      "browser": {
+        "bestMove": "f7e6",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -1323
+        },
+        "nodes": 39245,
+        "pv": [
+          "f7e6",
+          "g1f1",
+          "e6a6",
+          "f1e1",
+          "a6a1",
+          "e1e2",
+          "a1g1",
+          "g2g3",
+          "g1h2",
+          "e2f3",
+          "g7g5",
+          "f3e3",
+          "h2g2",
+          "e3e2",
+          "g2e4",
+          "e2d2",
+          "g5g4"
+        ],
+        "cpWhite": -1323
+      },
+      "native": {
+        "bestMove": "f7e6",
+        "depth": 12,
+        "score": {
+          "type": "cp",
+          "value": -785
+        },
+        "nodes": 13389,
+        "pv": [
+          "f7e6",
+          "g2g3",
+          "g8h8",
+          "g1g2",
+          "e6d5",
+          "g2g1",
+          "d5a2"
+        ],
+        "cpWhite": -785
+      },
+      "bestMoveMatch": true,
+      "deltaCp": -538,
+      "absDeltaCp": 538
+    },
+    {
+      "id": "TM-01",
+      "category": "terminal",
+      "turn": "b",
+      "name": "Terminal Checkmate (White delivered mate)",
+      "browser": {
+        "bestMove": "",
+        "depth": 0,
+        "score": {
+          "type": "mate",
+          "value": 1
+        },
+        "nodes": 0,
+        "pv": [],
+        "cpWhite": 2450
+      },
+      "native": {
+        "bestMove": "(none)",
+        "depth": 0,
+        "score": {
+          "type": "mate",
+          "value": 1
+        },
+        "nodes": 0,
+        "pv": [],
+        "cpWhite": 2450
+      },
+      "bestMoveMatch": false,
+      "deltaCp": 0,
+      "absDeltaCp": 0
+    }
+  ],
+  "games": [
+    {
+      "id": "byrne_fischer_1956",
+      "title": "Donald Byrne vs Robert James Fischer (1956)",
+      "plies": 82,
+      "uniquePositions": 83,
+      "bestMoveAgreementPct": 58.5,
+      "browserStockfish10Wasm": {
+        "whiteAccuracy": 85.4,
+        "blackAccuracy": 92.6,
+        "whiteAcpl": 63.4,
+        "blackAcpl": 27.3,
+        "plies": 82
+      },
+      "nativeStockfish19": {
+        "whiteAccuracy": 93.2,
+        "blackAccuracy": 98.9,
+        "whiteAcpl": 55.6,
+        "blackAcpl": 9.2,
+        "plies": 82
+      }
+    },
+    {
+      "id": "gukesh_sindarov_2024",
+      "title": "Gukesh, Dommaraju vs Sindarov, Javokhir (2024)",
+      "plies": 67,
+      "uniquePositions": 68,
+      "bestMoveAgreementPct": 50.7,
+      "browserStockfish10Wasm": {
+        "whiteAccuracy": 87.2,
+        "blackAccuracy": 81.4,
+        "whiteAcpl": 40.9,
+        "blackAcpl": 60.5,
+        "plies": 67
+      },
+      "nativeStockfish19": {
+        "whiteAccuracy": 95.2,
+        "blackAccuracy": 91.4,
+        "whiteAcpl": 17,
+        "blackAcpl": 37.7,
+        "plies": 67
+      }
+    }
+  ]
+}

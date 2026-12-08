@@ -35,11 +35,11 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
   ];
 
   const whitePerf =
-    result.whitePerformanceRating ||
+    result.whitePerformanceRating ??
     AccuracyService.calculatePerformanceRating(result.whiteAccuracy, result.whiteAcpl, blackElo);
 
   const blackPerf =
-    result.blackPerformanceRating ||
+    result.blackPerformanceRating ??
     AccuracyService.calculatePerformanceRating(result.blackAccuracy, result.blackAcpl, whiteElo);
 
   return (

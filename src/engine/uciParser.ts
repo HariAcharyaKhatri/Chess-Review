@@ -10,6 +10,7 @@ export class UciParser {
    */
   static formatScore(score: EngineScore): string {
     if (score.type === 'mate') {
+      if (score.value === 0) return Object.is(score.value, -0) ? '-M0' : 'M0';
       return score.value > 0 ? `M${score.value}` : `-M${Math.abs(score.value)}`;
     }
     const pawns = score.value / 100;
