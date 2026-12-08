@@ -87,7 +87,7 @@ export class ImprovementService {
     if (openingMistakes.length === 0 && playerMoves.length >= 10) {
       strengths.push('Clean opening execution: navigated the opening phase without any critical tactical blunders.');
     }
-    if (accuracy >= 80) {
+    if (accuracy !== null && accuracy >= 80) {
       strengths.push(`Strong overall precision: achieved an impressive ${accuracy}% accuracy rating.`);
     } else if (mistakes.length <= 1) {
       strengths.push('Solid defensive resilience: conceded very few major tactical inaccuracies.');
@@ -185,7 +185,7 @@ export class ImprovementService {
     return {
       playerFocus: playerName,
       playerColor: playerColorStr,
-      overallAccuracy: accuracy,
+      overallAccuracy: accuracy ?? 0,
       strengths: strengths.slice(0, 3),
       weaknesses: weaknesses.slice(0, 3),
       priorityActions: priorityActions.slice(0, 3),

@@ -13,6 +13,26 @@ import { EngineScore, MoveAnalysis, GamePhaseMetrics, PhaseAccuracy } from '../t
  */
 export class AccuracyService {
   /**
+   * Returns true if an EngineScore contains a valid finite cp or mate value.
+   */
+  static isValidScore(score?: EngineScore | null): score is EngineScore {
+    return Boolean(
+      score &&
+        (score.type === 'cp' || score.type === 'mate') &&
+        Number.isFinite(score.value)
+    );
+  }
+
+  /**
+   * Formats an accuracy value or returns an explicit unavailable label.
+   */
+  static formatAccuracy(value: number | null | undefined, unavailableLabel = 'N/A'): string {
+    return value !== null && value !== undefined && Number.isFinite(value)
+      ? `${value}%`
+      : unavailableLabel;
+  }
+
+  /**
    * Converts an EngineScore (cp or mate) into bounded centipawn equivalent.
    * White advantage is positive, Black advantage is negative.
    */
@@ -69,14 +89,17 @@ export class AccuracyService {
   /**
    * Calculates accuracy percentage for a single move based on winning-chance loss,
    * with a lost-position guard for blunders in already hopeless positions.
+   * Returns null when engine evaluation inputs are invalid or non-finite.
    */
   static calculateMoveAccuracy(
     winProbBefore: number,
     winProbAfter: number,
     centipawnLoss: number = 0
-  ): number {
-    if (!Number.isFinite(winProbBefore) || !Number.isFinite(winProbAfter)) return 100;
-    const safeCpl = Number.isFinite(centipawnLoss) ? Math.max(0, centipawnLoss) : 0;
+  ): number | null {
+    if (!Number.isFinite(winProbBefore) || !Number.isFinite(winProbAfter) || !Number.isFinite(centipawnLoss)) {
+      return null;
+    }
+    const safeCpl = Math.max(0, centipawnLoss);
     const deltaWinProb = Math.max(0, winProbBefore - winProbAfter);
 
     // Absorb minor browser-WASM depth/horizon jitter (<= 0.65% win prob and <= 12 cp)
@@ -94,35 +117,55 @@ export class AccuracyService {
     }
 
     const rawAccuracy = Math.min(wpAccuracy, cplAccuracy);
-    if (!Number.isFinite(rawAccuracy)) return 0;
+    if (!Number.isFinite(rawAccuracy)) return null;
     return Math.max(0, Math.min(100, Math.round(rawAccuracy * 10) / 10));
   }
 
   /**
    * Calculates average accuracy and average centipawn loss for a set of moves.
-   * Filters out any non-finite values to prevent NaN/Infinity propagation.
+   * Filters out null/non-finite values and returns null when no evaluated moves exist.
    */
-  static calculateAggregateMetrics(moveAccuracies: number[], centipawnLosses: number[]): { accuracy: number; acpl: number } {
-    const validAcc = moveAccuracies.filter((v) => Number.isFinite(v));
-    const validCpl = centipawnLosses.filter((v) => Number.isFinite(v));
+  static calculateAggregateMetrics(
+    moveAccuracies: Array<number | null | undefined>,
+    centipawnLosses: Array<number | null | undefined>
+  ): { accuracy: number | null; acpl: number | null } {
+    const validAcc = moveAccuracies.filter(
+      (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
+    );
+    const validCpl = centipawnLosses.filter(
+      (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
+    );
 
     if (validAcc.length === 0) {
-      return { accuracy: 0, acpl: 0 };
+      return { accuracy: null, acpl: null };
     }
 
     const totalAccuracy = validAcc.reduce((sum, val) => sum + Math.max(0, Math.min(100, val)), 0);
     const totalCpl = validCpl.reduce((sum, val) => sum + Math.max(0, val), 0);
 
     const accuracy = Math.max(0, Math.min(100, Math.round((totalAccuracy / validAcc.length) * 10) / 10));
-    const acpl = validCpl.length > 0 ? Math.max(0, Math.round((totalCpl / validCpl.length) * 10) / 10) : 0;
+    const acpl = validCpl.length > 0 ? Math.max(0, Math.round((totalCpl / validCpl.length) * 10) / 10) : null;
 
     return { accuracy, acpl };
   }
 
   /**
    * Calculates estimated Elo performance rating based on accuracy, ACPL, and optional opponent rating.
+   * Returns null when accuracy or ACPL is unavailable.
    */
-  static calculatePerformanceRating(accuracy: number, acpl: number, opponentElo?: number): number {
+  static calculatePerformanceRating(
+    accuracy: number | null,
+    acpl: number | null,
+    opponentElo?: number
+  ): number | null {
+    if (
+      accuracy === null ||
+      acpl === null ||
+      !Number.isFinite(accuracy) ||
+      !Number.isFinite(acpl)
+    ) {
+      return null;
+    }
     let baseRating: number;
 
     if (accuracy >= 98) {
@@ -175,6 +218,8 @@ export class AccuracyService {
         whiteAcpl: whiteRes.acpl,
         blackAcpl: blackRes.acpl,
         plies: phaseMoves.length,
+        whitePlies: whiteMoves.length,
+        blackPlies: blackMoves.length,
       };
     };
 

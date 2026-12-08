@@ -62,17 +62,17 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
             {whitePlayer} (White)
           </span>
           <span className="text-3xl sm:text-4xl font-extrabold text-emerald-400 font-mono my-1">
-            {result.whiteAccuracy}%
+            {AccuracyService.formatAccuracy(result.whiteAccuracy)}
           </span>
           <span className="text-[11px] text-slate-400">
-            Avg Loss: <strong className="text-slate-200">{result.whiteAcpl}</strong> cp
+            Avg Loss: <strong className="text-slate-200">{result.whiteAcpl ?? 'N/A'}</strong>{result.whiteAcpl !== null ? ' cp' : ''}
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
             <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
             <span className="text-xs font-mono font-bold text-emerald-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
               <Trophy className="h-3 w-3 text-amber-400" />
-              <span>~{whitePerf} Elo</span>
+              <span>{whitePerf !== null ? `~${whitePerf} Elo` : 'N/A'}</span>
             </span>
           </div>
         </div>
@@ -83,17 +83,17 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
             {blackPlayer} (Black)
           </span>
           <span className="text-3xl sm:text-4xl font-extrabold text-teal-400 font-mono my-1">
-            {result.blackAccuracy}%
+            {AccuracyService.formatAccuracy(result.blackAccuracy)}
           </span>
           <span className="text-[11px] text-slate-400">
-            Avg Loss: <strong className="text-slate-200">{result.blackAcpl}</strong> cp
+            Avg Loss: <strong className="text-slate-200">{result.blackAcpl ?? 'N/A'}</strong>{result.blackAcpl !== null ? ' cp' : ''}
           </span>
 
           <div className="mt-2 pt-2 border-t border-slate-800/80 w-full text-center">
             <span className="text-[10px] uppercase font-bold text-slate-500 block">Est. Performance</span>
             <span className="text-xs font-mono font-bold text-teal-300 flex items-center justify-center gap-1" title="Heuristic estimate based on accuracy and ACPL (not an official Elo rating)">
               <Trophy className="h-3 w-3 text-amber-400" />
-              <span>~{blackPerf} Elo</span>
+              <span>{blackPerf !== null ? `~${blackPerf} Elo` : 'N/A'}</span>
             </span>
           </div>
         </div>
@@ -113,9 +113,9 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
               <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
                 <span className="font-semibold text-slate-300 w-24">Opening</span>
                 <div className="flex items-center gap-3 font-mono text-xs">
-                  <span className="text-emerald-400 font-bold">{result.phaseMetrics.opening.whiteAccuracy}%</span>
+                  <span className="text-emerald-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.opening.whiteAccuracy, '—')}</span>
                   <span className="text-slate-600">vs</span>
-                  <span className="text-teal-400 font-bold">{result.phaseMetrics.opening.blackAccuracy}%</span>
+                  <span className="text-teal-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.opening.blackAccuracy, '—')}</span>
                 </div>
               </div>
             )}
@@ -125,9 +125,9 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
               <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
                 <span className="font-semibold text-slate-300 w-24">Middlegame</span>
                 <div className="flex items-center gap-3 font-mono text-xs">
-                  <span className="text-emerald-400 font-bold">{result.phaseMetrics.middlegame.whiteAccuracy}%</span>
+                  <span className="text-emerald-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.middlegame.whiteAccuracy, '—')}</span>
                   <span className="text-slate-600">vs</span>
-                  <span className="text-teal-400 font-bold">{result.phaseMetrics.middlegame.blackAccuracy}%</span>
+                  <span className="text-teal-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.middlegame.blackAccuracy, '—')}</span>
                 </div>
               </div>
             )}
@@ -137,9 +137,9 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
               <div className="bg-slate-950/50 p-2 rounded-lg border border-slate-800/60 flex items-center justify-between">
                 <span className="font-semibold text-slate-300 w-24">Endgame</span>
                 <div className="flex items-center gap-3 font-mono text-xs">
-                  <span className="text-emerald-400 font-bold">{result.phaseMetrics.endgame.whiteAccuracy}%</span>
+                  <span className="text-emerald-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.endgame.whiteAccuracy, '—')}</span>
                   <span className="text-slate-600">vs</span>
-                  <span className="text-teal-400 font-bold">{result.phaseMetrics.endgame.blackAccuracy}%</span>
+                  <span className="text-teal-400 font-bold">{AccuracyService.formatAccuracy(result.phaseMetrics.endgame.blackAccuracy, '—')}</span>
                 </div>
               </div>
             )}

@@ -449,7 +449,7 @@ export const PlayerPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {tc.averageAccuracy > 0 && (
+                  {tc.averageAccuracy !== null && (
                     <div className="text-[11px] text-slate-400 font-mono flex items-center justify-between bg-slate-900 px-2 py-1 rounded">
                       <span>Avg Accuracy:</span>
                       <strong className="text-slate-200">{tc.averageAccuracy}%</strong>
@@ -515,7 +515,7 @@ export const PlayerPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {op.averageAccuracy > 0 && (
+                  {op.averageAccuracy !== null && (
                     <div className="text-right w-16 hidden sm:block">
                       <span className="text-[10px] text-slate-500 block">Accuracy</span>
                       <span className="text-slate-200 font-semibold">{op.averageAccuracy}%</span>

@@ -76,8 +76,8 @@ export const ComparePage: React.FC = () => {
     ? [
         {
           metric: 'Accuracy (%)',
-          Oldest: comparison.oldestSample.avgAccuracy,
-          Recent: comparison.recentSample.avgAccuracy,
+          Oldest: comparison.oldestSample.avgAccuracy ?? 0,
+          Recent: comparison.recentSample.avgAccuracy ?? 0,
         },
         {
           metric: 'Win Rate (%)',
@@ -86,13 +86,13 @@ export const ComparePage: React.FC = () => {
         },
         {
           metric: 'Avg CPL (cp)',
-          Oldest: comparison.oldestSample.avgAcpl,
-          Recent: comparison.recentSample.avgAcpl,
+          Oldest: comparison.oldestSample.avgAcpl ?? 0,
+          Recent: comparison.recentSample.avgAcpl ?? 0,
         },
         {
           metric: 'Blunders/Game (x10)',
-          Oldest: comparison.oldestSample.blundersPerGame * 10,
-          Recent: comparison.recentSample.blundersPerGame * 10,
+          Oldest: (comparison.oldestSample.blundersPerGame ?? 0) * 10,
+          Recent: (comparison.recentSample.blundersPerGame ?? 0) * 10,
         },
       ]
     : [];

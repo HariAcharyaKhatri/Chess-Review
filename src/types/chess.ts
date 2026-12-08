@@ -99,18 +99,21 @@ export interface MoveAnalysis {
   centipawnLoss: number;
   winProbabilityBefore: number; // 0 to 100
   winProbabilityAfter: number;  // 0 to 100
-  accuracy: number; // 0 to 100
+  accuracy: number | null; // 0 to 100, or null if engine evaluation was unavailable
+  isEvaluated?: boolean;
   classification: MoveClassification;
   commentary: string;
   phase?: 'opening' | 'middlegame' | 'endgame';
 }
 
 export interface PhaseAccuracy {
-  whiteAccuracy: number;
-  blackAccuracy: number;
-  whiteAcpl: number;
-  blackAcpl: number;
+  whiteAccuracy: number | null;
+  blackAccuracy: number | null;
+  whiteAcpl: number | null;
+  blackAcpl: number | null;
   plies: number;
+  whitePlies?: number;
+  blackPlies?: number;
 }
 
 export interface GamePhaseMetrics {
@@ -124,16 +127,16 @@ export interface GameAnalysisResult {
   analyzedAt: string;
   engineVersion: string;
   targetDepth: number;
-  whiteAccuracy: number;
-  blackAccuracy: number;
-  whiteAcpl: number; // Average Centipawn Loss
-  blackAcpl: number;
+  whiteAccuracy: number | null;
+  blackAccuracy: number | null;
+  whiteAcpl: number | null; // Average Centipawn Loss
+  blackAcpl: number | null;
   moves: MoveAnalysis[];
   whiteClassifications: Record<MoveClassification, number>;
   blackClassifications: Record<MoveClassification, number>;
   totalPlies: number;
-  whitePerformanceRating?: number;
-  blackPerformanceRating?: number;
+  whitePerformanceRating?: number | null;
+  blackPerformanceRating?: number | null;
   phaseMetrics?: GamePhaseMetrics;
 }
 
@@ -171,13 +174,13 @@ export interface PlayerStats {
   losses: number;
   draws: number;
   winRate: number;
-  averageWhiteAccuracy: number;
-  averageBlackAccuracy: number;
-  averageAccuracy: number;
-  averageAcpl: number;
-  blundersPerGame: number;
-  mistakesPerGame: number;
-  inaccuraciesPerGame: number;
+  averageWhiteAccuracy: number | null;
+  averageBlackAccuracy: number | null;
+  averageAccuracy: number | null;
+  averageAcpl: number | null;
+  blundersPerGame: number | null;
+  mistakesPerGame: number | null;
+  inaccuraciesPerGame: number | null;
   openings: {
     eco: string;
     name: string;
@@ -186,7 +189,7 @@ export interface PlayerStats {
     losses: number;
     draws: number;
     winRate: number;
-    averageAccuracy: number;
+    averageAccuracy: number | null;
   }[];
   timeControls: {
     timeClass: TimeClass;
@@ -195,7 +198,7 @@ export interface PlayerStats {
     losses: number;
     draws: number;
     winRate: number;
-    averageAccuracy: number;
+    averageAccuracy: number | null;
   }[];
   ratingHistory: {
     date: string;
@@ -209,17 +212,17 @@ export interface ComparisonSample {
   gameCount: number;
   analyzedGames: number;
   dateRange: { from: string; to: string };
-  avgAccuracy: number;
-  avgAcpl: number;
-  blundersPerGame: number;
-  mistakesPerGame: number;
-  inaccuraciesPerGame: number;
+  avgAccuracy: number | null;
+  avgAcpl: number | null;
+  blundersPerGame: number | null;
+  mistakesPerGame: number | null;
+  inaccuraciesPerGame: number | null;
   winRate: number;
   wins: number;
   losses: number;
   draws: number;
-  whiteAccuracy: number;
-  blackAccuracy: number;
+  whiteAccuracy: number | null;
+  blackAccuracy: number | null;
 }
 
 export type SessionStatus = 'pending' | 'running' | 'paused' | 'stopped' | 'completed' | 'cancelled' | 'error';

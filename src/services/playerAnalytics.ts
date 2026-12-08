@@ -24,13 +24,14 @@ export class PlayerAnalytics {
     let blackAccCount = 0;
 
     let totalCpl = 0;
+    let cplCount = 0;
     let totalBlunders = 0;
     let totalMistakes = 0;
     let totalInaccuracies = 0;
     let analyzedCount = 0;
 
-    const openingMap = new Map<string, { eco: string; name: string; games: number; wins: number; losses: number; draws: number; totalAcc: number }>();
-    const timeControlMap = new Map<TimeClass, { games: number; wins: number; losses: number; draws: number; totalAcc: number }>();
+    const openingMap = new Map<string, { eco: string; name: string; games: number; analyzedGames: number; wins: number; losses: number; draws: number; totalAcc: number }>();
+    const timeControlMap = new Map<TimeClass, { games: number; analyzedGames: number; wins: number; losses: number; draws: number; totalAcc: number }>();
     const ratingHistory: { date: string; rating: number; gameId: string }[] = [];
 
     // Sort chronologically
@@ -65,7 +66,7 @@ export class PlayerAnalytics {
 
       // Analysis result tracking
       const analysis = resultsMap.get(game.id);
-      let gameAccuracy = 0;
+      let gameAccuracy: number | null = null;
 
       if (analysis) {
         analyzedCount++;
@@ -73,19 +74,23 @@ export class PlayerAnalytics {
         const playerAcpl = isWhite ? analysis.whiteAcpl : analysis.blackAcpl;
         const classifications = isWhite ? analysis.whiteClassifications : analysis.blackClassifications;
 
-        gameAccuracy = playerAccuracy;
-        totalCpl += playerAcpl;
+        if (playerAccuracy !== null && Number.isFinite(playerAccuracy)) {
+          gameAccuracy = playerAccuracy;
+          if (isWhite) {
+            totalWhiteAcc += playerAccuracy;
+            whiteAccCount++;
+          } else {
+            totalBlackAcc += playerAccuracy;
+            blackAccCount++;
+          }
+        }
+        if (playerAcpl !== null && Number.isFinite(playerAcpl)) {
+          totalCpl += playerAcpl;
+          cplCount++;
+        }
         totalBlunders += classifications.blunder;
         totalMistakes += classifications.mistake;
         totalInaccuracies += classifications.inaccuracy;
-
-        if (isWhite) {
-          totalWhiteAcc += playerAccuracy;
-          whiteAccCount++;
-        } else {
-          totalBlackAcc += playerAccuracy;
-          blackAccCount++;
-        }
       }
 
       // Opening aggregation
@@ -94,6 +99,7 @@ export class PlayerAnalytics {
         eco: game.eco || '---',
         name: openingKey,
         games: 0,
+        analyzedGames: 0,
         wins: 0,
         losses: 0,
         draws: 0,
@@ -103,13 +109,17 @@ export class PlayerAnalytics {
       if (outcome === 'win') existingOpening.wins++;
       else if (outcome === 'loss') existingOpening.losses++;
       else existingOpening.draws++;
-      if (gameAccuracy > 0) existingOpening.totalAcc += gameAccuracy;
+      if (gameAccuracy !== null) {
+        existingOpening.analyzedGames++;
+        existingOpening.totalAcc += gameAccuracy;
+      }
       openingMap.set(openingKey, existingOpening);
 
       // Time control aggregation
       const tcKey = game.timeClass;
       const existingTc = timeControlMap.get(tcKey) || {
         games: 0,
+        analyzedGames: 0,
         wins: 0,
         losses: 0,
         draws: 0,
@@ -119,24 +129,27 @@ export class PlayerAnalytics {
       if (outcome === 'win') existingTc.wins++;
       else if (outcome === 'loss') existingTc.losses++;
       else existingTc.draws++;
-      if (gameAccuracy > 0) existingTc.totalAcc += gameAccuracy;
+      if (gameAccuracy !== null) {
+        existingTc.analyzedGames++;
+        existingTc.totalAcc += gameAccuracy;
+      }
       timeControlMap.set(tcKey, existingTc);
     }
 
     const totalGames = relevantGames.length;
     const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 1000) / 10 : 0;
-    const avgWhiteAcc = whiteAccCount > 0 ? Math.round((totalWhiteAcc / whiteAccCount) * 10) / 10 : 0;
-    const avgBlackAcc = blackAccCount > 0 ? Math.round((totalBlackAcc / blackAccCount) * 10) / 10 : 0;
+    const avgWhiteAcc = whiteAccCount > 0 ? Math.round((totalWhiteAcc / whiteAccCount) * 10) / 10 : null;
+    const avgBlackAcc = blackAccCount > 0 ? Math.round((totalBlackAcc / blackAccCount) * 10) / 10 : null;
     const overallAvgAcc =
-      analyzedCount > 0
+      whiteAccCount + blackAccCount > 0
         ? Math.round(((totalWhiteAcc + totalBlackAcc) / (whiteAccCount + blackAccCount)) * 10) / 10
-        : 0;
+        : null;
 
-    const avgAcpl = analyzedCount > 0 ? Math.round((totalCpl / analyzedCount) * 10) / 10 : 0;
-    const blundersPerGame = analyzedCount > 0 ? Math.round((totalBlunders / analyzedCount) * 10) / 10 : 0;
-    const mistakesPerGame = analyzedCount > 0 ? Math.round((totalMistakes / analyzedCount) * 10) / 10 : 0;
+    const avgAcpl = cplCount > 0 ? Math.round((totalCpl / cplCount) * 10) / 10 : null;
+    const blundersPerGame = analyzedCount > 0 ? Math.round((totalBlunders / analyzedCount) * 10) / 10 : null;
+    const mistakesPerGame = analyzedCount > 0 ? Math.round((totalMistakes / analyzedCount) * 10) / 10 : null;
     const inaccuraciesPerGame =
-      analyzedCount > 0 ? Math.round((totalInaccuracies / analyzedCount) * 10) / 10 : 0;
+      analyzedCount > 0 ? Math.round((totalInaccuracies / analyzedCount) * 10) / 10 : null;
 
     const openings = Array.from(openingMap.values())
       .map((op) => ({
@@ -147,7 +160,7 @@ export class PlayerAnalytics {
         losses: op.losses,
         draws: op.draws,
         winRate: Math.round((op.wins / op.games) * 1000) / 10,
-        averageAccuracy: op.totalAcc > 0 ? Math.round((op.totalAcc / op.games) * 10) / 10 : 0,
+        averageAccuracy: op.analyzedGames > 0 ? Math.round((op.totalAcc / op.analyzedGames) * 10) / 10 : null,
       }))
       .sort((a, b) => b.games - a.games);
 
@@ -158,7 +171,7 @@ export class PlayerAnalytics {
       losses: val.losses,
       draws: val.draws,
       winRate: Math.round((val.wins / val.games) * 1000) / 10,
-      averageAccuracy: val.totalAcc > 0 ? Math.round((val.totalAcc / val.games) * 10) / 10 : 0,
+      averageAccuracy: val.analyzedGames > 0 ? Math.round((val.totalAcc / val.analyzedGames) * 10) / 10 : null,
     }));
 
     return {
@@ -256,19 +269,22 @@ export class PlayerAnalytics {
           const cpl = isWhite ? res.whiteAcpl : res.blackAcpl;
           const cls = isWhite ? res.whiteClassifications : res.blackClassifications;
 
-          totalAcc += acc;
-          totalCpl += cpl;
+          if (acc !== null && Number.isFinite(acc)) {
+            totalAcc += acc;
+            if (isWhite) {
+              whiteAcc += acc;
+              whiteCount++;
+            } else {
+              blackAcc += acc;
+              blackCount++;
+            }
+          }
+          if (cpl !== null && Number.isFinite(cpl)) {
+            totalCpl += cpl;
+          }
           totalBlunders += cls.blunder;
           totalMistakes += cls.mistake;
           totalInacc += cls.inaccuracy;
-
-          if (isWhite) {
-            whiteAcc += acc;
-            whiteCount++;
-          } else {
-            blackAcc += acc;
-            blackCount++;
-          }
         }
       }
 
@@ -276,22 +292,23 @@ export class PlayerAnalytics {
       const from = sampleGames[0]?.date || 'N/A';
       const to = sampleGames[sampleGames.length - 1]?.date || 'N/A';
 
+      const accSampleCount = whiteCount + blackCount;
       return {
         label,
         gameCount: count,
         analyzedGames: analyzed,
         dateRange: { from, to },
-        avgAccuracy: analyzed > 0 ? Math.round((totalAcc / analyzed) * 10) / 10 : 0,
-        avgAcpl: analyzed > 0 ? Math.round((totalCpl / analyzed) * 10) / 10 : 0,
-        blundersPerGame: analyzed > 0 ? Math.round((totalBlunders / analyzed) * 10) / 10 : 0,
-        mistakesPerGame: analyzed > 0 ? Math.round((totalMistakes / analyzed) * 10) / 10 : 0,
-        inaccuraciesPerGame: analyzed > 0 ? Math.round((totalInacc / analyzed) * 10) / 10 : 0,
+        avgAccuracy: accSampleCount > 0 ? Math.round((totalAcc / accSampleCount) * 10) / 10 : null,
+        avgAcpl: analyzed > 0 ? Math.round((totalCpl / analyzed) * 10) / 10 : null,
+        blundersPerGame: analyzed > 0 ? Math.round((totalBlunders / analyzed) * 10) / 10 : null,
+        mistakesPerGame: analyzed > 0 ? Math.round((totalMistakes / analyzed) * 10) / 10 : null,
+        inaccuraciesPerGame: analyzed > 0 ? Math.round((totalInacc / analyzed) * 10) / 10 : null,
         winRate: count > 0 ? Math.round((sampleWins / count) * 1000) / 10 : 0,
         wins: sampleWins,
         losses: sampleLosses,
         draws: sampleDraws,
-        whiteAccuracy: whiteCount > 0 ? Math.round((whiteAcc / whiteCount) * 10) / 10 : 0,
-        blackAccuracy: blackCount > 0 ? Math.round((blackAcc / blackCount) * 10) / 10 : 0,
+        whiteAccuracy: whiteCount > 0 ? Math.round((whiteAcc / whiteCount) * 10) / 10 : null,
+        blackAccuracy: blackCount > 0 ? Math.round((blackAcc / blackCount) * 10) / 10 : null,
       };
     };
 
@@ -303,9 +320,18 @@ export class PlayerAnalytics {
       recentSample,
       hasOverlap,
       overlapCount,
-      deltaAccuracy: Math.round((recentSample.avgAccuracy - oldestSample.avgAccuracy) * 10) / 10,
-      deltaAcpl: Math.round((recentSample.avgAcpl - oldestSample.avgAcpl) * 10) / 10,
-      deltaBlunders: Math.round((recentSample.blundersPerGame - oldestSample.blundersPerGame) * 10) / 10,
+      deltaAccuracy:
+        recentSample.avgAccuracy !== null && oldestSample.avgAccuracy !== null
+          ? Math.round((recentSample.avgAccuracy - oldestSample.avgAccuracy) * 10) / 10
+          : 0,
+      deltaAcpl:
+        recentSample.avgAcpl !== null && oldestSample.avgAcpl !== null
+          ? Math.round((recentSample.avgAcpl - oldestSample.avgAcpl) * 10) / 10
+          : 0,
+      deltaBlunders:
+        recentSample.blundersPerGame !== null && oldestSample.blundersPerGame !== null
+          ? Math.round((recentSample.blundersPerGame - oldestSample.blundersPerGame) * 10) / 10
+          : 0,
       deltaWinRate: Math.round((recentSample.winRate - oldestSample.winRate) * 10) / 10,
     };
   }

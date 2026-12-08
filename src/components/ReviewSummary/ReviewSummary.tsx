@@ -140,7 +140,9 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
               {activeMove.classification === 'brilliant' ? 'Masterful Piece Sacrifice!' : 'Only Move Preserving Victory!'}
             </span>
           </div>
-          <span className="font-mono text-emerald-400 font-bold">{activeMove.accuracy}% Accuracy</span>
+          <span className="font-mono text-emerald-400 font-bold">
+            {activeMove.accuracy !== null ? `${activeMove.accuracy}% Accuracy` : 'Unevaluated'}
+          </span>
         </div>
       )}
 
@@ -200,7 +202,10 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
           Win Prob: <strong className="text-slate-200 font-mono">{activeMove.winProbabilityAfter}%</strong>
         </div>
         <div>
-          Move Acc: <strong className="text-emerald-400 font-mono">{activeMove.accuracy}%</strong>
+          Move Acc:{' '}
+          <strong className="text-emerald-400 font-mono">
+            {activeMove.accuracy !== null ? `${activeMove.accuracy}%` : 'N/A'}
+          </strong>
         </div>
         <div>
           Depth: <strong className="text-slate-200 font-mono">{activeMove.evalAfter.depth}</strong>

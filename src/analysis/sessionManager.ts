@@ -252,8 +252,13 @@ export class SessionManager {
     }
     session.completedResults[game.id] = result;
 
-    // Calculate game accuracy (respecting player role if specified, otherwise game mean)
-    let gameAcc: number;
+    // Calculate game accuracy (respecting player role if specified, otherwise mean of available sides)
+    const meanAvailable = (w: number | null, b: number | null): number | null => {
+      if (w !== null && b !== null) return Math.round(((w + b) / 2) * 10) / 10;
+      return w ?? b ?? null;
+    };
+
+    let gameAcc: number | null = null;
     if (session.player) {
       const pNorm = session.player.trim().toLowerCase();
       if (game.white && game.white.trim().toLowerCase() === pNorm) {
@@ -261,12 +266,14 @@ export class SessionManager {
       } else if (game.black && game.black.trim().toLowerCase() === pNorm) {
         gameAcc = result.blackAccuracy;
       } else {
-        gameAcc = Math.round(((result.whiteAccuracy + result.blackAccuracy) / 2) * 10) / 10;
+        gameAcc = meanAvailable(result.whiteAccuracy, result.blackAccuracy);
       }
     } else {
-      gameAcc = Math.round(((result.whiteAccuracy + result.blackAccuracy) / 2) * 10) / 10;
+      gameAcc = meanAvailable(result.whiteAccuracy, result.blackAccuracy);
     }
-    session.gameAccuracies[game.id] = gameAcc;
+    if (gameAcc !== null) {
+      session.gameAccuracies[game.id] = gameAcc;
+    }
 
     // Calculate running average strictly across completed games only (arithmetic mean)
     const validAccuracies = session.completedGameIds

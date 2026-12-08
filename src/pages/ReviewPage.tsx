@@ -81,7 +81,7 @@ interface VariationMove {
   centipawnLoss?: number;
   winProbabilityBefore?: number;
   winProbabilityAfter?: number;
-  accuracy?: number;
+  accuracy?: number | null;
   classification?: MoveClassification;
   commentary?: string;
   phase?: 'opening' | 'middlegame' | 'endgame';
@@ -487,12 +487,15 @@ export const ReviewPage: React.FC = () => {
       let winProbAfter = AccuracyService.getPlayerWinProbability(evalAfter.score, varMove.turn);
       let cpl = AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, varMove.turn);
 
-      let moveAccuracy = 100;
+      let moveAccuracy: number | null = null;
       if (isBestMove || isForced) {
         cpl = 0;
         moveAccuracy = 100;
         winProbAfter = Math.max(winProbBefore, winProbAfter);
-      } else {
+      } else if (
+        AccuracyService.isValidScore(evalBefore?.score) &&
+        AccuracyService.isValidScore(evalAfter?.score)
+      ) {
         moveAccuracy = AccuracyService.calculateMoveAccuracy(winProbBefore, winProbAfter, cpl);
       }
 
@@ -1119,14 +1122,16 @@ export const ReviewPage: React.FC = () => {
         {accuracy !== undefined && (
           <span
             className={`px-2 py-0.5 rounded-md font-mono font-extrabold text-[11px] shrink-0 ${
-              accuracy >= 90
+              accuracy === null
+                ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                : accuracy >= 90
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                 : accuracy >= 75
                 ? 'bg-teal-500/15 text-teal-300 border border-teal-500/30'
                 : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
             }`}
           >
-            {accuracy}%
+            {AccuracyService.formatAccuracy(accuracy)}
           </span>
         )}
       </div>
@@ -1774,7 +1779,7 @@ export const ReviewPage: React.FC = () => {
                         </span>
                       </div>
                       <span className="text-lg font-extrabold font-mono text-emerald-400">
-                        {analysisResult.whiteAccuracy}%
+                        {AccuracyService.formatAccuracy(analysisResult.whiteAccuracy)}
                       </span>
                     </div>
                     <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
@@ -1785,7 +1790,7 @@ export const ReviewPage: React.FC = () => {
                         </span>
                       </div>
                       <span className="text-lg font-extrabold font-mono text-teal-400">
-                        {analysisResult.blackAccuracy}%
+                        {AccuracyService.formatAccuracy(analysisResult.blackAccuracy)}
                       </span>
                     </div>
                   </div>

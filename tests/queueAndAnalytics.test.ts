@@ -107,5 +107,21 @@ describe('PlayerAnalytics', () => {
     expect(comparison.oldestSample.gameCount).toBe(1);
     expect(comparison.recentSample.gameCount).toBe(1);
     expect(comparison.hasOverlap).toBe(false);
+    // g2 is unanalyzed, so recentSample accuracy/ACPL must be null rather than 0
+    expect(comparison.recentSample.analyzedGames).toBe(0);
+    expect(comparison.recentSample.avgAccuracy).toBeNull();
+    expect(comparison.recentSample.avgAcpl).toBeNull();
+  });
+
+  it('returns null accuracy metrics when zero games are analyzed', () => {
+    const emptyResults = new Map<string, GameAnalysisResult>();
+    const stats = PlayerAnalytics.generateStats('Hero', games, emptyResults);
+    expect(stats.analyzedGames).toBe(0);
+    expect(stats.averageAccuracy).toBeNull();
+    expect(stats.averageWhiteAccuracy).toBeNull();
+    expect(stats.averageBlackAccuracy).toBeNull();
+    expect(stats.averageAcpl).toBeNull();
+    expect(stats.openings[0].averageAccuracy).toBeNull();
+    expect(stats.timeControls[0].averageAccuracy).toBeNull();
   });
 });

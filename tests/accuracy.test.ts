@@ -65,7 +65,7 @@ describe('AccuracyService', () => {
 
   it('correctly models Grandmaster (Hikaru Nakamura) performance at 96-99% accuracy', () => {
     // A typical GM game consists of top engine moves, with minor variations and rare inaccuracies
-    const gmAccuracies: number[] = [];
+    const gmAccuracies: Array<number | null> = [];
     const gmCpls: number[] = [];
 
     // 25 best / book moves
@@ -91,7 +91,7 @@ describe('AccuracyService', () => {
   });
 
   it('correctly reflects low accuracy in blunder-heavy games without artificial inflation', () => {
-    const blunderAccuracies: number[] = [];
+    const blunderAccuracies: Array<number | null> = [];
     const blunderCpls: number[] = [];
 
     // 2 opening moves
@@ -118,7 +118,7 @@ describe('AccuracyService', () => {
   });
 
   it('correctly models 800 Elo performance in the realistic 65-80% range instead of inflated 90%+', () => {
-    const elo800Accuracies: number[] = [];
+    const elo800Accuracies: Array<number | null> = [];
     const elo800Cpls: number[] = [];
 
     // 4 sound opening / best moves
@@ -268,7 +268,7 @@ describe('AccuracyService', () => {
   });
 
   it('calibrates high-precision GM games (e.g. Gukesh vs Sindarov) at ~94-97% despite minor engine depth variance', () => {
-    const accuracies: number[] = [];
+    const accuracies: Array<number | null> = [];
     const cpls: number[] = [];
 
     // 10 book/best moves (0 cp loss)
@@ -324,18 +324,28 @@ describe('AccuracyService', () => {
     expect(balance.capturedByBlack).toEqual([]);
   });
 
-  it('guards against NaN, Infinity, negative, >100%, and missing evaluations', () => {
-    expect(AccuracyService.calculateMoveAccuracy(NaN, 50, 0)).toBe(100);
-    expect(AccuracyService.calculateMoveAccuracy(80, Infinity, 0)).toBe(100);
+  it('returns null (unavailable) for invalid/non-finite evaluations and empty samples instead of 100% or 0%', () => {
+    expect(AccuracyService.calculateMoveAccuracy(NaN, 50, 0)).toBeNull();
+    expect(AccuracyService.calculateMoveAccuracy(80, Infinity, 0)).toBeNull();
+    expect(AccuracyService.calculateMoveAccuracy(80, 75, NaN)).toBeNull();
     expect(AccuracyService.calculateMoveAccuracy(90, 0, 2000)).toBeGreaterThanOrEqual(0);
     expect(AccuracyService.calculateMoveAccuracy(50, 90, 0)).toBeLessThanOrEqual(100);
-    expect(AccuracyService.centipawnsToWinProb(NaN)).toBe(50);
+    expect(AccuracyService.isValidScore({ type: 'cp', value: 35 })).toBe(true);
+    expect(AccuracyService.isValidScore({ type: 'cp', value: NaN })).toBe(false);
+    expect(AccuracyService.isValidScore(null)).toBe(false);
 
     const emptyMetrics = AccuracyService.calculateAggregateMetrics([], []);
-    expect(emptyMetrics.accuracy).toBe(0);
-    expect(emptyMetrics.acpl).toBe(0);
+    expect(emptyMetrics.accuracy).toBeNull();
+    expect(emptyMetrics.acpl).toBeNull();
 
-    const filteredMetrics = AccuracyService.calculateAggregateMetrics([100, NaN, 80], [0, Infinity, 20]);
+    const allNullMetrics = AccuracyService.calculateAggregateMetrics([null, undefined, NaN], [null]);
+    expect(allNullMetrics.accuracy).toBeNull();
+    expect(allNullMetrics.acpl).toBeNull();
+
+    expect(AccuracyService.calculatePerformanceRating(null, 20)).toBeNull();
+    expect(AccuracyService.calculatePerformanceRating(90, null)).toBeNull();
+
+    const filteredMetrics = AccuracyService.calculateAggregateMetrics([100, NaN, null, 80], [0, Infinity, 20]);
     expect(filteredMetrics.accuracy).toBe(90);
     expect(filteredMetrics.acpl).toBe(10);
   });
@@ -373,5 +383,57 @@ describe('AccuracyService', () => {
     expect(phases.middlegame.plies).toBe(0);
     expect(phases.endgame.plies).toBe(2);
     expect(phases.opening.plies + phases.middlegame.plies + phases.endgame.plies).toBe(moves.length);
+  });
+
+  it('returns null accuracies for empty/unevaluated phases instead of 0% or 100%', () => {
+    const phases = AccuracyService.calculatePhaseMetrics([]);
+    expect(phases.opening.whiteAccuracy).toBeNull();
+    expect(phases.opening.blackAccuracy).toBeNull();
+    expect(phases.middlegame.whiteAccuracy).toBeNull();
+    expect(phases.endgame.blackAccuracy).toBeNull();
+  });
+
+  it('validates mate evaluations, Black perspective, custom tolerances, and performance Elo', () => {
+    // Mate-in-2 -> Mate-in-1 for White is an improvement (CPL = 0, accuracy = 100)
+    const mate2 = { type: 'mate' as const, value: 2 };
+    const mate1 = { type: 'mate' as const, value: 1 };
+    expect(AccuracyService.calculateCentipawnLoss(mate2, mate1, 'w')).toBe(0);
+    expect(
+      AccuracyService.calculateMoveAccuracy(
+        AccuracyService.getPlayerWinProbability(mate2, 'w'),
+        AccuracyService.getPlayerWinProbability(mate1, 'w'),
+        0
+      )
+    ).toBe(100);
+
+    // Missing forced mate (mate-in-2 -> +100 cp) produces high CPL and low accuracy
+    const cp100 = { type: 'cp' as const, value: 100 };
+    const missMateCpl = AccuracyService.calculateCentipawnLoss(mate2, cp100, 'w');
+    expect(missMateCpl).toBeGreaterThanOrEqual(2000);
+    const missMateAcc = AccuracyService.calculateMoveAccuracy(
+      AccuracyService.getPlayerWinProbability(mate2, 'w'),
+      AccuracyService.getPlayerWinProbability(cp100, 'w'),
+      missMateCpl
+    );
+    expect(missMateAcc).not.toBeNull();
+    expect(missMateAcc!).toBeLessThan(20);
+
+    // Black perspective: Black improves from +100 cp (White ahead) to -50 cp (Black ahead)
+    expect(AccuracyService.calculateCentipawnLoss(cp100, { type: 'cp', value: -50 }, 'b')).toBe(0);
+
+    // Custom tolerance band: deltaWinProb <= 0.65 && cpl <= 12 -> 100; above tolerance -> < 100
+    expect(AccuracyService.calculateMoveAccuracy(50.6, 50.0, 12)).toBe(100);
+    const aboveTol = AccuracyService.calculateMoveAccuracy(52.0, 50.0, 15);
+    expect(aboveTol).not.toBeNull();
+    expect(aboveTol!).toBeLessThan(100);
+
+    // Performance Elo monotonicity & bounds
+    const gmPerf = AccuracyService.calculatePerformanceRating(98.5, 8, 2700);
+    const clubPerf = AccuracyService.calculatePerformanceRating(75, 45, 1400);
+    expect(gmPerf).not.toBeNull();
+    expect(clubPerf).not.toBeNull();
+    expect(gmPerf!).toBeGreaterThan(clubPerf!);
+    expect(gmPerf!).toBeLessThanOrEqual(2950);
+    expect(clubPerf!).toBeGreaterThanOrEqual(400);
   });
 });

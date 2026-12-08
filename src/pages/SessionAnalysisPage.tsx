@@ -536,7 +536,7 @@ export const SessionAnalysisPage: React.FC = () => {
                     <td className="p-3 font-mono">
                       {result ? (
                         <span>
-                          {result.whiteAccuracy}% / {result.blackAccuracy}%
+                          {result.whiteAccuracy !== null ? `${result.whiteAccuracy}%` : 'N/A'} / {result.blackAccuracy !== null ? `${result.blackAccuracy}%` : 'N/A'}
                         </span>
                       ) : (
                         '—'

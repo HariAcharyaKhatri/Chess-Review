@@ -352,14 +352,14 @@ export const GameReportPage: React.FC = () => {
                   <div className="py-6 flex items-center justify-around">
                     <div className="text-center">
                       <span className="text-4xl sm:text-5xl font-mono font-extrabold text-emerald-400 block tracking-tight">
-                        {analysisResult.whiteAccuracy}%
+                        {AccuracyService.formatAccuracy(analysisResult.whiteAccuracy)}
                       </span>
                       <span className="text-xs font-semibold text-slate-400 mt-1 block">Game Accuracy</span>
                     </div>
                     <div className="h-16 w-px bg-slate-800" />
                     <div className="text-center">
                       <span className="text-2xl sm:text-3xl font-mono font-bold text-slate-200 block">
-                        {analysisResult.whiteAcpl}
+                        {analysisResult.whiteAcpl ?? 'N/A'}
                       </span>
                       <span className="text-xs font-semibold text-slate-400 mt-1 block">Centipawn Loss (ACPL)</span>
                     </div>
@@ -369,10 +369,12 @@ export const GameReportPage: React.FC = () => {
                     <span className="flex items-center gap-1.5">
                       <Trophy className="h-3.5 w-3.5 text-amber-400" />
                       <span>Est. Performance:</span>
-                      <strong className="text-emerald-400 font-mono">~{whitePerf} Elo</strong>
+                      <strong className="text-emerald-400 font-mono">{whitePerf !== null ? `~${whitePerf} Elo` : 'N/A'}</strong>
                     </span>
                     <span className="font-bold text-slate-200">
-                      {analysisResult.whiteAccuracy >= 90
+                      {analysisResult.whiteAccuracy === null
+                        ? 'Unavailable'
+                        : analysisResult.whiteAccuracy >= 90
                         ? 'Grandmaster Standard'
                         : analysisResult.whiteAccuracy >= 80
                         ? 'Master Standard'
@@ -408,14 +410,14 @@ export const GameReportPage: React.FC = () => {
                   <div className="py-6 flex items-center justify-around">
                     <div className="text-center">
                       <span className="text-4xl sm:text-5xl font-mono font-extrabold text-teal-400 block tracking-tight">
-                        {analysisResult.blackAccuracy}%
+                        {AccuracyService.formatAccuracy(analysisResult.blackAccuracy)}
                       </span>
                       <span className="text-xs font-semibold text-slate-400 mt-1 block">Game Accuracy</span>
                     </div>
                     <div className="h-16 w-px bg-slate-800" />
                     <div className="text-center">
                       <span className="text-2xl sm:text-3xl font-mono font-bold text-slate-200 block">
-                        {analysisResult.blackAcpl}
+                        {analysisResult.blackAcpl ?? 'N/A'}
                       </span>
                       <span className="text-xs font-semibold text-slate-400 mt-1 block">Centipawn Loss (ACPL)</span>
                     </div>
@@ -425,10 +427,12 @@ export const GameReportPage: React.FC = () => {
                     <span className="flex items-center gap-1.5">
                       <Trophy className="h-3.5 w-3.5 text-amber-400" />
                       <span>Est. Performance:</span>
-                      <strong className="text-teal-400 font-mono">~{blackPerf} Elo</strong>
+                      <strong className="text-teal-400 font-mono">{blackPerf !== null ? `~${blackPerf} Elo` : 'N/A'}</strong>
                     </span>
                     <span className="font-bold text-slate-200">
-                      {analysisResult.blackAccuracy >= 90
+                      {analysisResult.blackAccuracy === null
+                        ? 'Unavailable'
+                        : analysisResult.blackAccuracy >= 90
                         ? 'Grandmaster Standard'
                         : analysisResult.blackAccuracy >= 80
                         ? 'Master Standard'
@@ -460,12 +464,18 @@ export const GameReportPage: React.FC = () => {
                     <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-200 text-xs">Opening Stage</span>
-                        <span className="text-[11px] text-slate-500 font-mono">{analysisResult.phaseMetrics.opening.plies} plies</span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {analysisResult.phaseMetrics.opening.plies > 0 ? `${analysisResult.phaseMetrics.opening.plies} plies` : 'Not reached'}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
-                        <span className="text-emerald-400 font-bold">W: {analysisResult.phaseMetrics.opening.whiteAccuracy}%</span>
+                        <span className="text-emerald-400 font-bold">
+                          W: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.opening.whiteAccuracy, '—')}
+                        </span>
                         <span className="text-slate-600">|</span>
-                        <span className="text-teal-400 font-bold">B: {analysisResult.phaseMetrics.opening.blackAccuracy}%</span>
+                        <span className="text-teal-400 font-bold">
+                          B: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.opening.blackAccuracy, '—')}
+                        </span>
                       </div>
                     </div>
 
@@ -473,12 +483,18 @@ export const GameReportPage: React.FC = () => {
                     <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-200 text-xs">Middlegame Stage</span>
-                        <span className="text-[11px] text-slate-500 font-mono">{analysisResult.phaseMetrics.middlegame.plies} plies</span>
+                        <span className="text-[11px] text-slate-500 font-mono">
+                          {analysisResult.phaseMetrics.middlegame.plies > 0 ? `${analysisResult.phaseMetrics.middlegame.plies} plies` : 'Not reached'}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
-                        <span className="text-emerald-400 font-bold">W: {analysisResult.phaseMetrics.middlegame.whiteAccuracy}%</span>
+                        <span className="text-emerald-400 font-bold">
+                          W: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.middlegame.whiteAccuracy, '—')}
+                        </span>
                         <span className="text-slate-600">|</span>
-                        <span className="text-teal-400 font-bold">B: {analysisResult.phaseMetrics.middlegame.blackAccuracy}%</span>
+                        <span className="text-teal-400 font-bold">
+                          B: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.middlegame.blackAccuracy, '—')}
+                        </span>
                       </div>
                     </div>
 
@@ -492,11 +508,11 @@ export const GameReportPage: React.FC = () => {
                       </div>
                       <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/60 font-mono">
                         <span className="text-emerald-400 font-bold">
-                          W: {analysisResult.phaseMetrics.endgame.plies > 0 ? `${analysisResult.phaseMetrics.endgame.whiteAccuracy}%` : '—'}
+                          W: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.endgame.whiteAccuracy, '—')}
                         </span>
                         <span className="text-slate-600">|</span>
                         <span className="text-teal-400 font-bold">
-                          B: {analysisResult.phaseMetrics.endgame.plies > 0 ? `${analysisResult.phaseMetrics.endgame.blackAccuracy}%` : '—'}
+                          B: {AccuracyService.formatAccuracy(analysisResult.phaseMetrics.endgame.blackAccuracy, '—')}
                         </span>
                       </div>
                     </div>

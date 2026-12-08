@@ -29,10 +29,10 @@ export class ReviewPipeline {
     const moves = parsed.moves;
     const analyzedMoves: MoveAnalysis[] = [];
 
-    const whiteAccuracies: number[] = [];
-    const blackAccuracies: number[] = [];
-    const whiteCpls: number[] = [];
-    const blackCpls: number[] = [];
+    const whiteAccuracies: Array<number | null> = [];
+    const blackAccuracies: Array<number | null> = [];
+    const whiteCpls: Array<number | null> = [];
+    const blackCpls: Array<number | null> = [];
 
     const whiteClassifications: Record<MoveClassification, number> = {
       brilliant: 0,
@@ -102,22 +102,34 @@ export class ReviewPipeline {
       const allLegalMoves = PositionService.getAllLegalMoves(move.fenBefore);
       const isForced = allLegalMoves.length === 1;
 
-      let winProbBefore = AccuracyService.getPlayerWinProbability(evalBefore.score, move.turn);
-      let winProbAfter = AccuracyService.getPlayerWinProbability(evalAfter.score, move.turn);
-      let cpl = AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, move.turn);
+      const hasValidScores =
+        AccuracyService.isValidScore(evalBefore?.score) &&
+        AccuracyService.isValidScore(evalAfter?.score);
+
+      let winProbBefore = hasValidScores
+        ? AccuracyService.getPlayerWinProbability(evalBefore.score, move.turn)
+        : 50;
+      let winProbAfter = hasValidScores
+        ? AccuracyService.getPlayerWinProbability(evalAfter.score, move.turn)
+        : 50;
+      let cpl = hasValidScores
+        ? AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, move.turn)
+        : 0;
 
       // Book move detection: up to 20 plies when matching openings theory and sound
       const currentSanPrefix = moves.slice(0, i + 1).map((m) => m.san);
-      const isBook = i < 20 && cpl <= 30 && isOpeningBookMove(currentSanPrefix);
+      const isBook = hasValidScores && i < 20 && cpl <= 30 && isOpeningBookMove(currentSanPrefix);
 
-      let moveAccuracy = 100;
+      let moveAccuracy: number | null = null;
 
-      if (isBestMove || isForced || isBook) {
-        cpl = isBestMove || isForced ? 0 : cpl;
-        moveAccuracy = 100;
-        winProbAfter = Math.max(winProbBefore, winProbAfter);
-      } else {
-        moveAccuracy = AccuracyService.calculateMoveAccuracy(winProbBefore, winProbAfter, cpl);
+      if (hasValidScores) {
+        if (isBestMove || isForced || isBook) {
+          cpl = isBestMove || isForced ? 0 : cpl;
+          moveAccuracy = 100;
+          winProbAfter = Math.max(winProbBefore, winProbAfter);
+        } else {
+          moveAccuracy = AccuracyService.calculateMoveAccuracy(winProbBefore, winProbAfter, cpl);
+        }
       }
 
       const isCapture = move.san.includes('x');
@@ -161,6 +173,7 @@ export class ReviewPipeline {
         winProbabilityBefore: Math.round(winProbBefore * 10) / 10,
         winProbabilityAfter: Math.round(winProbAfter * 10) / 10,
         accuracy: moveAccuracy,
+        isEvaluated: moveAccuracy !== null,
         classification: classificationResult.classification,
         commentary: classificationResult.commentary,
         phase,
@@ -170,11 +183,11 @@ export class ReviewPipeline {
 
       if (move.turn === 'w') {
         whiteAccuracies.push(moveAccuracy);
-        whiteCpls.push(cpl);
+        whiteCpls.push(moveAccuracy !== null ? cpl : null);
         whiteClassifications[classificationResult.classification]++;
       } else {
         blackAccuracies.push(moveAccuracy);
-        blackCpls.push(cpl);
+        blackCpls.push(moveAccuracy !== null ? cpl : null);
         blackClassifications[classificationResult.classification]++;
       }
 
