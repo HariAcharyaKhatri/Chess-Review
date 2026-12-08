@@ -1134,7 +1134,7 @@ export const ReviewPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 py-2.5 lg:py-3 flex flex-col gap-2.5 min-h-[calc(100vh-4rem)] lg:h-[calc(100vh-4rem)] lg:overflow-hidden">
+    <div className="max-w-7xl mx-auto px-2 sm:px-4 lg:px-6 py-2.5 lg:py-3 flex flex-col gap-2.5 min-h-[calc(100vh-4rem)]">
       {/* Compact Game Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/95 border border-slate-800 rounded-xl px-3 py-2 shadow-md shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -1237,7 +1237,7 @@ export const ReviewPage: React.FC = () => {
       {/* Main 12-Column Responsive Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch flex-1 min-h-0">
         {/* LEFT COLUMN: Chessboard Studio (Responsive Square sizing with ZERO overlap!) */}
-        <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center justify-center min-h-0">
+        <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center justify-start min-h-0">
           <div className="flex flex-col items-center gap-1.5 w-full max-w-[540px]">
             {/* Mobile Horizontal Eval Bar */}
             <div className="w-full sm:hidden">
@@ -1253,7 +1253,7 @@ export const ReviewPage: React.FC = () => {
                 <EvaluationBar score={currentScoreForBar} orientation={orientation} />
               </div>
 
-              <div className="w-[min(86vw,440px)] sm:w-[min(78vw,460px)] lg:w-[min(100%,480px,calc(100vh-310px))] aspect-square shrink-0">
+              <div className="w-[min(86vw,440px)] sm:w-[min(78vw,460px)] lg:w-[min(100%,460px,calc(100vh-360px))] aspect-square shrink-0">
                 <ChessBoard
                   fen={currentFen}
                   orientation={orientation}
@@ -1472,7 +1472,7 @@ export const ReviewPage: React.FC = () => {
         </div>
 
         {/* RIGHT COLUMN: Chess.com / Chessis / Lichess Analysis Inspector */}
-        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[420px] lg:h-full">
+        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[420px] lg:h-[calc(100vh-10.5rem)]">
           {/* In-Page Stockfish Game Review Progress OR Quick Launch Bar */}
           {isRunningFullReview && fullReviewProgress ? (
             <div className="bg-emerald-950/50 border-b border-emerald-500/30 px-3.5 py-2.5 space-y-1.5 shrink-0">
