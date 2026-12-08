@@ -102,8 +102,8 @@ export const Navbar: React.FC = () => {
           })}
         </nav>
 
-        {/* Tablet / Laptop Medium Nav (Top 6 primary items) */}
-        <nav className="hidden md:flex xl:hidden items-center gap-1">
+        {/* Laptop Medium Nav (Top 7 primary items) */}
+        <nav className="hidden lg:flex xl:hidden items-center gap-1">
           {navLinks.slice(0, 7).map((link) => {
             const Icon = link.icon;
             const isActive = location.pathname === link.to;
