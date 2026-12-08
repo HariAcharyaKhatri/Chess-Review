@@ -221,9 +221,14 @@ class MaiaHumanService {
     let lastErr = '';
     for (const candidate of modelCandidates) {
       try {
-        const resp = await fetch(candidate, { method: 'HEAD' });
+        const resp = await fetch(candidate, { headers: { Range: 'bytes=0-3' } });
         const ct = (resp.headers.get('content-type') || '').toLowerCase();
         if (resp.ok && !ct.includes('text/html')) {
+          if (resp.status === 206) {
+            await resp.arrayBuffer();
+          } else {
+            await resp.body?.cancel?.().catch(() => {});
+          }
           const ortWasmPaths = candidate.replace(/models\/maia3_5m\.onnx([?#].*)?$/i, 'ort/');
           return { modelUrl: candidate, ortWasmPaths };
         }

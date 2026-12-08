@@ -295,47 +295,46 @@ export class EngineClient {
 
   /**
    * Validates that a `.wasm` binary exists at `wasmUrl`, is not HTML (SPA 404 fallback),
-   * and begins with the `\0asm` WebAssembly magic bytes — aborting immediately after reading
-   * the first chunk so multi-megabyte binaries are never downloaded twice.
+   * and begins with the `\0asm` WebAssembly magic bytes using a 4-byte HTTP Range request
+   * (zero stream aborts and zero duplicate downloads).
    */
   private async validateWasmAsset(wasmUrl: string): Promise<{ ok: boolean; reason?: string }> {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     try {
-      const resp = await fetch(wasmUrl, controller ? { signal: controller.signal } : undefined);
+      const resp = await fetch(wasmUrl, { headers: { Range: 'bytes=0-3' } });
       if (!resp.ok) {
         return { ok: false, reason: `HTTP ${resp.status} ${resp.statusText} from ${wasmUrl}` };
       }
 
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       if (contentType.includes('text/html')) {
-        controller?.abort();
         return { ok: false, reason: `Received text/html instead of application/wasm from ${wasmUrl}` };
       }
 
-      if (resp.body && typeof resp.body.getReader === 'function') {
-        const reader = resp.body.getReader();
-        try {
-          const { value } = await reader.read();
-          if (value && value.length >= 4) {
-            const isWasmMagic =
-              value[0] === 0x00 && value[1] === 0x61 && value[2] === 0x73 && value[3] === 0x6d;
-            if (!isWasmMagic) {
-              return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
-            }
+      if (resp.status === 206) {
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        if (buf.length >= 4) {
+          const isWasmMagic =
+            buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d;
+          if (!isWasmMagic) {
+            return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
           }
-        } finally {
-          try {
-            await reader.cancel();
-          } catch {}
-          controller?.abort();
         }
+        return { ok: true };
+      }
+
+      // Server ignored Range header and returned 200; verify magic bytes if small, else close body cleanly
+      const contentLen = parseInt(resp.headers.get('content-length') || '0', 10);
+      if (contentLen > 0 && contentLen < 3 * 1024 * 1024) {
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        if (buf.length >= 4 && !(buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d)) {
+          return { ok: false, reason: `Invalid WASM magic bytes at ${wasmUrl}` };
+        }
+      } else {
+        await resp.body?.cancel?.().catch(() => {});
       }
 
       return { ok: true };
     } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        return { ok: true };
-      }
       return { ok: false, reason: `WASM probe failed for ${wasmUrl}: ${err?.message || err}` };
     }
   }
