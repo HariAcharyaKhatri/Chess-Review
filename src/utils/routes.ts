@@ -11,6 +11,14 @@ export interface ReviewRouteOptions {
   autoReview?: boolean;
   forceReanalyse?: boolean;
   depth?: number;
+  ply?: number;
+  source?: 'drill' | 'skill' | 'import' | 'analysis';
+  puzzleId?: string;
+}
+
+export interface DrillsRouteOptions {
+  puzzleId?: string;
+  gameId?: string;
 }
 
 export function buildAnalysisRoute(options?: AnalysisRouteOptions): string {
@@ -28,6 +36,15 @@ export function buildAnalysisRoute(options?: AnalysisRouteOptions): string {
 export function buildReviewRoute(gameId: string, options?: ReviewRouteOptions): string {
   const params = new URLSearchParams();
   params.set('gameId', gameId);
+  if (options?.ply !== undefined && Number.isFinite(options.ply) && options.ply >= 0) {
+    params.set('ply', String(Math.floor(options.ply)));
+  }
+  if (options?.source) {
+    params.set('source', options.source);
+  }
+  if (options?.puzzleId) {
+    params.set('puzzleId', options.puzzleId);
+  }
   if (options?.autoReview) {
     params.set('autoReview', '1');
   }
@@ -38,6 +55,18 @@ export function buildReviewRoute(gameId: string, options?: ReviewRouteOptions): 
     params.set('depth', String(options.depth));
   }
   return `/review?${params.toString()}`;
+}
+
+export function buildDrillsRoute(options?: DrillsRouteOptions): string {
+  const params = new URLSearchParams();
+  if (options?.puzzleId) {
+    params.set('puzzleId', options.puzzleId);
+  }
+  if (options?.gameId) {
+    params.set('gameId', options.gameId);
+  }
+  const qs = params.toString();
+  return qs ? `/drills?${qs}` : '/drills';
 }
 
 export function buildReportRoute(gameId: string): string {

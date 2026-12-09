@@ -31,6 +31,7 @@ import { ImprovementService, PersonalizedImprovementPlan } from '../services/imp
 import { CoachService, CoachLevel, CoachPromptType } from '../services/coachService';
 import { CriticalMomentsService } from '../services/criticalMomentsService';
 import { ThreatAnalysisService } from '../services/threatAnalysisService';
+import { buildDrillsRoute } from '../utils/routes';
 import { soundService } from '../services/soundService';
 import { PositionService } from '../chess/positionService';
 import { AccuracyService } from '../chess/accuracy';
@@ -286,23 +287,34 @@ export const ReviewPage: React.FC = () => {
       setActiveGame(targetGame);
       const res = await storageService.getAnalysisResult(targetGame.id);
       setAnalysisResult(res || null);
-      setCurrentPly(0);
       clearVariation();
       setFullReviewError(null);
       setLiveEngineEnabled(!res);
       seedCacheFromResult(res);
 
-      if (targetGame.black.toLowerCase().includes('hero')) {
-        setOrientation('black');
-      }
-
+      let resolvedPly = 0;
       try {
         const parsed = PgnParser.parseGame(targetGame.pgn);
         const sanList = parsed.moves.map((m) => m.san);
         setOpeningAnalysis(analyzeOpening(sanList));
+
+        const paramPlyRaw = searchParams.get('ply');
+        if (paramPlyRaw !== null) {
+          const parsedPly = parseInt(paramPlyRaw, 10);
+          if (Number.isFinite(parsedPly)) {
+            resolvedPly = Math.max(0, Math.min(parsed.moves.length, parsedPly));
+          }
+        }
+        if (searchParams.get('source') === 'drill' && parsed.moves[resolvedPly]) {
+          setOrientation(parsed.moves[resolvedPly].turn === 'b' ? 'black' : 'white');
+        } else if (targetGame.black.toLowerCase().includes('hero')) {
+          setOrientation('black');
+        }
       } catch {
         setOpeningAnalysis(undefined);
       }
+
+      setCurrentPly(resolvedPly);
 
       if (res) {
         setImprovementPlan(ImprovementService.generatePlan(targetGame, res));
@@ -1325,6 +1337,17 @@ export const ReviewPage: React.FC = () => {
       {/* Compact Game Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/95 border border-slate-800 rounded-xl px-3 py-2 shadow-md shrink-0">
         <div className="flex items-center gap-2 min-w-0">
+          {searchParams.get('source') === 'drill' && (
+            <button
+              type="button"
+              data-testid="return-to-puzzle-btn"
+              onClick={() => navigate(buildDrillsRoute({ puzzleId: searchParams.get('puzzleId') || undefined }))}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Return to Puzzle</span>
+            </button>
+          )}
           <button
             onClick={() => navigate('/analysis')}
             className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer shrink-0"

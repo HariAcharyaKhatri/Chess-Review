@@ -1,12 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { Chess, Square } from 'chess.js';
 import { GameMetadata } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
-import { PositionService } from '../chess/positionService';
 import { soundService } from '../services/soundService';
-import { PuzzleGenerationService } from '../services/puzzleGenerationService';
-import { Square } from 'chess.js';
+import {
+  PuzzleGenerationService,
+  PersonalPuzzle,
+  PuzzleProgressRecord,
+} from '../services/puzzleGenerationService';
+import { buildReviewRoute } from '../utils/routes';
 import {
   Target,
   CheckCircle2,
@@ -18,208 +22,269 @@ import {
   ChevronRight,
   Flame,
   Swords,
+  Shuffle,
 } from 'lucide-react';
 
-interface DrillItem {
-  id: string;
-  gameId: string;
-  gameTitle: string;
-  ply: number;
-  turn: 'w' | 'b';
-  fenBefore: string;
-  fenAfter: string;
-  playedSan: string;
-  bestMoveSan: string;
-  bestMoveUci: string;
-  classification: string;
-  centipawnLoss: number;
-  commentary: string;
-}
+const ACTIVE_PUZZLE_STORAGE_KEY = 'chess_review_active_puzzle_id';
 
 export const DrillsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const [games, setGames] = useState<GameMetadata[]>([]);
-  const [allDrills, setAllDrills] = useState<DrillItem[]>([]);
-  const [selectedGameId, setSelectedGameId] = useState<string>(searchParams.get('gameId') || 'all');
-  const [filterType, setFilterType] = useState<'all' | 'blunders' | 'mistakes'>('all');
+  const navigate = useNavigate();
 
+  const [games, setGames] = useState<GameMetadata[]>([]);
+  const [allPuzzles, setAllPuzzles] = useState<PersonalPuzzle[]>([]);
+  const [progressMap, setProgressMap] = useState<Record<string, PuzzleProgressRecord>>({});
+
+  // Filters
+  const [selectedGameId, setSelectedGameId] = useState<string>(searchParams.get('gameId') || 'all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unsolved' | 'solved' | 'failed' | 'due'>('all');
+  const [difficultyFilter, setDifficultyFilter] = useState<'all' | 'easy' | 'medium' | 'hard'>('all');
+  const [sideFilter, setSideFilter] = useState<'all' | 'w' | 'b'>('all');
+
+  // Active puzzle state
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [jumpInput, setJumpInput] = useState('');
   const [boardFen, setBoardFen] = useState<string>('');
   const [feedback, setFeedback] = useState<{ isCorrect: boolean; text: string } | null>(null);
   const [hintLevel, setHintLevel] = useState<number>(0);
-  const [solvedSet, setSolvedSet] = useState<Set<string>>(new Set());
+  const [wasRevealed, setWasRevealed] = useState<boolean>(false);
+  const [wrongMoveSquares, setWrongMoveSquares] = useState<{ from: string; to: string } | null>(null);
+  const [correctMoveSquares, setCorrectMoveSquares] = useState<{ from: string; to: string } | null>(null);
+  const [isAnimatingSnapBack, setIsAnimatingSnapBack] = useState<boolean>(false);
+
   const [streak, setStreak] = useState(0);
   const [maxStreak, setMaxStreak] = useState(0);
   const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
 
+  const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelSnapBack = () => {
+    if (snapTimerRef.current) {
+      clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+    setIsAnimatingSnapBack(false);
+    setWrongMoveSquares(null);
+  };
+
   useEffect(() => {
-    loadDrills();
+    loadPuzzles();
+    return () => cancelSnapBack();
   }, []);
 
-  const loadDrills = async () => {
-    const loadedGames = await storageService.getAllGames();
-    const loadedResults = await storageService.getAllAnalysisResults();
-    const settings = await storageService.getSettings();
+  const loadPuzzles = async () => {
+    const [loadedGames, loadedResults, settings] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+      storageService.getSettings(),
+    ]);
     setBoardTheme(settings.boardTheme || 'green');
     setGames(loadedGames);
 
-    const drills: DrillItem[] = [];
-    const seenFens = new Set<string>();
+    const generated = PuzzleGenerationService.generateFromGames(loadedGames, loadedResults);
+    setAllPuzzles(generated);
+    setProgressMap(PuzzleGenerationService.loadProgress());
 
-    for (const res of loadedResults) {
-      const g = loadedGames.find((game) => game.id === res.gameId);
-      const title = g ? `${g.white} vs ${g.black}` : `Game #${res.gameId}`;
+    const paramGameId = searchParams.get('gameId');
+    if (paramGameId) setSelectedGameId(paramGameId);
 
-      res.moves.forEach((m) => {
-        if (['blunder', 'mistake', 'missed_win'].includes(m.classification)) {
-          const normFen = m.fenBefore.split(' ').slice(0, 4).join(' ');
-          if (seenFens.has(normFen)) return;
-          seenFens.add(normFen);
-          drills.push({
-            id: `${res.gameId}_ply_${m.ply}`,
-            gameId: res.gameId,
-            gameTitle: title,
-            ply: m.ply,
-            turn: m.turn,
-            fenBefore: m.fenBefore,
-            fenAfter: m.fenAfter,
-            playedSan: m.san,
-            bestMoveSan: m.bestMoveSan || m.bestMove,
-            bestMoveUci: m.bestMove,
-            classification: m.classification,
-            centipawnLoss: m.centipawnLoss,
-            commentary: m.commentary,
-          });
+    const requestedPuzzleId =
+      searchParams.get('puzzleId') ||
+      (() => {
+        try {
+          return sessionStorage.getItem(ACTIVE_PUZZLE_STORAGE_KEY);
+        } catch {
+          return null;
         }
-      });
+      })();
+
+    const initialList = generated.filter((p) => !paramGameId || paramGameId === 'all' || p.sourceGameId === paramGameId);
+    let idx = 0;
+    if (requestedPuzzleId) {
+      const found = initialList.findIndex((p) => p.id === requestedPuzzleId);
+      if (found >= 0) idx = found;
     }
 
-    setAllDrills(drills);
-
-    const initialGameId = searchParams.get('gameId') || 'all';
-    setSelectedGameId(initialGameId);
-
-    const filtered = drills.filter((d) => initialGameId === 'all' || d.gameId === initialGameId);
-    if (filtered.length > 0) {
-      setCurrentIndex(0);
-      setBoardFen(filtered[0].fenBefore);
+    setCurrentIndex(idx);
+    if (initialList[idx]) {
+      setBoardFen(initialList[idx].fen);
     }
   };
 
-  const filteredDrills = allDrills.filter((d) => {
-    if (selectedGameId !== 'all' && d.gameId !== selectedGameId) return false;
-    if (filterType === 'blunders') return d.classification === 'blunder' || d.classification === 'missed_win';
-    if (filterType === 'mistakes') return d.classification === 'mistake';
-    return true;
-  });
+  const filteredPuzzles = useMemo(() => {
+    const nowMs = Date.now();
+    return allPuzzles.filter((p) => {
+      if (selectedGameId !== 'all' && p.sourceGameId !== selectedGameId) return false;
+      if (difficultyFilter !== 'all' && p.difficulty !== difficultyFilter) return false;
+      if (sideFilter !== 'all' && p.sideToMove !== sideFilter) return false;
 
-  const currentDrill = filteredDrills[currentIndex] || null;
+      const prog = progressMap[p.id];
+      if (statusFilter === 'solved' && !(prog && prog.solvedCount > 0)) return false;
+      if (statusFilter === 'unsolved' && prog && prog.solvedCount > 0) return false;
+      if (statusFilter === 'failed' && !(prog && prog.attempts > prog.solvedCount)) return false;
+      if (statusFilter === 'due') {
+        if (prog?.nextReviewAt && Date.parse(prog.nextReviewAt) > nowMs) return false;
+      }
+      return true;
+    });
+  }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, statusFilter, progressMap]);
+
+  const safeIndex = filteredPuzzles.length > 0 ? Math.min(currentIndex, filteredPuzzles.length - 1) : 0;
+  const currentPuzzle = filteredPuzzles[safeIndex] || null;
 
   useEffect(() => {
-    if (currentDrill) {
-      setBoardFen(currentDrill.fenBefore);
+    cancelSnapBack();
+    if (currentPuzzle) {
+      setBoardFen(currentPuzzle.fen);
       setFeedback(null);
       setHintLevel(0);
+      setWasRevealed(false);
+      setCorrectMoveSquares(null);
+      try {
+        sessionStorage.setItem(ACTIVE_PUZZLE_STORAGE_KEY, currentPuzzle.id);
+      } catch {
+        // ignore
+      }
     }
-  }, [currentIndex, selectedGameId, filterType]);
+  }, [currentPuzzle?.id]);
 
-  const handleSelectDrill = (idx: number) => {
-    setCurrentIndex(idx);
-    setFeedback(null);
-    setHintLevel(0);
-    if (filteredDrills[idx]) {
-      setBoardFen(filteredDrills[idx].fenBefore);
+  const handleSelectIndex = (idx: number) => {
+    cancelSnapBack();
+    const clamped = Math.max(0, Math.min(filteredPuzzles.length - 1, idx));
+    setCurrentIndex(clamped);
+    if (filteredPuzzles[clamped]) {
+      setBoardFen(filteredPuzzles[clamped].fen);
+      setFeedback(null);
+      setHintLevel(0);
+      setWasRevealed(false);
+      setCorrectMoveSquares(null);
     }
   };
 
   const handleBoardMove = (from: Square, to: Square, promotion?: string) => {
-    if (!currentDrill || (feedback && feedback.isCorrect)) return;
+    if (!currentPuzzle || isAnimatingSnapBack || (feedback && feedback.isCorrect)) return;
 
     try {
-      const legalMoves = PositionService.getLegalMovesForSquare(boardFen, from);
-      const played = legalMoves.find((m) => m.to === to && (!promotion || m.promotion === promotion));
+      const canonicalFen = currentPuzzle.fen;
+      const testChess = new Chess(canonicalFen);
+      const played = testChess.move({ from, to, promotion: promotion as any });
       if (!played) return;
 
       const playedUci = `${from}${to}${played.promotion || ''}`;
-      const bestUci = currentDrill.bestMoveUci.toLowerCase();
-      const bestSan = currentDrill.bestMoveSan;
+      const validation = PuzzleGenerationService.validateMoveAttempt(currentPuzzle, playedUci);
 
-      const isMatch =
-        playedUci === bestUci ||
-        played.san === bestSan ||
-        (bestSan && played.san.replace('+', '').replace('#', '') === bestSan.replace('+', '').replace('#', ''));
-
-      if (isMatch) {
+      if (validation.correct) {
         soundService.playSuccess();
-        PuzzleGenerationService.recordAttempt(currentDrill.id, true);
+        setBoardFen(testChess.fen());
+        setCorrectMoveSquares({ from, to });
+        setWrongMoveSquares(null);
+
+        if (!wasRevealed) {
+          const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, true);
+          setProgressMap((prev) => ({ ...prev, [currentPuzzle.id]: updated }));
+          const nextStreak = streak + 1;
+          setStreak(nextStreak);
+          if (nextStreak > maxStreak) setMaxStreak(nextStreak);
+        }
+
+        const pvLine = currentPuzzle.supportingPv.join(' ');
         setFeedback({
           isCorrect: true,
-          text: `Outstanding! ${played.san} is indeed the top engine continuation!`,
+          text: validation.isAlternative
+            ? `Strong alternative! ${played.san} is objectively equivalent to ${currentPuzzle.verifiedSolutionSan}. Engine line: ${pvLine}`
+            : `Correct! ${played.san} is the top continuation. Line: ${pvLine}`,
         });
-        setSolvedSet((prev) => new Set([...prev, currentDrill.id]));
-        const nextStreak = streak + 1;
-        setStreak(nextStreak);
-        if (nextStreak > maxStreak) setMaxStreak(nextStreak);
-
-        // Update board with move
-        const newFen = PositionService.applyMove(boardFen, played.san);
-        if (newFen) setBoardFen(newFen);
       } else {
         soundService.playMistake();
-        PuzzleGenerationService.recordAttempt(currentDrill.id, false);
+        setIsAnimatingSnapBack(true);
+        setBoardFen(testChess.fen());
+        setWrongMoveSquares({ from, to });
+        setCorrectMoveSquares(null);
+        setStreak(0);
+
+        const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, false);
+        setProgressMap((prev) => ({ ...prev, [currentPuzzle.id]: updated }));
+
         setFeedback({
           isCorrect: false,
-          text: `Not quite! You played ${played.san}, but the position requires a stronger tactical response. Try another move or use a hint!`,
+          text: `Incorrect move (${played.san}). Restoring position — try again!`,
         });
-        setStreak(0);
+
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const delayMs = reducedMotion ? 120 : 550;
+
+        snapTimerRef.current = setTimeout(() => {
+          setBoardFen(canonicalFen);
+          setWrongMoveSquares(null);
+          setIsAnimatingSnapBack(false);
+          snapTimerRef.current = null;
+        }, delayMs);
       }
     } catch {
-      // ignore
+      // Ignore illegal moves
     }
   };
 
   const handleShowHint = () => {
-    if (!currentDrill) return;
+    if (!currentPuzzle || isAnimatingSnapBack) return;
     if (hintLevel === 0) {
-      const pieceFrom = currentDrill.bestMoveUci.substring(0, 2);
+      const pieceFrom = currentPuzzle.verifiedSolutionUci.substring(0, 2);
       setHintLevel(1);
       setFeedback({
         isCorrect: false,
-        text: `Hint 1: Look at the piece on square ${pieceFrom.toUpperCase()}.`,
+        text: `Hint 1: Look at the piece on ${pieceFrom.toUpperCase()} (${currentPuzzle.themes[0] || 'tactic'}).`,
       });
     } else {
       setHintLevel(2);
       setFeedback({
         isCorrect: false,
-        text: `Hint 2: Move the piece from ${currentDrill.bestMoveUci.substring(0, 2).toUpperCase()} to ${currentDrill.bestMoveUci.substring(2, 4).toUpperCase()} (${currentDrill.bestMoveSan}).`,
+        text: `Hint 2: Move from ${currentPuzzle.verifiedSolutionUci.substring(0, 2).toUpperCase()} to ${currentPuzzle.verifiedSolutionUci.substring(2, 4).toUpperCase()}.`,
       });
     }
   };
 
   const handleRevealSolution = () => {
-    if (!currentDrill) return;
-    const newFen = PositionService.applyMove(currentDrill.fenBefore, currentDrill.bestMoveSan);
-    if (newFen) setBoardFen(newFen);
+    if (!currentPuzzle) return;
+    cancelSnapBack();
+    try {
+      const chess = new Chess(currentPuzzle.fen);
+      const from = currentPuzzle.verifiedSolutionUci.slice(0, 2) as Square;
+      const to = currentPuzzle.verifiedSolutionUci.slice(2, 4) as Square;
+      const promo = currentPuzzle.verifiedSolutionUci.slice(4, 5) || undefined;
+      const mv = chess.move({ from, to, promotion: promo as any });
+      if (mv) {
+        setBoardFen(chess.fen());
+        setCorrectMoveSquares({ from, to });
+      }
+    } catch {
+      // ignore
+    }
+    setWasRevealed(true);
     setFeedback({
       isCorrect: true,
-      text: `Solution: ${currentDrill.bestMoveSan} was the strongest move. ${currentDrill.commentary}`,
+      text: `Solution revealed: ${currentPuzzle.verifiedSolutionSan} (line: ${currentPuzzle.supportingPv.join(' ')}). Revealing does not count as an independent solve.`,
     });
   };
 
   const handleResetPosition = () => {
-    if (!currentDrill) return;
-    setBoardFen(currentDrill.fenBefore);
+    if (!currentPuzzle) return;
+    cancelSnapBack();
+    setBoardFen(currentPuzzle.fen);
     setFeedback(null);
     setHintLevel(0);
+    setWasRevealed(false);
+    setCorrectMoveSquares(null);
   };
 
-  if (allDrills.length === 0) {
+  if (allPuzzles.length === 0) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
         <Target className="h-12 w-12 text-slate-600 mx-auto" />
-        <h2 className="text-xl font-bold text-white">No Tactical Mistakes Recorded</h2>
+        <h2 className="text-xl font-bold text-white">No Tactical Puzzles Generated Yet</h2>
         <p className="text-sm text-slate-400 max-w-md mx-auto">
-          Analyze your games with Stockfish WASM to automatically generate tailored tactical drills from your blunders and missed opportunities.
+          Analyse your games with Stockfish 19 to automatically generate deduplicated personal puzzles from your mistakes and missed wins.
         </p>
         <div className="flex justify-center gap-3 pt-2">
           <Link
@@ -239,57 +304,44 @@ export const DrillsPage: React.FC = () => {
     );
   }
 
-  const moveNumber = currentDrill ? Math.floor((currentDrill.ply - 1) / 2) + 1 : 1;
-  const isWhite = currentDrill ? currentDrill.turn === 'w' : true;
+  const totalSolved = Object.values(progressMap).filter((p) => p.solvedCount > 0).length;
+  const activeProg = currentPuzzle ? progressMap[currentPuzzle.id] : undefined;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-4">
-      {/* Top Header & Filters Bar */}
+      {/* Top Header & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center border border-rose-500/20">
             <Target className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
-              <span>Mistake Trainer &amp; Drills</span>
-            </h1>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-white">Personal Puzzle Trainer</h1>
             <p className="text-xs text-slate-400">
-              Interactive tactical replay from your actual games. Find the best move!
+              {allPuzzles.length} deduplicated puzzles • {totalSolved} mastered
             </p>
           </div>
         </div>
 
-        {/* Streak & Progress Badges */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20 text-xs font-bold font-mono">
-            <Flame className="h-4 w-4" />
-            <span>Streak: {streak}</span>
-            {maxStreak > 0 && <span className="text-slate-500 text-[11px]">(Best: {maxStreak})</span>}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
+            <Flame className="h-4 w-4 text-amber-500" />
+            <span className="text-slate-400">Streak:</span>
+            <strong className="text-white font-mono">{streak}</strong>
           </div>
 
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-bold font-mono">
-            <CheckCircle2 className="h-4 w-4" />
-            <span>Solved: {solvedSet.size} / {allDrills.length}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter Row: Game select & Mistake Type */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 border border-slate-800 rounded-xl p-2.5">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-semibold text-slate-400">Filter Game:</span>
           <select
             value={selectedGameId}
             onChange={(e) => {
               setSelectedGameId(e.target.value);
               setCurrentIndex(0);
             }}
-            className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 font-medium focus:outline-none focus:border-emerald-500 max-w-[240px] truncate"
+            aria-label="Filter by source game"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-[200px]"
           >
-            <option value="all">All Games ({allDrills.length} mistakes)</option>
+            <option value="all">All Games ({allPuzzles.length})</option>
             {games.map((g) => {
-              const count = allDrills.filter((d) => d.gameId === g.id).length;
+              const count = allPuzzles.filter((p) => p.sourceGameId === g.id).length;
               if (count === 0) return null;
               return (
                 <option key={g.id} value={g.id}>
@@ -298,195 +350,289 @@ export const DrillsPage: React.FC = () => {
               );
             })}
           </select>
-        </div>
 
-        <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800 text-xs font-semibold">
-          <button
-            onClick={() => { setFilterType('all'); setCurrentIndex(0); }}
-            className={`px-3 py-1 rounded-md transition-colors ${filterType === 'all' ? 'bg-slate-800 text-white shadow' : 'text-slate-400'}`}
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as any);
+              setCurrentIndex(0);
+            }}
+            aria-label="Filter by puzzle status"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
           >
-            All ({allDrills.filter((d) => selectedGameId === 'all' || d.gameId === selectedGameId).length})
-          </button>
-          <button
-            onClick={() => { setFilterType('blunders'); setCurrentIndex(0); }}
-            className={`px-3 py-1 rounded-md transition-colors ${filterType === 'blunders' ? 'bg-rose-600 text-white shadow' : 'text-slate-400'}`}
+            <option value="all">All Statuses</option>
+            <option value="unsolved">Unsolved</option>
+            <option value="solved">Solved</option>
+            <option value="failed">Previously Failed</option>
+            <option value="due">Due for Review</option>
+          </select>
+
+          <select
+            value={difficultyFilter}
+            onChange={(e) => {
+              setDifficultyFilter(e.target.value as any);
+              setCurrentIndex(0);
+            }}
+            aria-label="Filter by difficulty"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
           >
-            Blunders
-          </button>
-          <button
-            onClick={() => { setFilterType('mistakes'); setCurrentIndex(0); }}
-            className={`px-3 py-1 rounded-md transition-colors ${filterType === 'mistakes' ? 'bg-amber-600 text-white shadow' : 'text-slate-400'}`}
+            <option value="all">All Difficulties</option>
+            <option value="easy">Easy (300+ cp)</option>
+            <option value="medium">Medium (180+ cp)</option>
+            <option value="hard">Hard (100+ cp)</option>
+          </select>
+
+          <select
+            value={sideFilter}
+            onChange={(e) => {
+              setSideFilter(e.target.value as any);
+              setCurrentIndex(0);
+            }}
+            aria-label="Filter by side to move"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
           >
-            Mistakes
-          </button>
+            <option value="all">White &amp; Black</option>
+            <option value="w">White to Move</option>
+            <option value="b">Black to Move</option>
+          </select>
         </div>
       </div>
 
-      {currentDrill ? (
-        /* Side-by-Side Viewport Layout: No Scroll on PC */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Column: Interactive Chessboard */}
+      {filteredPuzzles.length === 0 ? (
+        <div className="p-12 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-3">
+          <p className="text-sm text-slate-300">No puzzles match the selected filters.</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedGameId('all');
+              setStatusFilter('all');
+              setDifficultyFilter('all');
+              setSideFilter('all');
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Reset Filters
+          </button>
+        </div>
+      ) : currentPuzzle ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Interactive ChessBoard */}
           <div className="lg:col-span-7 flex flex-col items-center gap-3">
             <div className="w-full flex justify-center">
               <div className="w-full max-w-[480px] aspect-square">
                 <ChessBoard
-                  fen={boardFen}
-                  orientation={currentDrill.turn === 'w' ? 'white' : 'black'}
+                  fen={boardFen || currentPuzzle.fen}
+                  orientation={currentPuzzle.sideToMove === 'w' ? 'white' : 'black'}
                   theme={boardTheme}
-                  interactive={!feedback?.isCorrect}
+                  interactive={!isAnimatingSnapBack && !feedback?.isCorrect}
+                  wrongMove={wrongMoveSquares}
+                  correctMove={correctMoveSquares}
                   onMove={handleBoardMove}
                   showBestMoveArrow={Boolean(feedback?.isCorrect || hintLevel === 2)}
-                  bestMove={currentDrill.bestMoveUci}
+                  bestMove={currentPuzzle.verifiedSolutionUci}
                 />
               </div>
             </div>
 
-            {/* Turn Banner */}
             <div className="w-full max-w-[480px] flex items-center justify-between px-4 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-semibold">
               <span className="flex items-center gap-2">
-                <span className={`h-3 w-3 rounded-full border ${currentDrill.turn === 'w' ? 'bg-slate-100 border-slate-300' : 'bg-slate-900 border-slate-600'}`} />
-                <span className="text-white font-bold">{currentDrill.turn === 'w' ? 'White' : 'Black'} to Move</span>
+                <span
+                  className={`h-3 w-3 rounded-full border ${
+                    currentPuzzle.sideToMove === 'w' ? 'bg-slate-100 border-slate-300' : 'bg-slate-900 border-slate-600'
+                  }`}
+                />
+                <span className="text-white font-bold">
+                  {currentPuzzle.sideToMove === 'w' ? 'White' : 'Black'} to Move
+                </span>
               </span>
               <span className="font-mono text-slate-400">
-                Puzzle {currentIndex + 1} of {filteredDrills.length}
+                Puzzle {safeIndex + 1} of {filteredPuzzles.length}
               </span>
             </div>
           </div>
 
-          {/* Right Column: Mission Details, Feedback & Controls */}
-          <div className="lg:col-span-5 flex flex-col gap-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl">
-            {/* Header info */}
-            <div className="border-b border-slate-800 pb-3">
-              <div className="flex items-center justify-between">
+          {/* Right: Puzzle Details, Feedback & Controls */}
+          <div className="lg:col-span-5 flex flex-col gap-3.5 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl">
+            <div className="border-b border-slate-800 pb-3 space-y-1">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-mono font-bold text-slate-400">
-                  Move {moveNumber}{isWhite ? '.' : '...'}
+                  Move {currentPuzzle.moveNumber}{currentPuzzle.sideToMove === 'w' ? '.' : '...'} •{' '}
+                  <span className="capitalize text-slate-300">{currentPuzzle.difficulty}</span>
                 </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                  {currentDrill.classification.replace('_', ' ')} (-{currentDrill.centipawnLoss} cp)
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {activeProg && activeProg.solvedCount > 0 && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      Solved ({activeProg.solvedCount}x)
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                    -{currentPuzzle.centipawnLoss} cp
+                  </span>
+                </div>
               </div>
-              <h2 className="text-base font-bold text-white mt-1">
-                {currentDrill.gameTitle}
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                In the game, <strong className="text-slate-200">{currentDrill.playedSan}</strong> was played. What should have been played instead?
+              <h2 className="text-base font-bold text-white">{currentPuzzle.sourceTitle}</h2>
+              <p className="text-xs text-slate-400">
+                In the game, <strong className="text-slate-200">{currentPuzzle.playedBadMoveSan}</strong> was played.
+                {activeProg ? ` Attempts: ${activeProg.attempts}.` : ''}
               </p>
-              {currentDrill.ply <= 12 && (
-                <p className="text-[11px] text-amber-300/90 mt-1.5 leading-relaxed">
-                  Note: Even if a move appears in an opening line, Stockfish evaluates its tactical soundness in this exact move order.
-                </p>
-              )}
             </div>
 
             {/* Dynamic Feedback Box */}
             <div
-              className={`p-4 rounded-xl border transition-all text-xs ${
+              data-testid="puzzle-feedback"
+              className={`p-3.5 rounded-xl border text-xs ${
                 feedback
                   ? feedback.isCorrect
-                    ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-200 shadow-md shadow-emerald-900/20'
-                    : 'bg-rose-950/60 border-rose-500/50 text-rose-200 shadow-md shadow-rose-900/20'
+                    ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-200'
+                    : 'bg-rose-950/60 border-rose-500/50 text-rose-200'
                   : 'bg-slate-950 border-slate-800 text-slate-300'
               }`}
             >
               {feedback ? (
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-start gap-2">
                   {feedback.isCorrect ? (
-                    <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
+                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
                   )}
                   <p className="leading-relaxed font-medium">{feedback.text}</p>
                 </div>
               ) : (
-                <div className="flex items-center gap-2.5 text-slate-400">
+                <div className="flex items-center gap-2 text-slate-400">
                   <Target className="h-4 w-4 text-emerald-400" />
-                  <span>Click and drag or click squares on the board to make your move.</span>
+                  <span>Click or drag a piece to play your solution.</span>
                 </div>
               )}
             </div>
 
             {/* Action Buttons */}
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
+                type="button"
                 onClick={handleShowHint}
-                className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-amber-400 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-amber-400 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Lightbulb className="h-3.5 w-3.5" />
                 <span>{hintLevel === 0 ? 'Show Hint' : 'Deeper Hint'}</span>
               </button>
 
               <button
+                type="button"
                 onClick={handleRevealSolution}
-                className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Eye className="h-3.5 w-3.5 text-slate-400" />
-                <span>Reveal Solution</span>
+                <span>Show Solution</span>
               </button>
 
               <button
+                type="button"
                 onClick={handleResetPosition}
-                className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Board</span>
+                <span>Retry Puzzle</span>
               </button>
 
-              <Link
-                to={`/review?gameId=${encodeURIComponent(currentDrill.gameId)}`}
-                className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-emerald-400 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5"
+              <button
+                type="button"
+                onClick={() =>
+                  handleSelectIndex(Math.floor(Math.random() * filteredPuzzles.length))
+                }
+                className="py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                <span>Random Puzzle</span>
+              </button>
+            </div>
+
+            {/* Source Position Navigation (exact ply before mistake vs after mistake) */}
+            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/80">
+              <button
+                type="button"
+                data-testid="open-puzzle-position-btn"
+                onClick={() =>
+                  navigate(
+                    buildReviewRoute(currentPuzzle.sourceGameId, {
+                      ply: Math.max(0, currentPuzzle.ply - 1),
+                      source: 'drill',
+                      puzzleId: currentPuzzle.id,
+                    })
+                  )
+                }
+                className="py-2 px-3 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Swords className="h-3.5 w-3.5" />
-                <span>Open in Review</span>
-              </Link>
+                <span>Open Puzzle Position</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="show-original-mistake-btn"
+                onClick={() =>
+                  navigate(
+                    buildReviewRoute(currentPuzzle.sourceGameId, {
+                      ply: currentPuzzle.ply,
+                      source: 'drill',
+                      puzzleId: currentPuzzle.id,
+                    })
+                  )
+                }
+                className="py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>Show Original Mistake</span>
+              </button>
             </div>
 
-            {/* Navigation buttons: Prev / Next */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+            {/* Navigation: Prev / Jump / Next */}
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
               <button
-                disabled={currentIndex === 0}
-                onClick={() => handleSelectDrill(currentIndex - 1)}
-                className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 disabled:opacity-40 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                type="button"
+                disabled={safeIndex === 0}
+                onClick={() => handleSelectIndex(safeIndex - 1)}
+                className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 disabled:opacity-40 text-xs font-semibold flex items-center gap-1 cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4" />
-                <span>Previous</span>
+                <span>Prev</span>
               </button>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = parseInt(jumpInput, 10);
+                  if (Number.isFinite(num) && num >= 1 && num <= filteredPuzzles.length) {
+                    handleSelectIndex(num - 1);
+                    setJumpInput('');
+                  }
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={filteredPuzzles.length}
+                  placeholder={`#1-${filteredPuzzles.length}`}
+                  value={jumpInput}
+                  onChange={(e) => setJumpInput(e.target.value)}
+                  className="w-20 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  Go
+                </button>
+              </form>
 
               <button
-                disabled={currentIndex >= filteredDrills.length - 1}
-                onClick={() => handleSelectDrill(currentIndex + 1)}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
+                type="button"
+                disabled={safeIndex >= filteredPuzzles.length - 1}
+                onClick={() => handleSelectIndex(safeIndex + 1)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
               >
-                <span>Next Puzzle</span>
+                <span>Next</span>
                 <ChevronRight className="h-4 w-4" />
               </button>
-            </div>
-
-            {/* Quick list of drills for this filter */}
-            <div className="mt-1 pt-3 border-t border-slate-800/80">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
-                Puzzles in this batch
-              </span>
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-                {filteredDrills.map((d, idx) => {
-                  const isSolved = solvedSet.has(d.id);
-                  const isCurrent = idx === currentIndex;
-                  return (
-                    <button
-                      key={d.id}
-                      onClick={() => handleSelectDrill(idx)}
-                      className={`h-7 w-7 rounded-lg text-xs font-mono font-bold flex items-center justify-center transition-all cursor-pointer ${
-                        isCurrent
-                          ? 'bg-emerald-500 text-slate-950 ring-2 ring-emerald-400'
-                          : isSolved
-                          ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40'
-                          : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-                      }`}
-                    >
-                      {idx + 1}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           </div>
         </div>

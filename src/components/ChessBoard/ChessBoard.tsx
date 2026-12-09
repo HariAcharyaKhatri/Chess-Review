@@ -40,6 +40,8 @@ export interface ChessBoardProps {
   onToggleManualHighlight?: (highlight: ManualHighlight) => void;
   theme?: 'green' | 'blue' | 'brown' | 'slate';
   interactive?: boolean;
+  wrongMove?: { from: string; to: string } | null;
+  correctMove?: { from: string; to: string } | null;
   onMove?: (from: Square, to: Square, promotion?: string) => void;
   className?: string;
 }
@@ -99,6 +101,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   onToggleManualHighlight,
   theme = 'green',
   interactive = false,
+  wrongMove = null,
+  correctMove = null,
   onMove,
   className = '',
 }) => {
@@ -309,6 +313,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isLight = (r + c) % 2 === 0;
             const isSelected = selectedSquare === sqData.square || annotateSource === sqData.square;
             const isLastMove = lastMove && (lastMove.from === sqData.square || lastMove.to === sqData.square);
+            const isWrongMove = wrongMove && (wrongMove.from === sqData.square || wrongMove.to === sqData.square);
+            const isCorrectMove = correctMove && (correctMove.from === sqData.square || correctMove.to === sqData.square);
             const isCheckedKing = kingSquare === sqData.square;
             const isLegalDestination = legalMoves.some((m) => m.to === sqData.square);
             const isLegalCapture = isLegalDestination && sqData.piece !== null;
@@ -321,6 +327,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             return (
               <div
                 key={sqData.square}
+                data-square={sqData.square}
                 onClick={() => handleSquareClick(sqData)}
                 onMouseDown={(e) => handleSquareMouseDown(e, sqData.square)}
                 onMouseUp={(e) => handleSquareMouseUp(e, sqData.square)}
@@ -328,12 +335,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   if (interactive) e.preventDefault();
                 }}
                 onDrop={(e) => handleDrop(e, sqData.square)}
-                className={`relative flex items-center justify-center ${
+                className={`relative flex items-center justify-center touch-manipulation ${
                   interactive || annotationMode ? 'cursor-pointer' : ''
                 } transition-colors ${
                   isLight ? themeColors.light : themeColors.dark
                 } ${
                   isLastMove ? 'bg-amber-300/40' : ''
+                } ${
+                  isCorrectMove ? '!bg-emerald-500/55 ring-2 ring-inset ring-emerald-300' : ''
+                } ${
+                  isWrongMove ? '!bg-rose-500/60 ring-2 ring-inset ring-rose-300' : ''
                 } ${
                   isSelected ? '!bg-amber-400/60' : ''
                 } ${
