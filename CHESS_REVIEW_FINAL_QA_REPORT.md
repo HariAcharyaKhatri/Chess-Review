@@ -164,3 +164,27 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
   - **Open / Review:** Clicking **Review** on `Tarek-lotfy vs HariAcharyaKhatri` and **Open** on `Migalart vs HariAcharyaKhatri` opened `#/review?gameId=...` with the exact game without auto-starting analysis.
   - **Individual Analyse & Reanalyse:** Clicking **Analyse** on `Migalart vs HariAcharyaKhatri` (`chesscom_189028030378`) opened `#/review?gameId=chesscom_189028030378&autoReview=1&depth=12`, ran Stockfish 19 WASM across 69 plies, and saved White `95%` / Black `85.2%`. Returning to `#/import` showed **Reanalyse**, which opened `#/review?gameId=chesscom_189028030378&autoReview=1&forceReanalyse=1&depth=12` and ran a fresh analysis (`95.5%` / `88.2%`).
   - **Console Errors:** 0 console errors observed across all steps.
+
+---
+
+## 12. Phase 5: Accuracy Calibration, Root `searchmoves`, Classification & 10-Game Batch Verification (`e50c6a0`)
+
+### Root Causes & Implemented Fixes
+- **Game `189028275404` (`Tarek-lotfy vs HariAcharyaKhatri`) Diagnostic (`benchmarks/game-189028275404-diagnostics.{json,csv}`):** Identified dominant-position saturation (`25...e3` dropping 723 cp yet scoring 91.2%, and 3 missed mate-in-3s scoring 100%), automatic 100% book override (`1...d5`), forced-move dilution, and independent post-move horizon jitter.
+- **Targeted Root `searchmoves` (`src/engine/engineClient.ts`, `src/analysis/reviewPipeline.ts`):** Added UCI `searchmoves` support and triggered root-to-root verification when preliminary CPL >= 15, deltaWP >= 2%, or a mate transition occurs.
+- **Accuracy & Classification Calibration (`src/chess/accuracy.ts`, `src/chess/classification.ts`, `src/types/chess.ts`):**
+  - Removed automatic 100% scoring for `book` moves and excluded `forced` (1-legal-move) moves from player aggregates.
+  - Added `'balanced'` mode (`calculateBalancedMoveAccuracy`) with dominant-position conversion & missed-mate penalties, plus in-place `recalculateGameAccuracy()` (`Standard`, `Balanced`, `Lichess-Inspired`) in `ReviewPage`.
+  - Added explicit `'unevaluated'` classification and removed blanket `ply <= 6` book classification.
+  - Replaced ambiguous `Win Prob: X%` in `ReviewSummary.tsx` with explicit `WDL: W/D/B` or `Exp. Score: X%`.
+- See [ACCURACY_CALIBRATION_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_CALIBRATION_REPORT.md) for full multi-game benchmark tables (`Tarek-lotfy vs HariAcharyaKhatri`, `Gukesh vs Sindarov`, `Byrne vs Fischer 1956`).
+
+### Verification Results (Phase 5)
+- **Vitest Suite (`npm test`):** **16 files / 117 tests PASS** (added `tests/phase5AccuracyCalibration.test.ts` with 6 tests; 0 failures).
+- **Production Build (`npm run build`):** **PASS** (0 TypeScript errors).
+- **GitHub Actions CI/CD (`e50c6a0`):** **PASS** (`48233230677`) — deployed to `https://hariacharyakhatri.github.io/Chess-Review/`.
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/`):**
+  - **Complete 10-Game Batch (`hariacharyakhatri`, Last 10 Games):** All **10 / 10 games completed** (`Batch Analysis Completed!`, running average accuracy `85%`, all 10 games with stored results and `Open Review` links).
+  - **WDL Label Audit (`chesscom_189028275404`):** Move review card displays `WDL: 0 / 52 / 48` and `WDL: 14/86/0` (zero `Win Prob:` labels remaining).
+  - **In-Place Formula Recalculation (`chesscom_189028275404`):** Switching `Formula:` from `Standard Mode` (`75.6% / 96.3%`) to `Lichess-Inspired` recalculated immediately to `79.1% / 91.9%`.
+  - **Console Errors:** 0 console errors observed across all steps.
