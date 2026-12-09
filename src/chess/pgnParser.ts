@@ -30,43 +30,161 @@ export class PgnParser {
   }
 
   /**
+   * Formats a seconds count cleanly (e.g. 60 -> "1m", 90 -> "1m30s", 5400 -> "90m").
+   */
+  private static formatMinutesOrSeconds(seconds: number): string {
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    const rem = seconds % 60;
+    return rem === 0 ? `${mins}` : `${mins}m${rem}s`;
+  }
+
+  /**
+   * Parses PGN TimeControl strings (simple, multi-stage, correspondence, untimed, or FIDE broadcast)
+   * and returns the accurate TimeClass, a human-readable display string, and an optional stage description.
+   * Never defaults missing or unparseable time controls to 'blitz'.
+   */
+  static parseTimeControlDetails(
+    timeControl?: string,
+    eventName?: string
+  ): { timeClass: TimeClass; display: string; description?: string } {
+    const raw = (timeControl || '').trim();
+    const rawLower = raw.toLowerCase();
+    const eventLower = (eventName || '').toLowerCase();
+
+    const classLabel = (tc: TimeClass): string => {
+      switch (tc) {
+        case 'bullet':
+          return 'Bullet';
+        case 'blitz':
+          return 'Blitz';
+        case 'rapid':
+          return 'Rapid';
+        case 'classical':
+          return 'Classical';
+        case 'daily':
+          return 'Daily';
+        case 'correspondence':
+          return 'Correspondence';
+        default:
+          return 'Unknown';
+      }
+    };
+
+    // Explicit untimed / unknown PGN markers
+    if (!raw || raw === '?') {
+      // Only use event name hints when TimeControl is missing or '?'
+      if (eventLower.includes('bullet') || eventLower.includes('hyperbullet')) {
+        return { timeClass: 'bullet', display: 'Bullet' };
+      }
+      if (eventLower.includes('blitz')) {
+        return { timeClass: 'blitz', display: 'Blitz' };
+      }
+      if (eventLower.includes('rapid')) {
+        return { timeClass: 'rapid', display: 'Rapid' };
+      }
+      if (
+        eventLower.includes('classical') ||
+        eventLower.includes('world chess championship') ||
+        eventLower.includes('world championship') ||
+        eventLower.includes('candidates')
+      ) {
+        return { timeClass: 'classical', display: 'Classical' };
+      }
+      if (eventLower.includes('correspondence')) {
+        return { timeClass: 'correspondence', display: 'Correspondence' };
+      }
+      if (eventLower.includes('daily')) {
+        return { timeClass: 'daily', display: 'Daily' };
+      }
+      return { timeClass: 'unknown', display: 'Unknown' };
+    }
+
+    if (raw === '-') {
+      return { timeClass: 'unknown', display: 'Untimed (-)', description: 'No time limit specified' };
+    }
+
+    // Correspondence / Daily formats e.g. "1/86400", "1/259200", "daily"
+    if (rawLower.includes('correspondence') || rawLower.includes('daily') || /^\d+\/\d{4,}$/.test(raw)) {
+      const isDaily = rawLower.includes('daily') || raw === '1/86400';
+      const tc: TimeClass = isDaily ? 'daily' : 'correspondence';
+      return {
+        timeClass: tc,
+        display: `${classLabel(tc)} — ${raw}`,
+        description: 'Correspondence / multi-day time control',
+      };
+    }
+
+    // FIDE/Lichess broadcast descriptive strings e.g. "120'/40m + 30'/end, 30/move from move 41"
+    if (rawLower.includes("'") && (rawLower.includes('move') || rawLower.includes('/end'))) {
+      return {
+        timeClass: 'classical',
+        display: `Classical — ${raw}`,
+        description: `Tournament time control: ${raw}`,
+      };
+    }
+
+    // Standard PGN multi-stage or single-stage: e.g. "40/7200:1800+30", "5400+30", "180+2", "60"
+    const stages = raw.split(':').map((s) => s.trim()).filter(Boolean);
+    if (stages.length > 0 && stages.every((s) => /^(?:\d+\/)?\d+(?:\+\d+)?$/.test(s))) {
+      let totalEstimated60 = 0;
+      const stageDescriptions: string[] = [];
+      const shortParts: string[] = [];
+
+      for (let i = 0; i < stages.length; i++) {
+        const m = stages[i].match(/^(?:(\d+)\/)?(\d+)(?:\+(\d+))?$/);
+        if (!m) continue;
+        const moves = m[1] ? parseInt(m[1], 10) : null;
+        const baseSec = parseInt(m[2], 10);
+        const incSec = m[3] ? parseInt(m[3], 10) : 0;
+
+        if (moves) {
+          totalEstimated60 += baseSec + incSec * moves;
+          const mins = Math.round(baseSec / 60);
+          shortParts.push(`${mins}m/${moves}${incSec ? `+${incSec}s` : ''}`);
+          stageDescriptions.push(
+            `Stage ${i + 1}: ${moves} moves in ${mins} min${incSec ? ` + ${incSec}s/move` : ''}`
+          );
+        } else {
+          const estMoves = stages.length > 1 ? 20 : 40;
+          totalEstimated60 += baseSec + incSec * estMoves;
+          const baseLabel = this.formatMinutesOrSeconds(baseSec);
+          shortParts.push(`${baseLabel}+${incSec}`);
+          stageDescriptions.push(
+            stages.length > 1
+              ? `Stage ${i + 1}: ${baseSec >= 60 ? `${Math.round(baseSec / 60)} min` : `${baseSec}s`}${incSec ? ` + ${incSec}s/move` : ''}`
+              : `${baseSec >= 60 ? `${Math.round(baseSec / 60)} min` : `${baseSec}s`}${incSec ? ` + ${incSec}s increment` : ' (no increment)'}`
+          );
+        }
+      }
+
+      let tc: TimeClass;
+      if (totalEstimated60 < 180) tc = 'bullet';
+      else if (totalEstimated60 < 600) tc = 'blitz';
+      else if (totalEstimated60 < 2400) tc = 'rapid';
+      else tc = 'classical';
+
+      return {
+        timeClass: tc,
+        display: `${classLabel(tc)} — ${shortParts.join(' + ')}`,
+        description: stages.length > 1 ? stageDescriptions.join(' • ') : stageDescriptions[0],
+      };
+    }
+
+    // Textual fallback if TimeControl itself is a word like "classical"
+    if (rawLower.includes('bullet') || rawLower.includes('hyperbullet')) return { timeClass: 'bullet', display: `Bullet — ${raw}` };
+    if (rawLower.includes('blitz')) return { timeClass: 'blitz', display: `Blitz — ${raw}` };
+    if (rawLower.includes('rapid')) return { timeClass: 'rapid', display: `Rapid — ${raw}` };
+    if (rawLower.includes('classical') || rawLower.includes('standard')) return { timeClass: 'classical', display: `Classical — ${raw}` };
+
+    return { timeClass: 'unknown', display: `Unknown (${raw})` };
+  }
+
+  /**
    * Determines time control classification from timeControl string or event name.
    */
   static parseTimeClass(timeControl?: string, eventName?: string): TimeClass {
-    const text = `${timeControl || ''} ${eventName || ''}`.toLowerCase();
-
-    if (text.includes('bullet') || text.includes('hyperbullet') || text.includes('ultra')) {
-      return 'bullet';
-    }
-    if (text.includes('blitz')) {
-      return 'blitz';
-    }
-    if (text.includes('rapid')) {
-      return 'rapid';
-    }
-    if (text.includes('classical') || text.includes('standard')) {
-      return 'classical';
-    }
-    if (text.includes('daily') || text.includes('correspondence')) {
-      return 'daily';
-    }
-
-    // Try parsing numbers e.g. "180+2", "300", "600+5"
-    if (timeControl) {
-      const match = timeControl.match(/^(\d+)(?:\+(\d+))?$/);
-      if (match) {
-        const baseSeconds = parseInt(match[1], 10);
-        const inc = match[2] ? parseInt(match[2], 10) : 0;
-        const totalEstimated = baseSeconds + inc * 40;
-
-        if (totalEstimated < 180) return 'bullet';
-        if (totalEstimated < 600) return 'blitz';
-        if (totalEstimated < 3600) return 'rapid';
-        return 'classical';
-      }
-    }
-
-    return 'blitz'; // sensible fallback
+    return this.parseTimeControlDetails(timeControl, eventName).timeClass;
   }
 
   /**
@@ -158,7 +276,22 @@ export class PgnParser {
     const timeControl = PgnParser.sanitizeHeader(headers['TimeControl']);
     const event = PgnParser.sanitizeHeader(headers['Event']);
     const site = PgnParser.sanitizeHeader(headers['Site']);
-    const timeClass = this.parseTimeClass(timeControl, event);
+    const round = PgnParser.sanitizeHeader(headers['Round']);
+    const tcDetails = this.parseTimeControlDetails(timeControl, event);
+    const timeClass = tcDetails.timeClass;
+
+    // Parse UTCDate + UTCTime or Date into epoch ms for accurate chronological sorting
+    let endTime: number | undefined;
+    const utcDate = PgnParser.sanitizeHeader(headers['UTCDate']) || date;
+    const utcTime = PgnParser.sanitizeHeader(headers['UTCTime']) || PgnParser.sanitizeHeader(headers['EndTime']);
+    if (utcDate && /^\d{4}[.-]\d{2}[.-]\d{2}$/.test(utcDate)) {
+      const isoDate = utcDate.replace(/\./g, '-');
+      const timePart = utcTime && /^\d{2}:\d{2}:\d{2}$/.test(utcTime) ? utcTime : '00:00:00';
+      const parsedMs = Date.parse(`${isoDate}T${timePart}Z`);
+      if (Number.isFinite(parsedMs)) {
+        endTime = parsedMs;
+      }
+    }
 
     // Replay moves to extract FENs and SAN/UCI
     const history = chess.history({ verbose: true });
@@ -225,8 +358,13 @@ export class PgnParser {
       date,
       event,
       site,
+      round,
       timeControl,
       timeClass,
+      timeControlDisplay: tcDetails.display,
+      timeControlDescription: tcDetails.description,
+      endTime,
+      importedAt: new Date().toISOString(),
       eco,
       openingName,
       pgn: pgnText,

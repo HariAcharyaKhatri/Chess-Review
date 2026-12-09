@@ -1,4 +1,4 @@
-import { GameMetadata } from '../types/chess';
+import { GameMetadata, TimeClass } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
 
 export interface ChessComProfile {
@@ -7,6 +7,15 @@ export interface ChessComProfile {
   avatar?: string;
   url: string;
   status: string;
+}
+
+export interface PlatformImportResult {
+  games: GameMetadata[];
+  retrievedCount: number;
+  failedCount: number;
+  unsupportedCount: number;
+  archiveErrors: string[];
+  gameErrors: { index: number; reason: string; preview: string }[];
 }
 
 export class ChessComImporter {
@@ -42,27 +51,33 @@ export class ChessComImporter {
   }
 
   /**
-   * Fetches public games archives for a player and extracts games.
-   * @param username Chess.com username
-   * @param maxMonths Number of recent months to inspect (default 6)
-   * @param maxGames Maximum number of games to retrieve
+   * Fetches public games from Chess.com archives in reverse chronological order
+   * until `maxGames` eligible games are collected or archives are exhausted.
    */
-  static async fetchGames(
+  static async fetchGamesDetailed(
     username: string,
-    maxMonths: number = 6,
-    maxGames: number = 50
-  ): Promise<GameMetadata[]> {
+    maxGames: number = 50,
+    maxMonths?: number
+  ): Promise<PlatformImportResult> {
     const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
     if (!cleanUsername) {
       throw new Error('A valid Chess.com username is required.');
     }
-    const archivesRes = await fetch(`${this.BASE_URL}/player/${encodeURIComponent(cleanUsername)}/games/archives`);
+
+    let archivesRes: Response;
+    try {
+      archivesRes = await fetch(`${this.BASE_URL}/player/${encodeURIComponent(cleanUsername)}/games/archives`);
+    } catch (err: any) {
+      throw new Error(
+        `Network error connecting to Chess.com (${err?.message || 'fetch failed'}). You can also import games directly using PGN upload.`
+      );
+    }
 
     if (archivesRes.status === 404) {
       throw new Error(`Player "${cleanUsername}" does not exist on Chess.com.`);
     }
     if (archivesRes.status === 429) {
-      throw new Error('Rate limit exceeded. Please wait a moment before fetching again.');
+      throw new Error('Rate limit exceeded on Chess.com. Please wait a moment before fetching again.');
     }
     if (!archivesRes.ok) {
       throw new Error(`Failed to fetch game archives (HTTP ${archivesRes.status}).`);
@@ -70,57 +85,142 @@ export class ChessComImporter {
 
     const { archives } = (await archivesRes.json()) as { archives: string[] };
     if (!archives || archives.length === 0) {
-      return [];
+      return {
+        games: [],
+        retrievedCount: 0,
+        failedCount: 0,
+        unsupportedCount: 0,
+        archiveErrors: [],
+        gameErrors: [],
+      };
     }
 
-    // Inspect archives in reverse chronological order (newest months first)
-    const recentArchives = archives.slice(-maxMonths).reverse();
+    const recentArchives =
+      maxMonths && maxMonths > 0
+        ? archives.slice(-maxMonths).reverse()
+        : [...archives].reverse();
+
     const allGames: GameMetadata[] = [];
     const seenIds = new Set<string>();
+    const archiveErrors: string[] = [];
+    const gameErrors: { index: number; reason: string; preview: string }[] = [];
+    let retrievedCount = 0;
+    let unsupportedCount = 0;
 
     for (const archiveUrl of recentArchives) {
       if (allGames.length >= maxGames) break;
 
       try {
         const monthRes = await fetch(archiveUrl);
-        if (!monthRes.ok) continue;
+        if (monthRes.status === 429) {
+          archiveErrors.push(`Rate limited while fetching archive ${archiveUrl}`);
+          break;
+        }
+        if (!monthRes.ok) {
+          archiveErrors.push(`Archive ${archiveUrl} returned HTTP ${monthRes.status}`);
+          continue;
+        }
 
         const data = await monthRes.json();
-        const gamesList = data.games || [];
+        const gamesList: any[] = Array.isArray(data.games) ? data.games : [];
 
-        // Reverse to get newest games in the month first
-        for (let i = gamesList.length - 1; i >= 0; i--) {
+        // Sort within archive newest-first by end_time
+        const sortedMonth = [...gamesList].sort((a, b) => (b.end_time || 0) - (a.end_time || 0));
+
+        for (const g of sortedMonth) {
           if (allGames.length >= maxGames) break;
-          const g = gamesList[i];
+          retrievedCount++;
 
-          // Chess.com standard game object contains pgn, white, black, time_control, url
-          if (!g.pgn) continue;
+          if (g.rules && g.rules !== 'chess') {
+            unsupportedCount++;
+            gameErrors.push({
+              index: retrievedCount,
+              reason: `Unsupported Chess.com variant "${g.rules}"`,
+              preview: g.url || `${g.white?.username || '?'} vs ${g.black?.username || '?'}`,
+            });
+            continue;
+          }
 
-          const gameId = g.url ? g.url.split('/').pop() || g.uuid : `chesscom_${Date.now()}_${Math.random()}`;
+          if (!g.pgn) {
+            gameErrors.push({
+              index: retrievedCount,
+              reason: 'Missing PGN payload in Chess.com response',
+              preview: g.url || `${g.white?.username || '?'} vs ${g.black?.username || '?'}`,
+            });
+            continue;
+          }
+
+          const rawId = g.url ? g.url.split('/').pop() || g.uuid : g.uuid || `${g.end_time || Date.now()}`;
+          const gameId = `chesscom_${rawId}`;
           if (seenIds.has(gameId)) continue;
           seenIds.add(gameId);
 
           try {
-            const parsed = PgnParser.parseGame(g.pgn, `chesscom_${gameId}`);
+            const parsed = PgnParser.parseGame(g.pgn, gameId);
             parsed.metadata.platform = 'chesscom';
+            parsed.metadata.sourceGameId = String(rawId);
             parsed.metadata.url = g.url;
+            if (typeof g.end_time === 'number' && Number.isFinite(g.end_time)) {
+              parsed.metadata.endTime = g.end_time * 1000;
+            }
+
+            const tcDetails = PgnParser.parseTimeControlDetails(
+              g.time_control || parsed.metadata.timeControl,
+              parsed.metadata.event
+            );
             if (g.time_class) {
-              parsed.metadata.timeClass = g.time_class.toLowerCase();
+              const apiTc = g.time_class.toLowerCase() as TimeClass;
+              parsed.metadata.timeClass = apiTc;
+              const tcSuffix = g.time_control ? ` — ${tcDetails.display.replace(/^[^—]+—\s*/, '')}` : '';
+              parsed.metadata.timeControlDisplay = `${apiTc.charAt(0).toUpperCase() + apiTc.slice(1)}${tcSuffix}`;
+            } else {
+              parsed.metadata.timeClass = tcDetails.timeClass;
+              parsed.metadata.timeControlDisplay = tcDetails.display;
+            }
+            if (!parsed.metadata.timeControl && g.time_control) {
+              parsed.metadata.timeControl = g.time_control;
             }
 
             allGames.push(parsed.metadata);
-          } catch {
-            // If individual game PGN has an issue, continue to next
+          } catch (err: any) {
+            gameErrors.push({
+              index: retrievedCount,
+              reason: err?.message || 'Failed to parse Chess.com PGN',
+              preview: g.url || `Game #${retrievedCount}`,
+            });
           }
         }
-      } catch (err) {
-        console.warn('Error fetching month archive:', err);
+      } catch (err: any) {
+        archiveErrors.push(`Failed to fetch ${archiveUrl}: ${err?.message || err}`);
       }
     }
 
-    // Sort descending by date
-    allGames.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    // Sort strictly newest-first by endTime (falling back to date)
+    allGames.sort((a, b) => {
+      const ta = a.endTime ?? (Date.parse(a.date.replace(/\./g, '-')) || 0);
+      const tb = b.endTime ?? (Date.parse(b.date.replace(/\./g, '-')) || 0);
+      return tb - ta;
+    });
 
-    return allGames;
+    return {
+      games: allGames.slice(0, maxGames),
+      retrievedCount,
+      failedCount: gameErrors.length,
+      unsupportedCount,
+      archiveErrors,
+      gameErrors,
+    };
+  }
+
+  /**
+   * Backward-compatible wrapper returning only the parsed games array.
+   */
+  static async fetchGames(
+    username: string,
+    maxMonths?: number,
+    maxGames: number = 50
+  ): Promise<GameMetadata[]> {
+    const res = await this.fetchGamesDetailed(username, maxGames, maxMonths);
+    return res.games;
   }
 }

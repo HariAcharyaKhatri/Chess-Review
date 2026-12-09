@@ -26,18 +26,63 @@ export const GameTable: React.FC<GameTableProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTimeClass, setFilterTimeClass] = useState<string>('all');
+  const [filterPlatform, setFilterPlatform] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'white_acc' | 'black_acc' | 'imported'>('newest');
 
-  const filteredGames = games.filter((g) => {
-    const matchesSearch =
-      g.white.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      g.black.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (g.openingName && g.openingName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (g.eco && g.eco.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredGames = games
+    .filter((g) => {
+      const q = searchTerm.toLowerCase();
+      const matchesSearch =
+        !q ||
+        g.white.toLowerCase().includes(q) ||
+        g.black.toLowerCase().includes(q) ||
+        (g.openingName && g.openingName.toLowerCase().includes(q)) ||
+        (g.eco && g.eco.toLowerCase().includes(q)) ||
+        (g.event && g.event.toLowerCase().includes(q));
 
-    const matchesTc = filterTimeClass === 'all' || g.timeClass === filterTimeClass;
+      const matchesTc = filterTimeClass === 'all' || g.timeClass === filterTimeClass;
+      const matchesPlatform = filterPlatform === 'all' || g.platform === filterPlatform;
 
-    return matchesSearch && matchesTc;
-  });
+      const res = resultsMap.get(g.id);
+      const isOngoing = g.result === '*';
+      const isLegacy = res ? isLegacyOrOutdatedAnalysis(res) : false;
+
+      let matchesStatus = true;
+      if (filterStatus === 'completed') matchesStatus = !isOngoing;
+      else if (filterStatus === 'ongoing') matchesStatus = isOngoing;
+      else if (filterStatus === 'analysed') matchesStatus = !!res;
+      else if (filterStatus === 'unanalysed') matchesStatus = !res;
+      else if (filterStatus === 'legacy') matchesStatus = isLegacy;
+      else if (filterStatus === 'modern') matchesStatus = !!res && !isLegacy;
+
+      return matchesSearch && matchesTc && matchesPlatform && matchesStatus;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'newest') {
+        const ta = a.endTime || new Date(a.date).getTime() || 0;
+        const tb = b.endTime || new Date(b.date).getTime() || 0;
+        return tb - ta;
+      }
+      if (sortBy === 'oldest') {
+        const ta = a.endTime || new Date(a.date).getTime() || 0;
+        const tb = b.endTime || new Date(b.date).getTime() || 0;
+        return ta - tb;
+      }
+      if (sortBy === 'white_acc') {
+        const ra = resultsMap.get(a.id)?.whiteAccuracy ?? -1;
+        const rb = resultsMap.get(b.id)?.whiteAccuracy ?? -1;
+        return rb - ra;
+      }
+      if (sortBy === 'black_acc') {
+        const ra = resultsMap.get(a.id)?.blackAccuracy ?? -1;
+        const rb = resultsMap.get(b.id)?.blackAccuracy ?? -1;
+        return rb - ra;
+      }
+      const ia = a.importedAt ? new Date(a.importedAt).getTime() : 0;
+      const ib = b.importedAt ? new Date(b.importedAt).getTime() : 0;
+      return ib - ia;
+    });
 
   return (
     <div className={`bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg ${className}`}>
@@ -56,6 +101,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <select
             value={filterTimeClass}
             onChange={(e) => setFilterTimeClass(e.target.value)}
+            aria-label="Filter by time control"
             className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-300 focus:outline-none focus:border-emerald-500"
           >
             <option value="all">All Time Controls</option>
@@ -63,6 +109,48 @@ export const GameTable: React.FC<GameTableProps> = ({
             <option value="blitz">Blitz</option>
             <option value="rapid">Rapid</option>
             <option value="classical">Classical</option>
+            <option value="correspondence">Correspondence</option>
+            <option value="unknown">Unknown / Untimed</option>
+          </select>
+
+          <select
+            value={filterPlatform}
+            onChange={(e) => setFilterPlatform(e.target.value)}
+            aria-label="Filter by platform"
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-300 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="all">All Platforms</option>
+            <option value="chesscom">Chess.com</option>
+            <option value="lichess">Lichess</option>
+            <option value="pgn">PGN / Manual</option>
+          </select>
+
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            aria-label="Filter by status"
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-300 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="all">All Statuses</option>
+            <option value="completed">Completed</option>
+            <option value="ongoing">Ongoing (*)</option>
+            <option value="analysed">Analysed</option>
+            <option value="unanalysed">Unanalysed</option>
+            <option value="modern">Modern SF19</option>
+            <option value="legacy">Legacy SF10</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as any)}
+            aria-label="Sort games"
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-300 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="newest">Newest First</option>
+            <option value="oldest">Oldest First</option>
+            <option value="white_acc">White Accuracy</option>
+            <option value="black_acc">Black Accuracy</option>
+            <option value="imported">Import Date</option>
           </select>
         </div>
 
@@ -90,7 +178,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <option value="oldest_100">Oldest 100 Games</option>
             <option value="compare_25">Oldest 25 vs Recent 25</option>
             <option value="compare_50">Oldest 50 vs Recent 50</option>
-            <option value="all">Select All Available</option>
+            <option value="all">Select All (Library: {games.length})</option>
             <option value="clear">Clear Selection</option>
           </select>
 
@@ -207,9 +295,12 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                     {/* Time Class */}
                     <td className="p-3">
-                      <span className="inline-flex items-center gap-1 text-xs text-slate-400 capitalize">
-                        <Clock className="h-3.5 w-3.5" />
-                        {game.timeClass}
+                      <span
+                        className="inline-flex items-center gap-1 text-xs text-slate-400"
+                        title={game.timeControlDescription || game.timeControl || game.timeClass}
+                      >
+                        <Clock className="h-3.5 w-3.5 shrink-0" />
+                        <span>{game.timeControlDisplay || game.timeClass}</span>
                       </span>
                     </td>
 

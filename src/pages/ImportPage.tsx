@@ -45,11 +45,17 @@ export const ImportPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [importReport, setImportReport] = useState<{
+    requested?: number;
+    retrieved?: number;
     detected: number;
     imported: number;
     duplicates: number;
+    unsupported?: number;
+    archiveErrors?: string[];
     errors: { index: number; reason: string; preview: string }[];
   } | null>(null);
+  const [retrievedGames, setRetrievedGames] = useState<GameMetadata[]>([]);
+  const [newlyImportedIds, setNewlyImportedIds] = useState<string[]>([]);
   const [importedGames, setImportedGames] = useState<GameMetadata[]>([]);
   const [previewGame, setPreviewGame] = useState<GameMetadata | null>(null);
 
@@ -94,31 +100,54 @@ export const ImportPage: React.FC = () => {
     try {
       let fetched: GameMetadata[] = [];
       let totalDetected = 0;
+      let requestedCount = gameLimit;
+      let retrievedCount = 0;
+      let unsupportedCount = 0;
+      let archiveErrors: string[] = [];
       let parseErrors: { index: number; reason: string; preview: string }[] = [];
 
       if (platform === 'chesscom') {
         if (!username.trim()) throw new Error('Please enter a Chess.com username');
-        fetched = await ChessComImporter.fetchGames(username, 3, gameLimit);
-        totalDetected = fetched.length;
-        if (fetched.length === 0) throw new Error(`No games found for Chess.com user "${username}".`);
+        const res = await ChessComImporter.fetchGamesDetailed(username, gameLimit);
+        fetched = res.games;
+        retrievedCount = res.retrievedCount;
+        totalDetected = res.games.length;
+        unsupportedCount = res.unsupportedCount;
+        archiveErrors = res.archiveErrors;
+        parseErrors = res.gameErrors;
+        if (fetched.length === 0 && archiveErrors.length === 0) {
+          throw new Error(`No standard chess games found for Chess.com user "${username}".`);
+        }
       } else if (platform === 'lichess') {
         if (!username.trim()) throw new Error('Please enter a Lichess username');
-        fetched = await LichessImporter.fetchGames(username, gameLimit);
-        totalDetected = fetched.length;
-        if (fetched.length === 0) throw new Error(`No games found for Lichess user "${username}".`);
+        const res = await LichessImporter.fetchGamesDetailed(username, gameLimit);
+        fetched = res.games;
+        retrievedCount = res.retrievedCount;
+        totalDetected = res.games.length;
+        unsupportedCount = res.unsupportedCount;
+        parseErrors = res.gameErrors;
+        if (fetched.length === 0) {
+          throw new Error(`No standard chess games found for Lichess user "${username}".`);
+        }
       } else if (platform === 'fen') {
         if (!fenInput.trim()) throw new Error('Please enter a valid FEN position');
         const meta = PgnParser.fromFen(fenInput);
         fetched = [meta];
+        requestedCount = 1;
+        retrievedCount = 1;
         totalDetected = 1;
       } else {
         if (!pgnInput.trim()) throw new Error('Please paste or upload valid PGN text');
         const detailed = PgnParser.parseMultiPgnDetailed(pgnInput);
         totalDetected = detailed.totalDetected;
+        requestedCount = totalDetected;
+        retrievedCount = detailed.validGames.length;
         parseErrors = detailed.errors;
         if (detailed.validGames.length === 0) {
           if (parseErrors.length > 0) {
             setImportReport({
+              requested: totalDetected,
+              retrieved: 0,
               detected: totalDetected,
               imported: 0,
               duplicates: 0,
@@ -132,17 +161,21 @@ export const ImportPage: React.FC = () => {
         fetched = detailed.validGames.map((p) => p.metadata);
       }
 
-      const { savedCount, skippedDuplicates } = await storageService.saveGamesIdempotent(fetched);
+      const { savedCount, skippedDuplicates, savedGames } = await storageService.saveGamesIdempotent(fetched);
       await loadGames();
+      setRetrievedGames(fetched);
+      setNewlyImportedIds(savedGames.map((g) => g.id));
 
-      if (totalDetected > 1 || parseErrors.length > 0 || skippedDuplicates > 0) {
-        setImportReport({
-          detected: totalDetected,
-          imported: savedCount,
-          duplicates: skippedDuplicates,
-          errors: parseErrors,
-        });
-      }
+      setImportReport({
+        requested: requestedCount,
+        retrieved: retrievedCount,
+        detected: totalDetected,
+        imported: savedCount,
+        duplicates: skippedDuplicates,
+        unsupported: unsupportedCount,
+        archiveErrors,
+        errors: parseErrors,
+      });
 
       if (fetched.length === 1 && parseErrors.length === 0) {
         setPreviewGame(fetched[0]);
@@ -155,9 +188,9 @@ export const ImportPage: React.FC = () => {
         );
       } else {
         setSuccessMessage(
-          `Processed ${totalDetected} game(s): ${savedCount} imported, ${skippedDuplicates} duplicate(s) skipped${
-            parseErrors.length > 0 ? `, ${parseErrors.length} invalid` : ''
-          }.`
+          `Retrieved ${retrievedCount} game(s): ${savedCount} newly imported, ${skippedDuplicates} already saved${
+            parseErrors.length > 0 ? `, ${parseErrors.length} failed` : ''
+          }${unsupportedCount > 0 ? `, ${unsupportedCount} unsupported` : ''}.`
         );
       }
     } catch (err: any) {
@@ -384,25 +417,42 @@ export const ImportPage: React.FC = () => {
               )}
 
               {importReport && (
-                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
-                  <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2" data-testid="import-report-summary">
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center font-mono">
                     <div className="p-1.5 rounded bg-slate-900">
-                      <span className="text-[10px] text-slate-400 block">Detected</span>
-                      <strong className="text-white">{importReport.detected}</strong>
+                      <span className="text-[10px] text-slate-400 block">Requested</span>
+                      <strong className="text-white">{importReport.requested ?? importReport.detected}</strong>
                     </div>
                     <div className="p-1.5 rounded bg-slate-900">
-                      <span className="text-[10px] text-emerald-400 block">Imported</span>
+                      <span className="text-[10px] text-sky-400 block">Retrieved</span>
+                      <strong className="text-sky-300">{importReport.retrieved ?? importReport.detected}</strong>
+                    </div>
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-emerald-400 block">Newly Imported</span>
                       <strong className="text-emerald-300">{importReport.imported}</strong>
                     </div>
                     <div className="p-1.5 rounded bg-slate-900">
-                      <span className="text-[10px] text-amber-400 block">Skipped</span>
+                      <span className="text-[10px] text-amber-400 block">Already Saved</span>
                       <strong className="text-amber-300">{importReport.duplicates}</strong>
                     </div>
                     <div className="p-1.5 rounded bg-slate-900">
-                      <span className="text-[10px] text-rose-400 block">Invalid</span>
+                      <span className="text-[10px] text-slate-400 block">Unsupported</span>
+                      <strong className="text-slate-300">{importReport.unsupported ?? 0}</strong>
+                    </div>
+                    <div className="p-1.5 rounded bg-slate-900">
+                      <span className="text-[10px] text-rose-400 block">Failed</span>
                       <strong className="text-rose-300">{importReport.errors.length}</strong>
                     </div>
                   </div>
+                  {importReport.archiveErrors && importReport.archiveErrors.length > 0 && (
+                    <div className="space-y-1 max-h-20 overflow-y-auto pt-1 border-t border-slate-800">
+                      {importReport.archiveErrors.map((msg, i) => (
+                        <div key={i} className="text-[11px] text-amber-300">
+                          <strong>Archive warning:</strong> {msg}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {importReport.errors.length > 0 && (
                     <div className="space-y-1 max-h-28 overflow-y-auto pt-1 border-t border-slate-800">
                       {importReport.errors.map((errItem) => (
@@ -413,6 +463,55 @@ export const ImportPage: React.FC = () => {
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+
+              {retrievedGames.length > 1 && (
+                <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs space-y-2.5" data-testid="retrieved-games-panel">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-semibold text-slate-200">
+                      Retrieved Games ({retrievedGames.length})
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/analyse?gameIds=${retrievedGames.map((g) => g.id).join(',')}`)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] transition-colors"
+                      >
+                        Analyse All Retrieved
+                      </button>
+                      {newlyImportedIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/analyse?gameIds=${newlyImportedIds.join(',')}`)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-[11px] transition-colors"
+                        >
+                          Analyse Newly Imported ({newlyImportedIds.length})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-800/80">
+                    {retrievedGames.map((g) => (
+                      <div key={g.id} className="py-1.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0 truncate">
+                          <span className="text-slate-200 font-medium">{g.white}</span>
+                          <span className="text-slate-500 mx-1">vs</span>
+                          <span className="text-slate-200 font-medium">{g.black}</span>
+                          <span className="text-slate-400 ml-2 text-[10px]">
+                            {g.timeControlDisplay || g.timeClass} · {g.date}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/review/${g.id}`)}
+                          className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                        >
+                          Open
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </form>

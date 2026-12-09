@@ -1,5 +1,6 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { GameMetadata, GameAnalysisResult, EngineSettings, PlayerStats, AnalysisSession, BenchmarkResult } from '../types/chess';
+import { PgnParser } from '../chess/pgnParser';
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -211,6 +212,172 @@ class StorageService {
     };
     await this.saveGame(merged);
     return merged;
+  }
+
+  /**
+   * Finds possible duplicate games without automatically deleting or merging ambiguous records.
+   * Groups by sourceGameId, normalized URL, or (white, black, date, canonical move prefix).
+   */
+  findPossibleDuplicates(games: GameMetadata[]): Array<{
+    key: string;
+    reason: string;
+    games: GameMetadata[];
+  }> {
+    const groups = new Map<string, { reason: string; games: GameMetadata[] }>();
+    const normalize = (s?: string) => (s || '').trim().toLowerCase();
+
+    for (const g of games) {
+      let key = '';
+      let reason = '';
+      if (g.sourceGameId) {
+        key = `src:${g.platform}:${g.sourceGameId}`;
+        reason = 'Matching platform game ID';
+      } else if (g.url && g.url.trim()) {
+        key = `url:${normalize(g.url)}`;
+        reason = 'Matching game URL';
+      } else {
+        const movesPrefix = (g.pgn || '')
+          .replace(/\[[^\]]*\]/g, ' ')
+          .replace(/\{[^}]*\}/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80);
+        key = `sig:${normalize(g.white)}|${normalize(g.black)}|${normalize(g.date)}|${movesPrefix}`;
+        reason = 'Matching players, date, and opening moves';
+      }
+
+      const existing = groups.get(key);
+      if (existing) {
+        existing.games.push(g);
+      } else {
+        groups.set(key, { reason, games: [g] });
+      }
+    }
+
+    return Array.from(groups.entries())
+      .filter(([, v]) => v.games.length > 1)
+      .map(([key, v]) => ({ key, reason: v.reason, games: v.games }));
+  }
+
+  /**
+   * Safely merges a verified duplicate game into the primary record, preserving analysis results.
+   */
+  async mergeDuplicateGames(primaryId: string, duplicateId: string): Promise<void> {
+    if (primaryId === duplicateId) return;
+    const primary = await this.getGame(primaryId);
+    const duplicate = await this.getGame(duplicateId);
+    if (!primary || !duplicate) return;
+
+    const primaryAnalysis = await this.getAnalysisResult(primaryId);
+    const duplicateAnalysis = await this.getAnalysisResult(duplicateId);
+
+    // Prefer completed result and richer metadata
+    const mergedGame: GameMetadata = {
+      ...duplicate,
+      ...primary,
+      id: primary.id,
+      result: primary.result !== '*' ? primary.result : duplicate.result,
+      timeControlDisplay: primary.timeControlDisplay || duplicate.timeControlDisplay,
+      timeControlDescription: primary.timeControlDescription || duplicate.timeControlDescription,
+      endTime: primary.endTime || duplicate.endTime,
+      sourceGameId: primary.sourceGameId || duplicate.sourceGameId,
+      round: primary.round || duplicate.round,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.saveGame(mergedGame);
+
+    if (!primaryAnalysis && duplicateAnalysis) {
+      await this.saveAnalysisResult({ ...duplicateAnalysis, gameId: primaryId });
+    } else if (primaryAnalysis && duplicateAnalysis && !primaryAnalysis.previousAnalysis) {
+      const { previousAnalysis: _ignored, ...dupFlat } = duplicateAnalysis;
+      await this.saveAnalysisResult({ ...primaryAnalysis, previousAnalysis: dupFlat });
+    }
+
+    await this.deleteGame(duplicateId);
+  }
+
+  /**
+   * Previews safe metadata repairs for existing library games by re-parsing their stored PGNs.
+   */
+  async previewLibraryMetadataRepair(): Promise<Array<{
+    gameId: string;
+    white: string;
+    black: string;
+    changes: Array<{ field: string; before: string; after: string }>;
+  }>> {
+    const games = await this.getAllGames();
+    const previews: Array<{
+      gameId: string;
+      white: string;
+      black: string;
+      changes: Array<{ field: string; before: string; after: string }>;
+    }> = [];
+
+    for (const g of games) {
+      if (!g.pgn) continue;
+      const parsedGame = PgnParser.parseGame(g.pgn, g.platform);
+      if (!parsedGame) continue;
+      const parsed = parsedGame.metadata;
+      const changes: Array<{ field: string; before: string; after: string }> = [];
+
+      if (parsed.timeClass !== g.timeClass) {
+        changes.push({ field: 'timeClass', before: g.timeClass, after: parsed.timeClass });
+      }
+      if (parsed.timeControlDisplay && parsed.timeControlDisplay !== g.timeControlDisplay) {
+        changes.push({
+          field: 'timeControlDisplay',
+          before: g.timeControlDisplay || '—',
+          after: parsed.timeControlDisplay,
+        });
+      }
+      if (parsed.round && parsed.round !== g.round) {
+        changes.push({ field: 'round', before: g.round || '—', after: parsed.round });
+      }
+      if (parsed.endTime && !g.endTime) {
+        changes.push({ field: 'endTime', before: '—', after: new Date(parsed.endTime).toISOString() });
+      }
+
+      if (changes.length > 0) {
+        previews.push({ gameId: g.id, white: g.white, black: g.black, changes });
+      }
+    }
+    return previews;
+  }
+
+  /**
+   * Applies metadata repairs to stored games while preserving all existing analysis results.
+   */
+  async applyLibraryMetadataRepair(): Promise<{ repairedCount: number }> {
+    const games = await this.getAllGames();
+    let repairedCount = 0;
+
+    for (const g of games) {
+      if (!g.pgn) continue;
+      const parsedGame = PgnParser.parseGame(g.pgn, g.platform);
+      if (!parsedGame) continue;
+      const parsed = parsedGame.metadata;
+
+      const needsUpdate =
+        parsed.timeClass !== g.timeClass ||
+        (parsed.timeControlDisplay && parsed.timeControlDisplay !== g.timeControlDisplay) ||
+        (parsed.round && parsed.round !== g.round) ||
+        (parsed.endTime && !g.endTime);
+
+      if (needsUpdate) {
+        await this.saveGame({
+          ...g,
+          timeClass: parsed.timeClass,
+          timeControl: parsed.timeControl || g.timeControl,
+          timeControlDisplay: parsed.timeControlDisplay || g.timeControlDisplay,
+          timeControlDescription: parsed.timeControlDescription || g.timeControlDescription,
+          round: parsed.round || g.round,
+          endTime: g.endTime || parsed.endTime,
+          updatedAt: new Date().toISOString(),
+        });
+        repairedCount++;
+      }
+    }
+    return { repairedCount };
   }
 
   async getAnalysisResult(gameId: string): Promise<GameAnalysisResult | undefined> {

@@ -1,6 +1,13 @@
 export type ChessPlatform = 'chesscom' | 'lichess' | 'pgn_upload' | 'manual';
 
-export type TimeClass = 'bullet' | 'blitz' | 'rapid' | 'classical' | 'daily' | 'unknown';
+export type TimeClass =
+  | 'bullet'
+  | 'blitz'
+  | 'rapid'
+  | 'classical'
+  | 'daily'
+  | 'correspondence'
+  | 'unknown';
 
 export type GameResult = '1-0' | '0-1' | '1/2-1/2' | '*';
 
@@ -18,6 +25,12 @@ export interface GameMetadata {
   site?: string;
   timeControl?: string;
   timeClass: TimeClass;
+  timeControlDisplay?: string;
+  timeControlDescription?: string;
+  round?: string;
+  endTime?: number;
+  importedAt?: string;
+  sourceGameId?: string;
   eco?: string;
   openingName?: string;
   pgn: string;

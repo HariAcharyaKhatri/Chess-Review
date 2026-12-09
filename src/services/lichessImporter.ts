@@ -1,5 +1,6 @@
 import { GameMetadata, TimeClass } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
+import { PlatformImportResult } from './chessComImporter';
 
 export interface LichessUser {
   id: string;
@@ -33,27 +34,34 @@ export class LichessImporter {
   }
 
   /**
-   * Fetches public games from Lichess.
+   * Fetches public games from Lichess with detailed NDJSON validation and error reporting.
    */
-  static async fetchGames(
+  static async fetchGamesDetailed(
     username: string,
     maxGames: number = 50,
-    perfType?: string // e.g. blitz, rapid, bullet
-  ): Promise<GameMetadata[]> {
+    perfType?: string
+  ): Promise<PlatformImportResult> {
     const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
     if (!cleanUsername) {
       throw new Error('A valid Lichess username is required.');
     }
     let url = `${this.BASE_URL}/games/user/${encodeURIComponent(cleanUsername)}?max=${maxGames}&pgnInJson=true&clocks=true&opening=true`;
     if (perfType) {
-      url += `&perfType=${perfType}`;
+      url += `&perfType=${encodeURIComponent(perfType)}`;
     }
 
-    const res = await fetch(url, {
-      headers: {
-        Accept: 'application/x-ndjson',
-      },
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: {
+          Accept: 'application/x-ndjson',
+        },
+      });
+    } catch (err: any) {
+      throw new Error(
+        `Network error connecting to Lichess (${err?.message || 'fetch failed'}). You can also import games directly using PGN upload.`
+      );
+    }
 
     if (res.status === 404) {
       throw new Error(`Lichess user "${cleanUsername}" does not exist.`);
@@ -68,30 +76,87 @@ export class LichessImporter {
     const text = await res.text();
     const lines = text.split('\n').filter((line) => line.trim().length > 0);
     const games: GameMetadata[] = [];
+    const gameErrors: { index: number; reason: string; preview: string }[] = [];
+    let unsupportedCount = 0;
 
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       try {
         const item = JSON.parse(line);
-        if (item.pgn) {
-          const parsed = PgnParser.parseGame(item.pgn, `lichess_${item.id}`);
-          parsed.metadata.platform = 'lichess';
-          parsed.metadata.url = `https://lichess.org/${item.id}`;
-          if (item.speed) {
-            parsed.metadata.timeClass = item.speed as TimeClass;
-          }
-          if (item.opening?.name) {
-            parsed.metadata.openingName = item.opening.name;
-          }
-          if (item.opening?.eco) {
-            parsed.metadata.eco = item.opening.eco;
-          }
-          games.push(parsed.metadata);
+        if (item.variant && item.variant !== 'standard') {
+          unsupportedCount++;
+          gameErrors.push({
+            index: i + 1,
+            reason: `Unsupported Lichess variant "${item.variant}"`,
+            preview: `https://lichess.org/${item.id || ''}`,
+          });
+          continue;
         }
-      } catch (err) {
-        // Continue on single malformed item
+        if (!item.pgn) {
+          gameErrors.push({
+            index: i + 1,
+            reason: 'Missing PGN field in Lichess NDJSON record',
+            preview: `https://lichess.org/${item.id || ''}`,
+          });
+          continue;
+        }
+
+        const parsed = PgnParser.parseGame(item.pgn, `lichess_${item.id}`);
+        parsed.metadata.platform = 'lichess';
+        parsed.metadata.sourceGameId = item.id;
+        parsed.metadata.url = `https://lichess.org/${item.id}`;
+        if (typeof item.lastMoveAt === 'number' || typeof item.createdAt === 'number') {
+          parsed.metadata.endTime = item.lastMoveAt || item.createdAt;
+        }
+        if (item.speed) {
+          const speedTc = (item.speed === 'ultraBullet' ? 'bullet' : item.speed) as TimeClass;
+          parsed.metadata.timeClass = speedTc;
+          if (item.clock && typeof item.clock.initial === 'number') {
+            const tcStr = `${item.clock.initial}+${item.clock.increment || 0}`;
+            parsed.metadata.timeControl = tcStr;
+            const tcDetails = PgnParser.parseTimeControlDetails(tcStr);
+            parsed.metadata.timeControlDisplay = `${speedTc.charAt(0).toUpperCase() + speedTc.slice(1)} — ${tcDetails.display.replace(/^[^—]+—\s*/, '')}`;
+          } else {
+            parsed.metadata.timeControlDisplay = speedTc.charAt(0).toUpperCase() + speedTc.slice(1);
+          }
+        }
+        if (item.opening?.name) {
+          parsed.metadata.openingName = item.opening.name;
+        }
+        if (item.opening?.eco) {
+          parsed.metadata.eco = item.opening.eco;
+        }
+        games.push(parsed.metadata);
+      } catch (err: any) {
+        gameErrors.push({
+          index: i + 1,
+          reason: err?.message || 'Malformed Lichess NDJSON record',
+          preview: line.slice(0, 60),
+        });
       }
     }
 
-    return games;
+    games.sort((a, b) => (b.endTime || 0) - (a.endTime || 0));
+
+    return {
+      games,
+      retrievedCount: lines.length,
+      failedCount: gameErrors.length,
+      unsupportedCount,
+      archiveErrors: [],
+      gameErrors,
+    };
+  }
+
+  /**
+   * Backward-compatible wrapper returning only the parsed games array.
+   */
+  static async fetchGames(
+    username: string,
+    maxGames: number = 50,
+    perfType?: string
+  ): Promise<GameMetadata[]> {
+    const res = await this.fetchGamesDetailed(username, maxGames, perfType);
+    return res.games;
   }
 }
