@@ -135,3 +135,32 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
   - **Chess.com (`hariacharyakhatri`, Last 10 Games):** `Requested: 10`, `Retrieved: 10`, `Newly Imported: 0`, `Already Saved: 10`, `Unsupported: 0`, `Failed: 0`. Top 3 retrieved games (`Tarek-lotfy vs HariAcharyaKhatri`, `Migalart vs HariAcharyaKhatri`, `33pavol vs HariAcharyaKhatri`) sorted newest-first with `Bullet — 2+1` and `2026.12.08`.
   - **Classical PGN (`TimeControl "40/5400+30:1800+30"`):** Classified under **Classical** in Stats (`1 Games`, not `Blitz`).
   - **Console Errors:** 0 console errors observed.
+
+---
+
+## 11. Phase 4.1: Critical Import-to-Analysis Workflow Fix (`eff6186`)
+
+### Confirmed Root Causes & Fixes
+1. **Incorrect Navigation Routes (`src/utils/routes.ts`, `src/pages/ImportPage.tsx`):**
+   - `ImportPage` previously navigated to `/analyse?gameIds=...` instead of `/analysis` and `/review/${g.id}` instead of `/review?gameId=...`.
+   - Added centralized typed route builders (`buildAnalysisRoute`, `buildReviewRoute`, `buildReportRoute`, `parseGameIdsParam`) with proper URL encoding and updated all `ImportPage` navigation targets.
+2. **Import-to-Batch Queue Selection Transfer (`src/pages/AnalysisPage.tsx`):**
+   - `AnalysisPage` previously ignored `?gameIds=` and unconditionally reset `selectedIds` to an empty `Set`.
+   - Updated `loadInitialData()` to resolve incoming `gameIds` against IndexedDB records, preselect exact matching games, report any missing IDs, preserve selection across `DeviceMonitor` async initialization, and persist `chess_review_last_retrieved_ids` in `sessionStorage` for the **Latest Import (N)** group. Normal navigation without `?gameIds=` still starts with an empty selection.
+3. **Individual Analyse / Reanalyse / Review / Open Lifecycle (`src/pages/ImportPage.tsx`, `src/pages/ReviewPage.tsx`):**
+   - Separated **Open** (opens board without auto-analysis), **Review** (opens cached analysis), **Analyse** (starts Stockfish analysis for unanalysed games via `autoReview=1`), and **Reanalyse** (triggers fresh analysis via `autoReview=1&forceReanalyse=1` while preserving `previousAnalysis`).
+   - Removed the `setSearchParams` + `setTimeout(..., 50)` race condition in `ReviewPage.tsx` so auto-analysis starts reliably once game metadata, settings, and PGN parsing complete.
+4. **Chronological Sorting & `40/7200` Tournament Time Control (`src/utils/gameSorting.ts`, `src/chess/pgnParser.ts`, `src/storage/indexedDb.ts`):**
+   - Added `sortGamesChronologically()` (`endTime` -> PGN `date` -> `importedAt` fallback) used by `ImportPage` and `AnalysisPage`.
+   - Fixed `PgnParser.parseTimeControlDetails()` so single-stage tournament controls like `40/7200` classify as `classical` instead of `correspondence` (which now requires per-move multi-hour ratios like `1/86400` or `1/259200`).
+   - Wired **Repair Metadata** (preview + apply, preserving authoritative Chess.com/Lichess metadata and existing analyses) and **Check Duplicates** (safe preview + merge) into `ImportPage`.
+
+### Verification Results (Phase 4.1)
+- **Vitest Suite (`npm test`):** **15 files / 111 tests PASS** (added 3 Phase 4.1 regression tests in `tests/phase4ImportAndMetadata.test.ts`; 0 failures).
+- **Production Build (`npm run build`):** **PASS** (0 TypeScript errors).
+- **GitHub Actions CI/CD (`eff6186`):** **PASS** (`48225724814`) — deployed to `https://hariacharyakhatri.github.io/Chess-Review/`.
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/`):**
+  - **Import-to-Batch Queue (`hariacharyakhatri`, Last 10 Games):** Retrieved 10 games (`Tarek-lotfy vs HariAcharyaKhatri`, `Migalart vs HariAcharyaKhatri`, etc.); clicking **Analyse All Retrieved (10)** navigated to `#/analysis?gameIds=chesscom_189028275404%2C...%2Cchesscom_189017102780&source=retrieved`, displayed `"Transferred 10 game(s) from your latest import."`, and selected `10 / 32`.
+  - **Open / Review:** Clicking **Review** on `Tarek-lotfy vs HariAcharyaKhatri` and **Open** on `Migalart vs HariAcharyaKhatri` opened `#/review?gameId=...` with the exact game without auto-starting analysis.
+  - **Individual Analyse & Reanalyse:** Clicking **Analyse** on `Migalart vs HariAcharyaKhatri` (`chesscom_189028030378`) opened `#/review?gameId=chesscom_189028030378&autoReview=1&depth=12`, ran Stockfish 19 WASM across 69 plies, and saved White `95%` / Black `85.2%`. Returning to `#/import` showed **Reanalyse**, which opened `#/review?gameId=chesscom_189028030378&autoReview=1&forceReanalyse=1&depth=12` and ran a fresh analysis (`95.5%` / `88.2%`).
+  - **Console Errors:** 0 console errors observed across all steps.
