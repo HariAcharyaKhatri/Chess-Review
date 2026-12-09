@@ -114,3 +114,24 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
 | **Microsoft Edge Live E2E (`msedge.exe`)** | **PASS** | `Lite` (`nn-61e7af4bb97d.nnue`, `1535ms`), `Full` (`nn-1a298aa575a0.nnue`, `18069ms`), `UCI_ShowWDL: true`, WDL flip invariance (`W 5.4% D 94% B 0.6%`), Ongoing PGN `1->1` non-duplicate, Maia-3 interactive candidates, 0 console/page/request errors, **0 horizontal overflow** across `1280x800`, `768x1024`, and `375x812` all 10 routes |
 | **Chrome Live E2E (`browser` subagent)** | **PASS** | Verified `Stockfish 19 Lite WASM` + `Stockfish 19 WASM` (`nn-1a298aa575a0.nnue`, `UCI_ShowWDL: Active`), `W 7.7% / D 92.1% / B 0.2%` flip invariance, `Eval | WDL` chart, `Maia-3` 800/1500/2500 Elo shifts & Human/Engine divergence arrows on single board (`aSquareCount: 1`), Desktop `1280x800`, Tablet `768x1024`, Mobile `375x812` clean, **0 console errors** |
 | **Firefox** | Not Installed Locally | Local environment includes Chrome and Edge; Chromium verification confirmed across both |
+
+---
+
+## 10. Phase 4: Game Import, Library Integrity & Metadata Accuracy (`8d3df7c`)
+
+### Root Causes Identified & Fixed
+1. **Misleading `'blitz'` Time-Control Fallback (`src/chess/pgnParser.ts`):** `PgnParser.parseTimeClass()` previously returned `'blitz'` when `TimeControl` was missing, `?`, `-`, or multi-stage (`40/7200:1800+30`), causing classical Gukesh–Sindarov World Championship games to display as Blitz. Replaced with `parseTimeControlDetails()` supporting simple, multi-stage classical, FIDE broadcast strings, correspondence/daily (`1/86400`), untimed (`-`), and unknown (`?`/missing -> `'unknown'`), preserving `timeControlDisplay`, `timeControlDescription`, `round`, and `endTime`.
+2. **Chess.com 3-Month Cap & Same-Day Date Sorting (`src/services/chessComImporter.ts`, `src/pages/ImportPage.tsx`):** `ImportPage` capped Chess.com fetching to 3 monthly archives and sorted only by `YYYY.MM.DD`. Updated to `fetchGamesDetailed()` traversing archives in reverse chronological order without an artificial 3-month cap, sorting by `end_time` timestamp, validating `rules === 'chess'`, and reporting archive/game errors and unsupported variants.
+3. **Lichess NDJSON Validation (`src/services/lichessImporter.ts`):** Added `fetchGamesDetailed()` with NDJSON validation, `variant !== 'standard'` unsupported reporting, `lastMoveAt`/`createdAt` timestamps, and `timeControlDisplay`.
+4. **Import Counters & Retrieved Games Panel (`src/pages/ImportPage.tsx`):** Displays `Requested`, `Retrieved`, `Newly Imported`, `Already Saved`, `Unsupported`, and `Failed`, plus a dedicated `Retrieved Games` list with direct `Analyse All Retrieved`, `Analyse Newly Imported`, and `Open` actions.
+5. **Duplicate Detection, Merging & Library Metadata Repair (`src/storage/indexedDb.ts`):** Added `findPossibleDuplicates()`, safe `mergeDuplicateGames()` (preserving analyses), `previewLibraryMetadataRepair()`, and `applyLibraryMetadataRepair()`.
+6. **GameTable Filtering & Sorting (`src/components/GameTable/GameTable.tsx`):** Added platform, time-class (`bullet`/`blitz`/`rapid`/`classical`/`daily`/`unknown`), and status (`completed`/`ongoing`/`analysed`/`unanalysed`/`modern`/`legacy`) filters, sorting (`newest`/`oldest`/`white_acc`/`black_acc`/`imported`), clear `Select All (Library)` labeling, and `timeControlDisplay` tooltips.
+
+### Verification Results (Phase 4)
+- **Vitest Suite (`npm test`):** **15 files / 108 tests PASS** (added `tests/phase4ImportAndMetadata.test.ts` with 7 regression tests; 0 failures).
+- **Production Build (`npm run build`):** **PASS** (0 TypeScript errors).
+- **GitHub Actions CI/CD (`8d3df7c`):** **PASS** (`48214326077`) — deployed to `https://hariacharyakhatri.github.io/Chess-Review/`.
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/#/import`):**
+  - **Chess.com (`hariacharyakhatri`, Last 10 Games):** `Requested: 10`, `Retrieved: 10`, `Newly Imported: 0`, `Already Saved: 10`, `Unsupported: 0`, `Failed: 0`. Top 3 retrieved games (`Tarek-lotfy vs HariAcharyaKhatri`, `Migalart vs HariAcharyaKhatri`, `33pavol vs HariAcharyaKhatri`) sorted newest-first with `Bullet — 2+1` and `2026.12.08`.
+  - **Classical PGN (`TimeControl "40/5400+30:1800+30"`):** Classified under **Classical** in Stats (`1 Games`, not `Blitz`).
+  - **Console Errors:** 0 console errors observed.
