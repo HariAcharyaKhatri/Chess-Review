@@ -188,3 +188,24 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
   - **WDL Label Audit (`chesscom_189028275404`):** Move review card displays `WDL: 0 / 52 / 48` and `WDL: 14/86/0` (zero `Win Prob:` labels remaining).
   - **In-Place Formula Recalculation (`chesscom_189028275404`):** Switching `Formula:` from `Standard Mode` (`75.6% / 96.3%`) to `Lichess-Inspired` recalculated immediately to `79.1% / 91.9%`.
   - **Console Errors:** 0 console errors observed across all steps.
+
+---
+
+## 13. Phase 6: Intelligent Coach, Tactical Intelligence, Critical Moments, Skill Profile & Training (`8c1844f`)
+
+### Implemented Services & Integrations
+- **Synchronized Accuracy & Recalculation (`src/chess/accuracy.ts`, `src/analysis/reviewPipeline.ts`):** Added `calculateBalancedAggregateMetrics` (floored harmonic mean at `10%` blended `0.6 / 0.4` with volatility-weighted mean), synchronized `recalculateGameAccuracy()` across `phaseMetrics`, `whitePerformanceDetails`, `blackPerformanceDetails`, `whiteBestMoveRate`, and `blackBestMoveRate`, and aligned `calculatePhaseMetrics(moves, mode)` with the active `AccuracyMode`.
+- **Tactical Intelligence & Threat Analysis (`src/services/tacticalDetectionService.ts`, `src/services/threatAnalysisService.ts`):** Implemented SEE (`estimateSeeCp`), fork/double attack, absolute/relative pin, skewer, discovered attack/check, hanging piece, back-rank/forced mate, and pawn promotion detection, plus immediate opponent threat scanning. See [TACTICAL_DETECTION.md](file:///d:/HARI%20KHATRI/Chess%20Review/TACTICAL_DETECTION.md).
+- **Critical Moments & Intelligent Coach (`src/services/criticalMomentsService.ts`, `src/services/coachService.ts`, `src/pages/ReviewPage.tsx`):** Added clickable Critical Moments & Game Story, 4-level grounded coaching (`Beginner`, `Intermediate`, `Advanced`, `Expert`), **Show Threats** toggle, and contextual prompt buttons (`Why this rating?`, `Why best?`, `Opponent threat?`, `What missed?`). See [CHESS_COACH_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/CHESS_COACH_METHODOLOGY.md).
+- **Personal Puzzles, Spaced Repetition & Backup (`src/services/puzzleGenerationService.ts`, `src/pages/DrillsPage.tsx`, `src/storage/indexedDb.ts`):** Added FEN deduplication, `topLines` alternative-move validation (within `25 cp`), SM-2 spaced-repetition tracking (`chess_review_puzzle_srs_v1`), and v3 JSON backup/restore integration. See [TRAINING_SYSTEM.md](file:///d:/HARI%20KHATRI/Chess%20Review/TRAINING_SYSTEM.md).
+- **Skill Profile & Training Plan (`src/services/skillAssessmentService.ts`, `src/pages/PlayerPage.tsx`):** Added evidence-based skill metrics (with `Insufficient data` gating), time-control filtering, recurring mistake pattern detection with real game links, and 5/10/15/30/60-minute personalized training plans. See [PLAYER_SKILL_ASSESSMENT.md](file:///d:/HARI%20KHATRI/Chess%20Review/PLAYER_SKILL_ASSESSMENT.md).
+
+### Verification Results (Phase 6)
+- **Vitest Suite (`npm test`):** **17 files / 124 tests PASS** (added `tests/phase6CoachAndTactics.test.ts` with 7 tests; 0 failures).
+- **Production Build (`npm run build`):** **PASS** (0 TypeScript errors).
+- **GitHub Actions CI/CD (`8c1844f`):** **PASS** (`48236599140`) — deployed to `https://hariacharyakhatri.github.io/Chess-Review/`.
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/`):**
+  - **Review Studio (`chesscom_189028275404`):** Intelligent Coach level switching (`Beginner` / `Intermediate` / `Advanced`), **Show Threats** (`Opponent threatens Bxg5 winning material (+9.0 pawns).` on `10. d4`), prompt buttons, and clickable **Critical Moments** (`10. d4 — Discovered Attack` jumping to `19 / 66`) all verified.
+  - **Stats (`#/player` -> Skills & Training):** Rendered 30 analysed games / 1,331 moves (Opening `92.3%`, Mistake Avoidance `72.1%`, Advantage Conversion `83.2%`, Defensive Resilience `84.1%`, Endgame `82.9%`), recurring mistake patterns, and 15→30 min training plan updates.
+  - **Drills (`#/drills`):** Loaded 676 deduplicated personal puzzles cleanly.
+  - **Console Errors:** 0 console errors observed across all pages.
