@@ -105,7 +105,10 @@ export class PgnParser {
     }
 
     // Correspondence / Daily formats e.g. "1/86400", "1/259200", "daily"
-    if (rawLower.includes('correspondence') || rawLower.includes('daily') || /^\d+\/\d{4,}$/.test(raw)) {
+    // Note: Do NOT match tournament controls like "40/7200" (40 moves in 7200s = classical)
+    const corrMatch = raw.match(/^(\d+)\/(\d+)$/);
+    const isPerMoveDaily = corrMatch ? parseInt(corrMatch[1], 10) <= 2 && parseInt(corrMatch[2], 10) >= 21600 : false;
+    if (rawLower.includes('correspondence') || rawLower.includes('daily') || isPerMoveDaily) {
       const isDaily = rawLower.includes('daily') || raw === '1/86400';
       const tc: TimeClass = isDaily ? 'daily' : 'correspondence';
       return {

@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { GameMetadata } from '../types/chess';
+import { GameMetadata, GameAnalysisResult } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
+import { buildAnalysisRoute, buildReviewRoute } from '../utils/routes';
+import { sortGamesChronologically } from '../utils/gameSorting';
 import {
   Upload,
   CheckCircle2,
@@ -56,21 +58,39 @@ export const ImportPage: React.FC = () => {
   } | null>(null);
   const [retrievedGames, setRetrievedGames] = useState<GameMetadata[]>([]);
   const [newlyImportedIds, setNewlyImportedIds] = useState<string[]>([]);
+  const [selectedRetrievedIds, setSelectedRetrievedIds] = useState<Set<string>>(new Set());
   const [importedGames, setImportedGames] = useState<GameMetadata[]>([]);
+  const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [previewGame, setPreviewGame] = useState<GameMetadata | null>(null);
+  const [repairPreview, setRepairPreview] = useState<Array<{
+    gameId: string;
+    white: string;
+    black: string;
+    changes: Array<{ field: string; before: string; after: string }>;
+  }> | null>(null);
+  const [duplicateGroups, setDuplicateGroups] = useState<Array<{
+    key: string;
+    reason: string;
+    games: GameMetadata[];
+  }> | null>(null);
 
   useEffect(() => {
     loadGames();
   }, []);
 
   const loadGames = async () => {
-    const games = await storageService.getAllGames();
-    setImportedGames([...games].reverse());
+    const [games, results] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+    ]);
+    setImportedGames(sortGamesChronologically(games, 'newest'));
+    const map = new Map<string, GameAnalysisResult>();
+    results.forEach((r) => map.set(r.gameId, r));
+    setResultsMap(map);
   };
 
-  const launchDirectReview = (gameId: string, depth?: number) => {
-    const depthParam = depth ? `&depth=${depth}` : '';
-    navigate(`/review?gameId=${encodeURIComponent(gameId)}&autoReview=1${depthParam}`);
+  const launchDirectReview = (gameId: string, depth?: number, forceReanalyse: boolean = false) => {
+    navigate(buildReviewRoute(gameId, { autoReview: true, forceReanalyse, depth }));
   };
 
   const handleLoadSample = async () => {
@@ -164,7 +184,14 @@ export const ImportPage: React.FC = () => {
       const { savedCount, skippedDuplicates, savedGames } = await storageService.saveGamesIdempotent(fetched);
       await loadGames();
       setRetrievedGames(fetched);
-      setNewlyImportedIds(savedGames.map((g) => g.id));
+      const newIds = savedGames.map((g) => g.id);
+      setNewlyImportedIds(newIds);
+      setSelectedRetrievedIds(new Set(fetched.map((g) => g.id)));
+      try {
+        sessionStorage.setItem('chess_review_last_retrieved_ids', JSON.stringify(fetched.map((g) => g.id)));
+      } catch {
+        // Ignore storage quota errors
+      }
 
       setImportReport({
         requested: requestedCount,
@@ -466,7 +493,7 @@ export const ImportPage: React.FC = () => {
                 </div>
               )}
 
-              {retrievedGames.length > 1 && (
+              {retrievedGames.length > 0 && (
                 <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs space-y-2.5" data-testid="retrieved-games-panel">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-semibold text-slate-200">
@@ -475,42 +502,113 @@ export const ImportPage: React.FC = () => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => navigate(`/analyse?gameIds=${retrievedGames.map((g) => g.id).join(',')}`)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] transition-colors"
+                        onClick={() => navigate(buildAnalysisRoute({ gameIds: retrievedGames.map((g) => g.id), source: 'retrieved' }))}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] transition-colors cursor-pointer"
                       >
-                        Analyse All Retrieved
+                        Analyse All Retrieved ({retrievedGames.length})
                       </button>
                       {newlyImportedIds.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => navigate(`/analyse?gameIds=${newlyImportedIds.join(',')}`)}
-                          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-[11px] transition-colors"
+                          onClick={() => navigate(buildAnalysisRoute({ gameIds: newlyImportedIds, source: 'newly_imported' }))}
+                          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-[11px] transition-colors cursor-pointer"
                         >
                           Analyse Newly Imported ({newlyImportedIds.length})
                         </button>
                       )}
-                    </div>
-                  </div>
-                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-800/80">
-                    {retrievedGames.map((g) => (
-                      <div key={g.id} className="py-1.5 flex items-center justify-between gap-2">
-                        <div className="min-w-0 truncate">
-                          <span className="text-slate-200 font-medium">{g.white}</span>
-                          <span className="text-slate-500 mx-1">vs</span>
-                          <span className="text-slate-200 font-medium">{g.black}</span>
-                          <span className="text-slate-400 ml-2 text-[10px]">
-                            {g.timeControlDisplay || g.timeClass} · {g.date}
-                          </span>
-                        </div>
+                      {selectedRetrievedIds.size > 0 && selectedRetrievedIds.size < retrievedGames.length && (
                         <button
                           type="button"
-                          onClick={() => navigate(`/review/${g.id}`)}
-                          className="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                          onClick={() => navigate(buildAnalysisRoute({ gameIds: Array.from(selectedRetrievedIds), source: 'selected' }))}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-[11px] transition-colors cursor-pointer"
                         >
-                          Open
+                          Analyse Selected ({selectedRetrievedIds.size})
                         </button>
-                      </div>
-                    ))}
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(buildAnalysisRoute({ gameIds: retrievedGames.map((g) => g.id), source: 'retrieved' }))}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-[11px] transition-colors cursor-pointer"
+                      >
+                        Open Batch Queue
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRetrievedIds(new Set(retrievedGames.map((g) => g.id)))}
+                      className="hover:text-emerald-400 underline cursor-pointer"
+                    >
+                      Select All Retrieved
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRetrievedIds(new Set())}
+                      className="hover:text-slate-200 underline cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                    <span className="ml-auto font-mono text-slate-400">
+                      Selected: {selectedRetrievedIds.size}/{retrievedGames.length}
+                    </span>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/80">
+                    {retrievedGames.map((g) => {
+                      const isNew = newlyImportedIds.includes(g.id);
+                      const hasAnalysis = resultsMap.has(g.id);
+                      const isSelected = selectedRetrievedIds.has(g.id);
+                      return (
+                        <div key={g.id} className="py-2 flex items-center justify-between gap-2 flex-wrap">
+                          <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {
+                                setSelectedRetrievedIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(g.id)) next.delete(g.id);
+                                  else next.add(g.id);
+                                  return next;
+                                });
+                              }}
+                              className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+                            />
+                            <div className="min-w-0 truncate">
+                              <span className="text-slate-200 font-medium">{g.white}</span>
+                              <span className="text-slate-500 mx-1">vs</span>
+                              <span className="text-slate-200 font-medium">{g.black}</span>
+                              <span className="text-slate-400 ml-2 text-[10px]">
+                                {g.result} · {g.timeControlDisplay || g.timeClass} · {g.date}
+                              </span>
+                              <span className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-semibold ${isNew ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                                {isNew ? 'New' : 'Saved'}
+                              </span>
+                              <span className={`ml-1 px-1.5 py-0.5 rounded text-[9px] font-semibold ${hasAnalysis ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-800/70 text-slate-500'}`}>
+                                {hasAnalysis ? 'Analysed' : 'Unanalysed'}
+                              </span>
+                            </div>
+                          </label>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => launchDirectReview(g.id, 12, hasAnalysis)}
+                              className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] cursor-pointer"
+                            >
+                              {hasAnalysis ? 'Reanalyse' : 'Analyse'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate(buildReviewRoute(g.id))}
+                              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] cursor-pointer"
+                            >
+                              {hasAnalysis ? 'Review' : 'Open'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -534,7 +632,8 @@ export const ImportPage: React.FC = () => {
                   <p className="text-xs text-slate-400 mt-0.5">
                     {previewGame.openingName || previewGame.eco || 'Chess Game'} • Result:{' '}
                     <strong className="text-emerald-300 font-mono">{previewGame.result}</strong> •{' '}
-                    {Math.ceil((previewGame.plyCount || 0) / 2)} moves
+                    {Math.ceil((previewGame.plyCount || 0) / 2)} moves •{' '}
+                    <span className="text-sky-300 font-medium">{previewGame.timeControlDisplay || previewGame.timeClass}</span>
                     {previewGame.event ? ` • ${previewGame.event}` : ''}
                   </p>
                 </div>
@@ -589,21 +688,128 @@ export const ImportPage: React.FC = () => {
 
         {/* Right: Imported Games Library */}
         <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3 gap-2 flex-wrap">
             <div>
               <h2 className="text-base font-bold text-white">Imported Games Library</h2>
               <p className="text-xs text-slate-400">
                 {importedGames.length} saved games in local browser storage.
               </p>
             </div>
-            <Link
-              to="/analysis"
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition-colors flex items-center gap-1.5"
-            >
-              <span>Batch Queue</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={async () => {
+                  const preview = await storageService.previewLibraryMetadataRepair();
+                  setRepairPreview(preview);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+                title="Reparse stored PGNs to repair time controls & round metadata"
+              >
+                Repair Metadata
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDuplicateGroups(storageService.findPossibleDuplicates(importedGames));
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Check Duplicates
+              </button>
+              <Link
+                to={buildAnalysisRoute(
+                  retrievedGames.length > 0
+                    ? { gameIds: retrievedGames.map((g) => g.id), source: 'retrieved' }
+                    : undefined
+                )}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition-colors flex items-center gap-1.5"
+              >
+                <span>Batch Queue</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
+
+          {repairPreview && (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-slate-200">
+                  Metadata Repair Preview ({repairPreview.length} game(s) with updates)
+                </strong>
+                <div className="flex items-center gap-1.5">
+                  {repairPreview.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await storageService.applyLibraryMetadataRepair();
+                        await loadGames();
+                        setRepairPreview(null);
+                        setSuccessMessage(`Repaired metadata on ${res.repairedCount} game(s) while preserving all analyses.`);
+                      }}
+                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      Apply Repair
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRepairPreview(null)}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+              {repairPreview.length > 0 && (
+                <div className="max-h-32 overflow-y-auto space-y-1 text-[11px] text-slate-400">
+                  {repairPreview.slice(0, 10).map((item) => (
+                    <div key={item.gameId}>
+                      <span className="text-slate-200">{item.white} vs {item.black}:</span>{' '}
+                      {item.changes.map((c) => `${c.field}: ${c.before} → ${c.after}`).join(', ')}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {duplicateGroups && (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-slate-200">
+                  Possible Duplicate Groups ({duplicateGroups.length})
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setDuplicateGroups(null)}
+                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              {duplicateGroups.map((grp) => (
+                <div key={grp.key} className="p-2 rounded bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-[11px] text-slate-300">
+                    <strong>{grp.games[0].white} vs {grp.games[0].black}</strong> ({grp.games.length} copies) · {grp.reason}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const [primary, ...rest] = grp.games;
+                      for (const dup of rest) {
+                        await storageService.mergeDuplicateGames(primary.id, dup.id);
+                      }
+                      await loadGames();
+                      setDuplicateGroups((prev) => prev ? prev.filter((g) => g.key !== grp.key) : null);
+                    }}
+                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] cursor-pointer"
+                  >
+                    Merge &amp; Keep Primary
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {importedGames.length > 0 ? (
             <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
@@ -622,27 +828,48 @@ export const ImportPage: React.FC = () => {
                       </span>
                     </div>
                     <span className="text-[11px] text-slate-400 block mt-0.5 truncate">
-                      {g.openingName || g.eco || 'Chess Game'} • {g.date}
+                      {g.openingName || g.eco || 'Chess Game'} • {g.timeControlDisplay || g.timeClass} • {g.date}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => launchDirectReview(g.id, 12)}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
-                      title="Analyze directly in Review Studio"
-                    >
-                      <Cpu className="h-3 w-3" />
-                      <span>Analyse</span>
-                    </button>
-
-                    <Link
-                      to={`/review?gameId=${encodeURIComponent(g.id)}`}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition-colors flex items-center gap-1"
-                    >
-                      <Swords className="h-3 w-3" />
-                      <span>Review</span>
-                    </Link>
+                    {resultsMap.has(g.id) ? (
+                      <>
+                        <button
+                          onClick={() => launchDirectReview(g.id, 12, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                          title="Perform fresh Stockfish analysis (preserves previous version)"
+                        >
+                          <Cpu className="h-3 w-3" />
+                          <span>Reanalyse</span>
+                        </button>
+                        <Link
+                          to={buildReviewRoute(g.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition-colors flex items-center gap-1"
+                        >
+                          <Swords className="h-3 w-3" />
+                          <span>Review</span>
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => launchDirectReview(g.id, 12, false)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center gap-1 cursor-pointer"
+                          title="Analyze directly in Review Studio"
+                        >
+                          <Cpu className="h-3 w-3" />
+                          <span>Analyse</span>
+                        </button>
+                        <Link
+                          to={buildReviewRoute(g.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition-colors flex items-center gap-1"
+                        >
+                          <Swords className="h-3 w-3" />
+                          <span>Open</span>
+                        </Link>
+                      </>
+                    )}
 
                     <Link
                       to={`/report?gameId=${encodeURIComponent(g.id)}`}

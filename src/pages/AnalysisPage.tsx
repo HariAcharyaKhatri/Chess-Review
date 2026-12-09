@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, EngineSettings, AnalysisSession, BenchmarkResult } from '../types/chess';
 import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { sessionManager } from '../analysis/sessionManager';
 import { engineClient } from '../engine/engineClient';
 import { DeviceMonitor } from '../services/deviceMonitor';
 import { GameTable } from '../components/GameTable/GameTable';
+import { parseGameIdsParam } from '../utils/routes';
+import { sortGamesChronologically } from '../utils/gameSorting';
 import {
   Play,
   Cpu,
@@ -21,10 +23,14 @@ import {
 
 export const AnalysisPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [games, setGames] = useState<GameMetadata[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [missingIncomingIds, setMissingIncomingIds] = useState<string[]>([]);
+  const [transferSource, setTransferSource] = useState<string | null>(null);
+  const [latestImportedIds, setLatestImportedIds] = useState<string[]>([]);
   const [pastSessions, setPastSessions] = useState<AnalysisSession[]>([]);
 
   // 3-Step Wizard: 1 = Select Games, 2 = Engine Budget, 3 = Launch & Monitor
@@ -46,21 +52,52 @@ export const AnalysisPage: React.FC = () => {
 
   const loadInitialData = async () => {
     const loadedGames = await storageService.getAllGames();
+    const sortedGames = sortGamesChronologically(loadedGames, 'newest');
     const loadedResults = await storageService.getAllAnalysisResults();
     const loadedSettings = await storageService.getSettings();
     const loadedSessions = await storageService.getAllSessions();
     const latestBenchmark = await storageService.getLatestBenchmark();
 
-    setGames(loadedGames);
+    setGames(sortedGames);
     setSettings(loadedSettings);
-    setPastSessions(loadedSessions.reverse());
+    setPastSessions([...loadedSessions].reverse());
     setBenchmarkResult(latestBenchmark);
 
     const map = new Map<string, GameAnalysisResult>();
     loadedResults.forEach((r) => map.set(r.gameId, r));
     setResultsMap(map);
 
-    // Apply auto-config if enabled
+    const gameIdSet = new Set(sortedGames.map((g) => g.id));
+
+    // Restore latest-import group from sessionStorage if available
+    try {
+      const rawLatest = sessionStorage.getItem('chess_review_last_retrieved_ids');
+      if (rawLatest) {
+        const parsed = JSON.parse(rawLatest);
+        if (Array.isArray(parsed)) {
+          setLatestImportedIds(parsed.filter((id) => typeof id === 'string' && gameIdSet.has(id)));
+        }
+      }
+    } catch {
+      // Ignore parse errors
+    }
+
+    // Resolve incoming ?gameIds=... transfer without silently substituting unrelated games
+    const incomingIds = parseGameIdsParam(searchParams);
+    if (incomingIds.length > 0) {
+      const matched = incomingIds.filter((id) => gameIdSet.has(id));
+      const missing = incomingIds.filter((id) => !gameIdSet.has(id));
+      setSelectedIds(new Set(matched));
+      setMissingIncomingIds(missing);
+      setTransferSource(searchParams.get('source') || 'retrieved');
+    } else {
+      // CR-08: Do not auto-select games by default when navigating normally
+      setSelectedIds(new Set());
+      setMissingIncomingIds([]);
+      setTransferSource(null);
+    }
+
+    // Apply auto-config if enabled (never touches selectedIds)
     if (autoConfig) {
       const caps = await DeviceMonitor.getDeviceCapabilities();
       setSettings((prev) => ({
@@ -69,9 +106,6 @@ export const AnalysisPage: React.FC = () => {
         depth: caps.recommendedDepth,
       }));
     }
-
-    // CR-08: Do not auto-select games by default so batch count always matches explicit user selection
-    setSelectedIds(new Set());
   };
 
   const handleToggleSelect = (gameId: string) => {
@@ -104,6 +138,8 @@ export const AnalysisPage: React.FC = () => {
         ...games.slice(-count).map((g) => g.id),
       ]);
       setSelectedIds(combined);
+    } else if (preset === 'latest_import') {
+      setSelectedIds(new Set(latestImportedIds));
     } else if (preset === 'unreviewed') {
       const unreviewed = games.filter((g) => !resultsMap.has(g.id)).map((g) => g.id);
       setSelectedIds(new Set(unreviewed));
@@ -306,6 +342,15 @@ export const AnalysisPage: React.FC = () => {
               >
                 Select Unanalysed
               </button>
+              {latestImportedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPreset('latest_import')}
+                  className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Latest Import ({latestImportedIds.length})
+                </button>
+              )}
               {outdatedGames.length > 0 && (
                 <button
                   type="button"
@@ -335,6 +380,36 @@ export const AnalysisPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {(transferSource || missingIncomingIds.length > 0) && (
+            <div
+              className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs flex flex-wrap items-center justify-between gap-2"
+              data-testid="batch-transfer-banner"
+            >
+              <div className="text-emerald-200">
+                <strong>Transferred {selectedIds.size} game(s)</strong> from{' '}
+                {transferSource === 'newly_imported'
+                  ? 'newly imported games'
+                  : transferSource === 'selected'
+                  ? 'selected retrieved games'
+                  : 'your latest import'}
+                .
+                {missingIncomingIds.length > 0 && (
+                  <span className="text-amber-300 ml-2">
+                    ({missingIncomingIds.length} requested ID(s) not found in local library: {missingIncomingIds.join(', ')})
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setWizardStep(2)}
+                disabled={selectedIds.size === 0}
+                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] disabled:opacity-40 cursor-pointer"
+              >
+                Continue with {selectedIds.size} Selected →
+              </button>
+            </div>
+          )}
 
           {games.length > 0 ? (
             <GameTable

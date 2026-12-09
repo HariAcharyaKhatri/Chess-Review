@@ -320,10 +320,16 @@ class StorageService {
       const parsed = parsedGame.metadata;
       const changes: Array<{ field: string; before: string; after: string }> = [];
 
-      if (parsed.timeClass !== g.timeClass) {
+      const isPlatformAuthoritative = g.platform === 'chesscom' || g.platform === 'lichess';
+      const canUpdateTimeClass =
+        parsed.timeClass !== g.timeClass &&
+        parsed.timeClass !== 'unknown' &&
+        (!isPlatformAuthoritative || g.timeClass === 'unknown');
+
+      if (canUpdateTimeClass) {
         changes.push({ field: 'timeClass', before: g.timeClass, after: parsed.timeClass });
       }
-      if (parsed.timeControlDisplay && parsed.timeControlDisplay !== g.timeControlDisplay) {
+      if (parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown' && parsed.timeControlDisplay !== g.timeControlDisplay) {
         changes.push({
           field: 'timeControlDisplay',
           before: g.timeControlDisplay || '—',
@@ -357,18 +363,27 @@ class StorageService {
       if (!parsedGame) continue;
       const parsed = parsedGame.metadata;
 
+      const isPlatformAuthoritative = g.platform === 'chesscom' || g.platform === 'lichess';
+      const canUpdateTimeClass =
+        parsed.timeClass !== g.timeClass &&
+        parsed.timeClass !== 'unknown' &&
+        (!isPlatformAuthoritative || g.timeClass === 'unknown');
+
       const needsUpdate =
-        parsed.timeClass !== g.timeClass ||
-        (parsed.timeControlDisplay && parsed.timeControlDisplay !== g.timeControlDisplay) ||
+        canUpdateTimeClass ||
+        (parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown' && parsed.timeControlDisplay !== g.timeControlDisplay) ||
         (parsed.round && parsed.round !== g.round) ||
         (parsed.endTime && !g.endTime);
 
       if (needsUpdate) {
         await this.saveGame({
           ...g,
-          timeClass: parsed.timeClass,
+          timeClass: canUpdateTimeClass ? parsed.timeClass : g.timeClass,
           timeControl: parsed.timeControl || g.timeControl,
-          timeControlDisplay: parsed.timeControlDisplay || g.timeControlDisplay,
+          timeControlDisplay:
+            parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown'
+              ? parsed.timeControlDisplay
+              : g.timeControlDisplay,
           timeControlDescription: parsed.timeControlDescription || g.timeControlDescription,
           round: parsed.round || g.round,
           endTime: g.endTime || parsed.endTime,

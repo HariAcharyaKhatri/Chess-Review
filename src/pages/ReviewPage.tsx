@@ -300,21 +300,25 @@ export const ReviewPage: React.FC = () => {
         setImprovementPlan(ImprovementService.generatePlan(targetGame, res));
       } else {
         setImprovementPlan(undefined);
-        if (
-          searchParams.get('autoReview') === '1' &&
-          autoReviewTriggeredRef.current !== targetGame.id
-        ) {
-          const depthParam = parseInt(searchParams.get('depth') || '', 10);
-          const targetDepth = Number.isFinite(depthParam) && depthParam >= 6 && depthParam <= 22
+      }
+
+      const wantsAutoReview = searchParams.get('autoReview') === '1';
+      const wantsForceReanalyse = searchParams.get('forceReanalyse') === '1';
+      const triggerKey = `${targetGame.id}:${wantsForceReanalyse ? 'force' : 'auto'}`;
+
+      if (
+        (wantsForceReanalyse || (wantsAutoReview && !res)) &&
+        autoReviewTriggeredRef.current !== triggerKey
+      ) {
+        const depthParam = parseInt(searchParams.get('depth') || '', 10);
+        const targetDepth =
+          Number.isFinite(depthParam) && depthParam >= 6 && depthParam <= 22
             ? depthParam
             : settings.depth || 12;
-          setReviewDepth(targetDepth);
-          autoReviewTriggeredRef.current = targetGame.id;
-          setSearchParams({ gameId: targetGame.id }, { replace: true });
-          setTimeout(() => {
-            handleRunInPageReview(false, targetGame, targetDepth);
-          }, 50);
-        }
+        setReviewDepth(targetDepth);
+        autoReviewTriggeredRef.current = triggerKey;
+        // Start directly after game metadata, settings, and PGN are loaded (no setTimeout/setSearchParams race)
+        void handleRunInPageReview(wantsForceReanalyse, targetGame, targetDepth);
       }
     }
   };

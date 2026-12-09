@@ -4,6 +4,8 @@ import { ChessComImporter } from '../src/services/chessComImporter';
 import { LichessImporter } from '../src/services/lichessImporter';
 import { storageService } from '../src/storage/indexedDb';
 import { GameMetadata } from '../src/types/chess';
+import { buildAnalysisRoute, buildReviewRoute, buildReportRoute, parseGameIdsParam } from '../src/utils/routes';
+import { sortGamesChronologically } from '../src/utils/gameSorting';
 
 describe('Phase 4: Time Control Classification & Metadata Integrity', () => {
   it('classifies simple PGN time controls accurately', () => {
@@ -158,5 +160,49 @@ describe('Phase 4: Duplicate Detection', () => {
     const groups = storageService.findPossibleDuplicates([base, dup, other]);
     expect(groups.length).toBe(1);
     expect(groups[0].games.map((g) => g.id)).toEqual(['g1', 'g2']);
+  });
+});
+
+describe('Phase 4.1: Routes, Single-Stage Tournament TC & Chronological Sorting', () => {
+  it('classifies single-stage tournament control 40/7200 as classical, not correspondence', () => {
+    expect(PgnParser.parseTimeClass('40/7200')).toBe('classical');
+    expect(PgnParser.parseTimeClass('40/5400')).toBe('classical');
+    expect(PgnParser.parseTimeClass('1/259200')).toBe('correspondence');
+  });
+
+  it('builds valid typed routes for analysis, review, and report', () => {
+    const analysisRoute = buildAnalysisRoute({ gameIds: ['g 1', 'g/2'], source: 'retrieved' });
+    expect(analysisRoute.startsWith('/analysis?')).toBe(true);
+    const qs = new URLSearchParams(analysisRoute.split('?')[1]);
+    expect(parseGameIdsParam(qs)).toEqual(['g 1', 'g/2']);
+    expect(qs.get('source')).toBe('retrieved');
+
+    const reviewRoute = buildReviewRoute('id/with spaces', { autoReview: true, forceReanalyse: true, depth: 15 });
+    expect(reviewRoute).toBe('/review?gameId=id%2Fwith+spaces&autoReview=1&forceReanalyse=1&depth=15');
+
+    expect(buildReportRoute('id/1')).toBe('/report/id%2F1');
+  });
+
+  it('sorts games chronologically by endTime then date without relying on array order', () => {
+    const gOld: GameMetadata = {
+      id: 'a',
+      white: 'W',
+      black: 'B',
+      date: '2026.12.01',
+      result: '1-0',
+      timeClass: 'blitz',
+      pgn: '1. e4 e5 1-0',
+      platform: 'chesscom',
+      plyCount: 2,
+      endTime: 1796000000000,
+    };
+    const gMid: GameMetadata = { ...gOld, id: 'b', date: '2026.12.08', endTime: 1796700000000 };
+    const gNew: GameMetadata = { ...gOld, id: 'c', date: '2026.12.08', endTime: 1796719120000 };
+
+    const newest = sortGamesChronologically([gOld, gNew, gMid], 'newest');
+    expect(newest.map((g) => g.id)).toEqual(['c', 'b', 'a']);
+
+    const oldest = sortGamesChronologically([gNew, gOld, gMid], 'oldest');
+    expect(oldest.map((g) => g.id)).toEqual(['a', 'b', 'c']);
   });
 });
