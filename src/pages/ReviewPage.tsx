@@ -28,6 +28,9 @@ import { MistakeTrainerModal } from '../components/MistakeTrainer/MistakeTrainer
 import { ImprovementPlanModal } from '../components/ImprovementPlan/ImprovementPlanModal';
 import { analyzeOpening, getOpeningGuidance, OpeningAnalysisResult } from '../chess/openings';
 import { ImprovementService, PersonalizedImprovementPlan } from '../services/improvementService';
+import { CoachService, CoachLevel, CoachPromptType } from '../services/coachService';
+import { CriticalMomentsService } from '../services/criticalMomentsService';
+import { ThreatAnalysisService } from '../services/threatAnalysisService';
 import { soundService } from '../services/soundService';
 import { PositionService } from '../chess/positionService';
 import { AccuracyService } from '../chess/accuracy';
@@ -183,6 +186,11 @@ export const ReviewPage: React.FC = () => {
   const [isLiveSearching, setIsLiveSearching] = useState<boolean>(false);
   const [liveTelemetry, setLiveTelemetry] = useState<EngineTelemetry | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+
+  // Phase 6: Intelligent Coach & Threat Visualization
+  const [coachLevel, setCoachLevel] = useState<CoachLevel>('intermediate');
+  const [coachPromptReply, setCoachPromptReply] = useState<string | null>(null);
+  const [showPositionThreats, setShowPositionThreats] = useState<boolean>(false);
 
   const liveEvalCacheRef = useRef<Map<string, PositionEvaluation>>(new Map());
   const liveAbortRef = useRef<AbortController | null>(null);
@@ -2187,6 +2195,122 @@ export const ReviewPage: React.FC = () => {
                     className="!h-24 sm:!h-28"
                   />
                 )}
+
+                {/* Phase 6: Intelligent Position-Aware Coach & Threats */}
+                {activeMove && !isExploring && (() => {
+                  const coachExp = CoachService.explainMove(activeMove, coachLevel);
+                  const currentThreats = showPositionThreats
+                    ? ThreatAnalysisService.analyzeThreats(activeMove.fenAfter)
+                    : coachExp.opponentThreats;
+                  return (
+                    <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2.5 text-xs" data-testid="intelligent-coach-panel">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-bold text-emerald-400 flex items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Intelligent Coach</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={coachLevel}
+                            onChange={(e) => {
+                              setCoachLevel(e.target.value as CoachLevel);
+                              setCoachPromptReply(null);
+                            }}
+                            aria-label="Coach explanation level"
+                            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]"
+                          >
+                            <option value="beginner">Beginner</option>
+                            <option value="intermediate">Intermediate</option>
+                            <option value="advanced">Advanced</option>
+                            <option value="expert">Expert</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setShowPositionThreats((v) => !v)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                              showPositionThreats
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {showPositionThreats ? 'Hide Threats' : 'Show Threats'}
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-slate-200 leading-relaxed">{coachExp.whyGoodOrBad}</p>
+                      <p className="text-slate-400 text-[11px]">{coachExp.recommendedLine}</p>
+                      <p className="text-emerald-300/90 text-[11px] border-t border-slate-800/80 pt-1.5">
+                        <strong>Takeaway:</strong> {coachExp.lesson}
+                      </p>
+
+                      {showPositionThreats && (
+                        <div className="p-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-[11px] text-rose-200 space-y-1">
+                          <strong>Opponent Threats:</strong> {currentThreats.summary}
+                          {currentThreats.threats.slice(1, 3).map((t) => (
+                            <div key={t.id} className="text-rose-300/80">• {t.explanation}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {([
+                          ['why_bad', 'Why this rating?'],
+                          ['why_best_better', 'Why best?'],
+                          ['opponent_threat', 'Opponent threat?'],
+                          ['what_missed', 'What missed?'],
+                        ] as Array<[CoachPromptType, string]>).map(([promptKey, label]) => (
+                          <button
+                            key={promptKey}
+                            type="button"
+                            onClick={() => setCoachPromptReply(CoachService.answerPrompt(promptKey, activeMove, coachLevel))}
+                            className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] cursor-pointer"
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {coachPromptReply && (
+                        <div className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200">
+                          {coachPromptReply}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Phase 6: Critical Moments & Game Story */}
+                {activeAnalysisResult && !isExploring && (() => {
+                  const story = CriticalMomentsService.analyzeGame(activeGame, activeAnalysisResult);
+                  if (story.criticalMoments.length === 0) return null;
+                  return (
+                    <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2 text-xs" data-testid="critical-moments-panel">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-slate-200">Critical Moments</strong>
+                        <span className="text-[10px] text-slate-400">{story.headline}</span>
+                      </div>
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {story.criticalMoments.map((cm) => (
+                          <button
+                            key={cm.id}
+                            type="button"
+                            onClick={() => {
+                              clearVariation();
+                              setCurrentPly(cm.ply);
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                              currentPly === cm.ply
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                                : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            <div className="font-semibold text-[11px]">{cm.title}</div>
+                            <div className="text-[10px] text-slate-400 truncate">{cm.summary}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {!isExploring && (
                   <div className="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">

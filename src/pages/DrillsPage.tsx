@@ -5,6 +5,7 @@ import { storageService } from '../storage/indexedDb';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
 import { PositionService } from '../chess/positionService';
 import { soundService } from '../services/soundService';
+import { PuzzleGenerationService } from '../services/puzzleGenerationService';
 import { Square } from 'chess.js';
 import {
   Target,
@@ -63,6 +64,7 @@ export const DrillsPage: React.FC = () => {
     setGames(loadedGames);
 
     const drills: DrillItem[] = [];
+    const seenFens = new Set<string>();
 
     for (const res of loadedResults) {
       const g = loadedGames.find((game) => game.id === res.gameId);
@@ -70,6 +72,9 @@ export const DrillsPage: React.FC = () => {
 
       res.moves.forEach((m) => {
         if (['blunder', 'mistake', 'missed_win'].includes(m.classification)) {
+          const normFen = m.fenBefore.split(' ').slice(0, 4).join(' ');
+          if (seenFens.has(normFen)) return;
+          seenFens.add(normFen);
           drills.push({
             id: `${res.gameId}_ply_${m.ply}`,
             gameId: res.gameId,
@@ -146,6 +151,7 @@ export const DrillsPage: React.FC = () => {
 
       if (isMatch) {
         soundService.playSuccess();
+        PuzzleGenerationService.recordAttempt(currentDrill.id, true);
         setFeedback({
           isCorrect: true,
           text: `Outstanding! ${played.san} is indeed the top engine continuation!`,
@@ -160,6 +166,7 @@ export const DrillsPage: React.FC = () => {
         if (newFen) setBoardFen(newFen);
       } else {
         soundService.playMistake();
+        PuzzleGenerationService.recordAttempt(currentDrill.id, false);
         setFeedback({
           isCorrect: false,
           text: `Not quite! You played ${played.san}, but the position requires a stronger tactical response. Try another move or use a hint!`,

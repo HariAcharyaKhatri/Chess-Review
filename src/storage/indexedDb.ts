@@ -1,6 +1,7 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { GameMetadata, GameAnalysisResult, EngineSettings, PlayerStats, AnalysisSession, BenchmarkResult } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
+import { PuzzleGenerationService } from '../services/puzzleGenerationService';
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -473,12 +474,13 @@ class StorageService {
     const settings = await this.getSettings();
 
     const data = {
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       games,
       analysisResults: results,
       sessions,
       settings,
+      puzzleSrsProgress: PuzzleGenerationService.loadProgress(),
     };
 
     return JSON.stringify(data, null, 2);
@@ -523,6 +525,11 @@ class StorageService {
         }
       }
       await tx.done;
+    }
+
+    if (data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object') {
+      const existing = mode === 'replace' ? {} : PuzzleGenerationService.loadProgress();
+      PuzzleGenerationService.saveProgress({ ...existing, ...data.puzzleSrsProgress });
     }
 
     let settingsRestored = false;

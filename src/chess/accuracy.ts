@@ -262,6 +262,68 @@ export class AccuracyService {
   }
 
   /**
+   * Balanced aggregate accuracy (Phase 6):
+   * Uses win-probability volatility weights blended with a floored harmonic mean (floor = 10%)
+   * so a single catastrophic blunder (0%) does not artificially collapse a 40-move game,
+   * while repeated errors still lower the score meaningfully.
+   */
+  static calculateBalancedAggregateMetrics(
+    moveAccuracies: Array<number | null | undefined>,
+    centipawnLosses: Array<number | null | undefined>,
+    winProbsBefore: Array<number | null | undefined>
+  ): { accuracy: number | null; acpl: number | null } {
+    const validPairs: { acc: number; wp: number }[] = [];
+    for (let i = 0; i < moveAccuracies.length; i++) {
+      const acc = moveAccuracies[i];
+      if (acc !== null && acc !== undefined && Number.isFinite(acc)) {
+        const wp =
+          winProbsBefore[i] !== null && winProbsBefore[i] !== undefined && Number.isFinite(winProbsBefore[i]!)
+            ? Math.max(0, Math.min(100, winProbsBefore[i]!))
+            : 50;
+        validPairs.push({ acc: Math.max(0, Math.min(100, acc)), wp });
+      }
+    }
+
+    const validCpl = centipawnLosses.filter(
+      (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
+    );
+
+    if (validPairs.length === 0) return { accuracy: null, acpl: null };
+
+    const acpl =
+      validCpl.length > 0
+        ? Math.max(0, Math.round((validCpl.reduce((s, v) => s + Math.max(0, v), 0) / validCpl.length) * 10) / 10)
+        : null;
+
+    if (validPairs.length === 1) {
+      return { accuracy: Math.round(validPairs[0].acc * 10) / 10, acpl };
+    }
+
+    const windowSize = Math.max(2, Math.min(8, Math.floor(validPairs.length / 2) || 2));
+    const weights: number[] = [];
+    for (let i = 0; i < validPairs.length; i++) {
+      const start = Math.max(0, i - Math.floor(windowSize / 2));
+      const end = Math.min(validPairs.length, start + windowSize);
+      const slice = validPairs.slice(start, end);
+      const mean = slice.reduce((s, item) => s + item.wp, 0) / slice.length;
+      const variance = slice.reduce((s, item) => s + Math.pow(item.wp - mean, 2), 0) / slice.length;
+      weights.push(Math.max(0.5, Math.min(12, Math.sqrt(variance))));
+    }
+
+    const weightSum = weights.reduce((s, w) => s + w, 0);
+    const weightedMean =
+      validPairs.reduce((s, item, idx) => s + item.acc * weights[idx], 0) / (weightSum || 1);
+    const harmonicDenom = validPairs.reduce((s, item) => s + 1 / Math.max(10, item.acc), 0);
+    const harmonicMean = harmonicDenom > 0 ? validPairs.length / harmonicDenom : weightedMean;
+    const combined = 0.6 * weightedMean + 0.4 * harmonicMean;
+
+    return {
+      accuracy: Math.max(0, Math.min(100, Math.round(combined * 10) / 10)),
+      acpl,
+    };
+  }
+
+  /**
    * Calculates average accuracy and average centipawn loss for a set of moves.
    * Filters out null/non-finite values and returns null when no evaluated moves exist.
    */
@@ -472,24 +534,62 @@ export class AccuracyService {
     });
 
     const wMetrics =
-      mode === 'lichess' || mode === 'balanced'
+      mode === 'lichess'
         ? this.calculateLichessAggregateMetrics(wAcc, wCpl, wWp)
+        : mode === 'balanced'
+        ? this.calculateBalancedAggregateMetrics(wAcc, wCpl, wWp)
         : this.calculateAggregateMetrics(wAcc, wCpl);
     const bMetrics =
-      mode === 'lichess' || mode === 'balanced'
+      mode === 'lichess'
         ? this.calculateLichessAggregateMetrics(bAcc, bCpl, bWp)
+        : mode === 'balanced'
+        ? this.calculateBalancedAggregateMetrics(bAcc, bCpl, bWp)
         : this.calculateAggregateMetrics(bAcc, bCpl);
+
+    const wEvalCount = wAcc.filter((v) => v !== null).length;
+    const bEvalCount = bAcc.filter((v) => v !== null).length;
+    const whitePerformanceDetails = this.estimatePerformanceRatingDetails({
+      accuracy: wMetrics.accuracy,
+      acpl: wMetrics.acpl,
+      evaluatedMoveCount: wEvalCount,
+    });
+    const blackPerformanceDetails = this.estimatePerformanceRatingDetails({
+      accuracy: bMetrics.accuracy,
+      acpl: bMetrics.acpl,
+      evaluatedMoveCount: bEvalCount,
+    });
+
+    const wNonForced = updatedMoves.filter((m) => m.turn === 'w' && !m.isForced && m.isEvaluated);
+    const bNonForced = updatedMoves.filter((m) => m.turn === 'b' && !m.isForced && m.isEvaluated);
+    const whiteBestMoveRate =
+      wNonForced.length > 0
+        ? Math.round((wNonForced.filter((m) => m.uci && m.bestMove && m.uci.toLowerCase() === m.bestMove.toLowerCase()).length / wNonForced.length) * 1000) / 10
+        : null;
+    const blackBestMoveRate =
+      bNonForced.length > 0
+        ? Math.round((bNonForced.filter((m) => m.uci && m.bestMove && m.uci.toLowerCase() === m.bestMove.toLowerCase()).length / bNonForced.length) * 1000) / 10
+        : null;
 
     return {
       ...result,
       accuracyMode: mode,
-      accuracyVersion: 'v3.0-phase5',
+      accuracyVersion: `v3.1-phase6-${mode}`,
       whiteAccuracy: wMetrics.accuracy,
       blackAccuracy: bMetrics.accuracy,
       whiteAcpl: wMetrics.acpl,
       blackAcpl: bMetrics.acpl,
+      whitePerformanceRating: whitePerformanceDetails.rating,
+      blackPerformanceRating: blackPerformanceDetails.rating,
+      whitePerformanceDetails,
+      blackPerformanceDetails,
+      whiteBestMoveRate,
+      blackBestMoveRate,
+      whiteForcedCount: updatedMoves.filter((m) => m.turn === 'w' && m.isForced).length,
+      blackForcedCount: updatedMoves.filter((m) => m.turn === 'b' && m.isForced).length,
+      whiteBookCount: updatedMoves.filter((m) => m.turn === 'w' && m.isBook).length,
+      blackBookCount: updatedMoves.filter((m) => m.turn === 'b' && m.isBook).length,
       moves: updatedMoves,
-      phaseMetrics: this.calculatePhaseMetrics(updatedMoves),
+      phaseMetrics: this.calculatePhaseMetrics(updatedMoves, mode),
     };
   }
 
@@ -550,20 +650,25 @@ export class AccuracyService {
    * Calculates breakdown of accuracy and ACPL across Opening, Middlegame, and Endgame.
    * Guarantees every move belongs to strictly ONE phase with zero double-counting.
    */
-  static calculatePhaseMetrics(moves: MoveAnalysis[]): GamePhaseMetrics {
+  static calculatePhaseMetrics(moves: MoveAnalysis[], mode: AccuracyMode = 'standard'): GamePhaseMetrics {
     const calcPhase = (phaseMoves: MoveAnalysis[]): PhaseAccuracy => {
       const whiteMoves = phaseMoves.filter((m) => m.turn === 'w');
       const blackMoves = phaseMoves.filter((m) => m.turn === 'b');
 
-      const whiteRes = this.calculateAggregateMetrics(
-        whiteMoves.map((m) => m.accuracy),
-        whiteMoves.map((m) => m.centipawnLoss)
-      );
+      const wNonForced = whiteMoves.filter((m) => !(m.isForced ?? m.classification === 'forced'));
+      const bNonForced = blackMoves.filter((m) => !(m.isForced ?? m.classification === 'forced'));
 
-      const blackRes = this.calculateAggregateMetrics(
-        blackMoves.map((m) => m.accuracy),
-        blackMoves.map((m) => m.centipawnLoss)
-      );
+      const agg = (arr: MoveAnalysis[]) => {
+        const accs = arr.map((m) => m.accuracy);
+        const cpls = arr.map((m) => m.centipawnLoss);
+        const wps = arr.map((m) => m.winProbabilityBefore);
+        if (mode === 'lichess') return this.calculateLichessAggregateMetrics(accs, cpls, wps);
+        if (mode === 'balanced') return this.calculateBalancedAggregateMetrics(accs, cpls, wps);
+        return this.calculateAggregateMetrics(accs, cpls);
+      };
+
+      const whiteRes = agg(wNonForced);
+      const blackRes = agg(bNonForced);
 
       return {
         whiteAccuracy: whiteRes.accuracy,

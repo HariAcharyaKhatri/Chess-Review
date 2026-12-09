@@ -356,13 +356,17 @@ export class ReviewPipeline {
     }
 
     const whiteMetrics =
-      accuracyMode === 'lichess' || accuracyMode === 'balanced'
+      accuracyMode === 'lichess'
         ? AccuracyService.calculateLichessAggregateMetrics(whiteAccuracies, whiteCpls, whiteWinProbs)
+        : accuracyMode === 'balanced'
+        ? AccuracyService.calculateBalancedAggregateMetrics(whiteAccuracies, whiteCpls, whiteWinProbs)
         : AccuracyService.calculateAggregateMetrics(whiteAccuracies, whiteCpls);
 
     const blackMetrics =
-      accuracyMode === 'lichess' || accuracyMode === 'balanced'
+      accuracyMode === 'lichess'
         ? AccuracyService.calculateLichessAggregateMetrics(blackAccuracies, blackCpls, blackWinProbs)
+        : accuracyMode === 'balanced'
+        ? AccuracyService.calculateBalancedAggregateMetrics(blackAccuracies, blackCpls, blackWinProbs)
         : AccuracyService.calculateAggregateMetrics(blackAccuracies, blackCpls);
 
     const whiteNonForcedMoves = analyzedMoves.filter((m) => m.turn === 'w' && !m.isForced && m.isEvaluated);
@@ -396,7 +400,7 @@ export class ReviewPipeline {
       evaluatedMoveCount: blackNonForcedEvalCount,
     });
 
-    const phaseMetrics = AccuracyService.calculatePhaseMetrics(analyzedMoves);
+    const phaseMetrics = AccuracyService.calculatePhaseMetrics(analyzedMoves, accuracyMode);
     const isPartialGame = parsed.metadata.result === '*' || game.result === '*' || analyzedMoves.length < moves.length;
 
     return {

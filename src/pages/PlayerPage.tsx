@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { GameMetadata, GameAnalysisResult, PlayerStats } from '../types/chess';
+import { GameMetadata, GameAnalysisResult, PlayerStats, TimeClass } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 import { PlayerAnalytics } from '../services/playerAnalytics';
+import { SkillAssessmentService } from '../services/skillAssessmentService';
 import {
   LineChart,
   Line,
@@ -33,7 +34,9 @@ export const PlayerPage: React.FC = () => {
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [selectedUser, setSelectedUser] = useState<string>('');
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'progression' | 'openings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'progression' | 'openings' | 'skills'>('overview');
+  const [skillTimeClass, setSkillTimeClass] = useState<TimeClass | 'all'>('all');
+  const [trainingMinutes, setTrainingMinutes] = useState<5 | 10 | 15 | 30 | 60>(15);
 
   useEffect(() => {
     loadData();
@@ -198,6 +201,18 @@ export const PlayerPage: React.FC = () => {
         >
           <BookOpen className="h-4 w-4" />
           <span>Openings Repertoire</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('skills')}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            activeTab === 'skills'
+              ? 'bg-emerald-600 text-white shadow-md'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          }`}
+        >
+          <Target className="h-4 w-4" />
+          <span>Skills &amp; Training</span>
         </button>
       </div>
 
@@ -535,6 +550,118 @@ export const PlayerPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {activeTab === 'skills' && (() => {
+        const profile = SkillAssessmentService.assessPlayer(
+          games,
+          Array.from(resultsMap.values()),
+          { playerName: selectedUser || undefined, timeClass: skillTimeClass }
+        );
+        const plan = SkillAssessmentService.generateTrainingPlan(profile, trainingMinutes);
+        return (
+          <div className="space-y-6" data-testid="skills-training-tab">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-white">Evidence-Based Skill Profile</h3>
+                  <p className="text-xs text-slate-400">
+                    {profile.gamesAnalysed} analysed game(s) • {profile.evaluatedMoves} evaluated non-forced moves
+                  </p>
+                </div>
+                <select
+                  value={skillTimeClass}
+                  onChange={(e) => setSkillTimeClass(e.target.value as TimeClass | 'all')}
+                  aria-label="Filter skill profile by time control"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                >
+                  <option value="all">All Time Controls</option>
+                  <option value="bullet">Bullet</option>
+                  <option value="blitz">Blitz</option>
+                  <option value="rapid">Rapid</option>
+                  <option value="classical">Classical</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {profile.skills.map((s) => (
+                  <div key={s.key} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-200">{s.label}</span>
+                      <span className="font-mono text-sm font-extrabold text-emerald-400">
+                        {s.score !== null ? `${s.score}%` : 'Insufficient data'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">{s.evidence}</p>
+                    <p className="text-[10px] text-slate-500">{s.methodology} ({s.limitations})</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="text-base font-bold text-white">Recurring Mistake Patterns</h3>
+                {profile.recurringMistakes.length === 0 ? (
+                  <p className="text-xs text-slate-400">No recurring mistake patterns flagged in this sample yet.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {profile.recurringMistakes.map((rm) => (
+                      <div key={rm.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <strong className="text-rose-300">{rm.label}</strong>
+                          <span className="font-mono text-slate-300">{rm.count}x (avg {rm.avgSeverityCp} cp)</span>
+                        </div>
+                        {rm.examples.slice(0, 2).map((ex, i) => (
+                          <Link
+                            key={i}
+                            to={`/review?gameId=${encodeURIComponent(ex.gameId)}`}
+                            className="block text-[11px] text-slate-400 hover:text-emerald-400 truncate"
+                          >
+                            • {ex.title} — move {ex.moveNumber} ({ex.san}, -{ex.cpl} cp)
+                          </Link>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-white">Personalized Training Plan</h3>
+                  <select
+                    value={trainingMinutes}
+                    onChange={(e) => setTrainingMinutes(Number(e.target.value) as 5 | 10 | 15 | 30 | 60)}
+                    aria-label="Training duration"
+                    className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                  >
+                    <option value={5}>5 minutes</option>
+                    <option value={10}>10 minutes</option>
+                    <option value={15}>15 minutes</option>
+                    <option value={30}>30 minutes</option>
+                    <option value={60}>60 minutes</option>
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  {plan.items.map((item, idx) => (
+                    <Link
+                      key={idx}
+                      to={item.targetRoute}
+                      className="block p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/40 transition-colors"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <strong className="text-emerald-300">{item.title}</strong>
+                        <span className="font-mono text-slate-400">{item.minutes} min</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">{item.description}</p>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
