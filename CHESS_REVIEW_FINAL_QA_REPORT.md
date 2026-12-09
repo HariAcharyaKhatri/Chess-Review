@@ -209,3 +209,27 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
   - **Stats (`#/player` -> Skills & Training):** Rendered 30 analysed games / 1,331 moves (Opening `92.3%`, Mistake Avoidance `72.1%`, Advantage Conversion `83.2%`, Defensive Resilience `84.1%`, Endgame `82.9%`), recurring mistake patterns, and 15→30 min training plan updates.
   - **Drills (`#/drills`):** Loaded 676 deduplicated personal puzzles cleanly.
   - **Console Errors:** 0 console errors observed across all pages.
+
+---
+
+## 14. Phase 6.1: Interactive Puzzle Trainer & Exact Source Position Navigation (`32d7fa0`)
+
+### Root Causes & Fixes
+1. **Unresponsive / Non-Restoring Puzzle Board (`src/pages/DrillsPage.tsx`, `src/components/ChessBoard/ChessBoard.tsx`):**
+   - Replaced the parallel `DrillItem` state with `PuzzleGenerationService.generateFromGames()` and `validateMoveAttempt()` (supporting `verifiedSolutionUci` and `acceptableAlternativesUci`).
+   - Added `data-square`, `wrongMove`, `correctMove`, and `touch-manipulation` to `ChessBoard.tsx`.
+   - Implemented animated wrong-move feedback: legal incorrect moves temporarily display the played position with red square highlights, play mistake sound, record the attempt, and restore `currentPuzzle.fen` after `550ms` (`120ms` under `prefers-reduced-motion`) while locking overlapping animations and cancelling timers on puzzle switch/unmount.
+2. **Exact Source Position Navigation (`src/utils/routes.ts`, `src/pages/ReviewPage.tsx`, `src/pages/DrillsPage.tsx`):**
+   - Extended `buildReviewRoute()` with `ply`, `source: 'drill'`, and `puzzleId`, plus `buildDrillsRoute({ puzzleId })`.
+   - Added **Open Puzzle Position** (`ply: puzzle.ply - 1`, position before the mistake) and **Show Original Mistake** (`ply: puzzle.ply`, position after the mistake).
+   - Updated `ReviewPage.loadGamesAndSettings()` to resolve and clamp `ply` from query params, orient the board to the puzzle side to move, and render **Return to Puzzle** in the header when `source === 'drill'`.
+
+### Verification Results (Phase 6.1)
+- **Vitest Suite (`npm test`):** **18 files / 126 tests PASS** (added `tests/phase6_1PuzzleTrainer.test.ts`; 0 failures).
+- **Production Build (`npm run build`):** **PASS** (0 TypeScript errors).
+- **GitHub Actions CI/CD (`32d7fa0`):** **PASS** (`48239136563`) — deployed to `https://hariacharyakhatri.github.io/Chess-Review/`.
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/#/drills`):**
+  - **Piece Selection & Wrong-Move Snap-Back:** Clicking `[data-square="a3"]` highlighted legal destination `a4`; playing `a4` displayed `"Incorrect move (a4). Restoring position — try again!"`, restored `a3` after ~900ms, and remained interactive.
+  - **Solving & Persistence:** Played `[data-square="f3"]` → `[data-square="f4"]`, verified `"Correct!"`, `"Solved (1x)"`, and `1 mastered`; reloaded page and confirmed `1 mastered`, `"Solved (1x)"`, and `Attempts: 2` persisted.
+  - **Source Position & Return to Puzzle:** On Puzzle 2 (`Hello vs noone`), **Open Puzzle Position** opened `#/review?gameId=lichess_if9pd74b&ply=46&source=drill&puzzleId=puz_lichess_if9pd74b_47` at ply `46/60` (`23... Nc7??`), forward/backward navigation worked (`47/60` ↔ `46/60`), and **Return to Puzzle** restored `#/drills?puzzleId=puz_lichess_if9pd74b_47` on Puzzle 2.
+  - **Console Errors:** 0 console errors observed across all steps.
