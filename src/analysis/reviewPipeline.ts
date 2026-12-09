@@ -82,6 +82,7 @@ export class ReviewPipeline {
       missed_win: 0,
       forced: 0,
       book: 0,
+      unevaluated: 0,
     };
 
     const blackClassifications: Record<MoveClassification, number> = {
@@ -96,6 +97,7 @@ export class ReviewPipeline {
       missed_win: 0,
       forced: 0,
       book: 0,
+      unevaluated: 0,
     };
 
     // Cache position evaluations across adjacent plies AND seed compatible prefix evaluations
@@ -174,32 +176,102 @@ export class ReviewPipeline {
       const allLegalMoves = PositionService.getAllLegalMoves(move.fenBefore);
       const isForced = allLegalMoves.length === 1;
 
+      // Root-position comparison: reuse bestMove or Multi-PV line when available;
+      // otherwise run targeted root searchmoves for the played move when supported.
+      let playedMoveScore = evalAfter?.score;
+      let evaluationSource: MoveAnalysis['evaluationSource'] = 'post_move';
+
+      if (isForced) {
+        playedMoveScore = evalBefore?.score;
+        evaluationSource = 'forced';
+      } else if (isBestMove && AccuracyService.isValidScore(evalBefore?.score)) {
+        playedMoveScore = evalBefore.score;
+        evaluationSource = 'best_move';
+      } else {
+        const multiLine = evalBefore.topLines?.find(
+          (l) => l.pv?.[0]?.toLowerCase() === move.uci.toLowerCase() && AccuracyService.isValidScore(l.score)
+        );
+        if (multiLine) {
+          playedMoveScore = multiLine.score;
+          evaluationSource = 'multipv';
+        } else {
+          const prelimValid =
+            AccuracyService.isValidScore(evalBefore?.score) &&
+            AccuracyService.isValidScore(evalAfter?.score);
+          const prelimCpl = prelimValid
+            ? AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, move.turn)
+            : 0;
+          const prelimDeltaWp = prelimValid
+            ? Math.max(
+                0,
+                AccuracyService.getPlayerWinProbability(evalBefore.score, move.turn) -
+                  AccuracyService.getPlayerWinProbability(evalAfter.score, move.turn)
+              )
+            : 0;
+          const isMateTransition =
+            evalBefore?.score?.type === 'mate' || evalAfter?.score?.type === 'mate';
+
+          if (
+            !evalAfter.isTerminal &&
+            move.uci &&
+            (prelimCpl >= 15 || prelimDeltaWp >= 2 || isMateTransition)
+          ) {
+            try {
+              const rootPlayed = await engineClient.evaluatePosition(move.fenBefore, {
+                depth,
+                timeLimitMs: depthPriority ? 0 : movetimeMs,
+                depthPriority,
+                multipv: 1,
+                searchMoves: [move.uci],
+                signal,
+              });
+              if (AccuracyService.isValidScore(rootPlayed?.score)) {
+                playedMoveScore = rootPlayed.score;
+                evaluationSource = 'root_searchmoves';
+              }
+            } catch (err: any) {
+              if (err?.name === 'AbortError' || signal?.aborted) throw err;
+              // Fallback gracefully to evalAfter.score if restricted search fails
+            }
+          }
+        }
+      }
+
       const hasValidScores =
         AccuracyService.isValidScore(evalBefore?.score) &&
-        AccuracyService.isValidScore(evalAfter?.score);
+        AccuracyService.isValidScore(playedMoveScore);
 
       const winProbBefore = hasValidScores
         ? AccuracyService.getPlayerWinProbability(evalBefore.score, move.turn)
         : 50;
       let winProbAfter = hasValidScores
-        ? AccuracyService.getPlayerWinProbability(evalAfter.score, move.turn)
+        ? AccuracyService.getPlayerWinProbability(playedMoveScore!, move.turn)
         : 50;
       let cpl = hasValidScores
-        ? AccuracyService.calculateCentipawnLoss(evalBefore.score, evalAfter.score, move.turn)
+        ? AccuracyService.calculateCentipawnLoss(evalBefore.score, playedMoveScore!, move.turn)
         : 0;
 
       const currentSanPrefix = moves.slice(0, i + 1).map((m) => m.san);
-      const isBook = hasValidScores && i < 20 && cpl <= 30 && isOpeningBookMove(currentSanPrefix);
+      const isBook = hasValidScores && i < 20 && isOpeningBookMove(currentSanPrefix);
 
       let moveAccuracy: number | null = null;
 
       if (hasValidScores) {
-        if (isBestMove || isForced || isBook) {
-          cpl = isBestMove || isForced ? 0 : cpl;
+        if (isBestMove || isForced) {
+          cpl = 0;
           moveAccuracy = 100;
           winProbAfter = Math.max(winProbBefore, winProbAfter);
         } else if (accuracyMode === 'lichess') {
           moveAccuracy = AccuracyService.calculateLichessMoveAccuracy(winProbBefore, winProbAfter);
+        } else if (accuracyMode === 'balanced') {
+          moveAccuracy = AccuracyService.calculateBalancedMoveAccuracy(
+            winProbBefore,
+            winProbAfter,
+            cpl,
+            evalBefore.score,
+            playedMoveScore,
+            move.turn
+          );
         } else {
           moveAccuracy = AccuracyService.calculateMoveAccuracy(winProbBefore, winProbAfter, cpl);
         }
@@ -218,7 +290,7 @@ export class ReviewPipeline {
         bestMoveSan,
         turn: move.turn,
         evalBefore: evalBefore.score,
-        evalAfter: evalAfter.score,
+        evalAfter: playedMoveScore || evalAfter.score,
         centipawnLoss: cpl,
         winProbBefore,
         winProbAfter,
@@ -240,6 +312,8 @@ export class ReviewPipeline {
         fenAfter: move.fenAfter,
         evalBefore,
         evalAfter,
+        playedMoveScore,
+        evaluationSource,
         wdlBefore: evalBefore.wdl,
         wdlAfter: evalAfter.wdl,
         achievedDepth: evalBefore.depth,
@@ -250,6 +324,8 @@ export class ReviewPipeline {
         winProbabilityAfter: Math.round(winProbAfter * 10) / 10,
         accuracy: moveAccuracy,
         isEvaluated: moveAccuracy !== null,
+        isForced,
+        isBook,
         classification: classificationResult.classification,
         commentary: classificationResult.commentary,
         phase,
@@ -257,16 +333,21 @@ export class ReviewPipeline {
 
       analyzedMoves.push(moveAnalysis);
 
+      // Exclude genuinely forced 1-legal-move decisions from aggregate player accuracy/ACPL
+      const aggAcc = isForced ? null : moveAccuracy;
+      const aggCpl = isForced ? null : (moveAccuracy !== null ? cpl : null);
+      const aggWp = isForced ? null : (hasValidScores ? winProbBefore : null);
+
       if (move.turn === 'w') {
-        whiteAccuracies.push(moveAccuracy);
-        whiteCpls.push(moveAccuracy !== null ? cpl : null);
-        whiteWinProbs.push(hasValidScores ? winProbBefore : null);
+        whiteAccuracies.push(aggAcc);
+        whiteCpls.push(aggCpl);
+        whiteWinProbs.push(aggWp);
         if (moveAccuracy !== null && !isForced) whiteNonForcedEvalCount++;
         whiteClassifications[classificationResult.classification]++;
       } else {
-        blackAccuracies.push(moveAccuracy);
-        blackCpls.push(moveAccuracy !== null ? cpl : null);
-        blackWinProbs.push(hasValidScores ? winProbBefore : null);
+        blackAccuracies.push(aggAcc);
+        blackCpls.push(aggCpl);
+        blackWinProbs.push(aggWp);
         if (moveAccuracy !== null && !isForced) blackNonForcedEvalCount++;
         blackClassifications[classificationResult.classification]++;
       }
@@ -275,14 +356,31 @@ export class ReviewPipeline {
     }
 
     const whiteMetrics =
-      accuracyMode === 'lichess'
+      accuracyMode === 'lichess' || accuracyMode === 'balanced'
         ? AccuracyService.calculateLichessAggregateMetrics(whiteAccuracies, whiteCpls, whiteWinProbs)
         : AccuracyService.calculateAggregateMetrics(whiteAccuracies, whiteCpls);
 
     const blackMetrics =
-      accuracyMode === 'lichess'
+      accuracyMode === 'lichess' || accuracyMode === 'balanced'
         ? AccuracyService.calculateLichessAggregateMetrics(blackAccuracies, blackCpls, blackWinProbs)
         : AccuracyService.calculateAggregateMetrics(blackAccuracies, blackCpls);
+
+    const whiteNonForcedMoves = analyzedMoves.filter((m) => m.turn === 'w' && !m.isForced && m.isEvaluated);
+    const blackNonForcedMoves = analyzedMoves.filter((m) => m.turn === 'b' && !m.isForced && m.isEvaluated);
+    const whiteBestMatches = whiteNonForcedMoves.filter(
+      (m) => m.uci && m.bestMove && m.uci.toLowerCase() === m.bestMove.toLowerCase()
+    ).length;
+    const blackBestMatches = blackNonForcedMoves.filter(
+      (m) => m.uci && m.bestMove && m.uci.toLowerCase() === m.bestMove.toLowerCase()
+    ).length;
+    const whiteBestMoveRate =
+      whiteNonForcedMoves.length > 0 ? Math.round((whiteBestMatches / whiteNonForcedMoves.length) * 1000) / 10 : null;
+    const blackBestMoveRate =
+      blackNonForcedMoves.length > 0 ? Math.round((blackBestMatches / blackNonForcedMoves.length) * 1000) / 10 : null;
+    const whiteForcedCount = analyzedMoves.filter((m) => m.turn === 'w' && m.isForced).length;
+    const blackForcedCount = analyzedMoves.filter((m) => m.turn === 'b' && m.isForced).length;
+    const whiteBookCount = analyzedMoves.filter((m) => m.turn === 'w' && m.isBook).length;
+    const blackBookCount = analyzedMoves.filter((m) => m.turn === 'b' && m.isBook).length;
 
     const whitePerformanceDetails = AccuracyService.estimatePerformanceRatingDetails({
       accuracy: whiteMetrics.accuracy,
@@ -308,7 +406,7 @@ export class ReviewPipeline {
       engineId: currentEngineId,
       engineBuild,
       nnueNetwork,
-      accuracyVersion: accuracyMode === 'lichess' ? 'v3-sf19-lichess' : 'v3-sf19-standard',
+      accuracyVersion: `v3.0-phase5-${accuracyMode}`,
       accuracyMode,
       targetDepth: depth,
       achievedDepthAvg:
@@ -320,6 +418,12 @@ export class ReviewPipeline {
       blackAccuracy: blackMetrics.accuracy,
       whiteAcpl: whiteMetrics.acpl,
       blackAcpl: blackMetrics.acpl,
+      whiteBestMoveRate,
+      blackBestMoveRate,
+      whiteForcedCount,
+      blackForcedCount,
+      whiteBookCount,
+      blackBookCount,
       moves: analyzedMoves,
       whiteClassifications,
       blackClassifications,

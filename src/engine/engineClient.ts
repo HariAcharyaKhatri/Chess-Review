@@ -21,6 +21,7 @@ export interface EvaluateOptions {
   timeLimitMs?: number;
   depthPriority?: boolean;
   multipv?: number;
+  searchMoves?: string[];
   onTelemetry?: (telemetry: EngineTelemetry) => void;
   signal?: AbortSignal;
 }
@@ -884,6 +885,7 @@ export class EngineClient {
     let timeLimitMs = 3000;
     let depthPriority = false;
     let multipv = 1;
+    let searchMoves: string[] | undefined;
     let onTelemetry: ((t: EngineTelemetry) => void) | undefined;
     let signal: AbortSignal | undefined;
 
@@ -896,6 +898,7 @@ export class EngineClient {
       depthPriority = Boolean(optionsOrDepth.depthPriority);
       timeLimitMs = optionsOrDepth.timeLimitMs ?? (depthPriority ? 0 : 3000);
       multipv = Math.max(1, Math.min(5, optionsOrDepth.multipv || 1));
+      searchMoves = optionsOrDepth.searchMoves;
       onTelemetry = optionsOrDepth.onTelemetry;
       signal = optionsOrDepth.signal;
     }
@@ -952,7 +955,7 @@ export class EngineClient {
       }
 
       try {
-        return await this.executeSingleSearch(fen, depth, timeLimitMs, depthPriority, multipv, onTelemetry, signal);
+        return await this.executeSingleSearch(fen, depth, timeLimitMs, depthPriority, multipv, searchMoves, onTelemetry, signal);
       } catch (err: any) {
         lastErr = err;
         if (err?.name === 'AbortError' || signal?.aborted || attempt === maxAttempts) {
@@ -972,6 +975,7 @@ export class EngineClient {
     timeLimitMs: number,
     depthPriority: boolean,
     multipv: number,
+    searchMoves?: string[],
     onTelemetry?: (t: EngineTelemetry) => void,
     signal?: AbortSignal
   ): Promise<PositionEvaluation> {
@@ -1040,10 +1044,12 @@ export class EngineClient {
       }, safetyTimeoutMs);
 
       this.worker?.postMessage(`position fen ${fen}`);
-      const goCmd =
+      const baseGoCmd =
         depthPriority || timeLimitMs <= 0
           ? `go depth ${depth}`
           : `go depth ${depth} movetime ${timeLimitMs}`;
+      const safeMoves = (searchMoves || []).filter((m) => /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(m));
+      const goCmd = safeMoves.length > 0 ? `${baseGoCmd} searchmoves ${safeMoves.join(' ')}` : baseGoCmd;
       this.worker?.postMessage(goCmd);
 
       const origResolve = this.currentResolve;

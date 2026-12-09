@@ -2333,14 +2333,34 @@ export const ReviewPage: React.FC = () => {
                     />
 
                     <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <button
-                        onClick={() => handleRunInPageReview(true)}
-                        disabled={isRunningFullReview}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>Recalculate Accuracy</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="text-[11px] text-slate-400">Formula:</label>
+                        <select
+                          value={activeAnalysisResult.accuracyMode || 'standard'}
+                          onChange={async (e) => {
+                            const nextMode = e.target.value as 'standard' | 'balanced' | 'lichess';
+                            const updated = AccuracyService.recalculateGameAccuracy(activeAnalysisResult, nextMode);
+                            const saved = await storageService.saveAnalysisResultWithHistory(updated, true);
+                            setAnalysisResult(saved);
+                            seedCacheFromResult(saved);
+                          }}
+                          disabled={isRunningFullReview || viewingOriginalLegacy}
+                          className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-[11px] focus:outline-none focus:border-emerald-500"
+                          title="Recalculate accuracy from existing engine evaluations"
+                        >
+                          <option value="standard">Standard</option>
+                          <option value="balanced">Balanced (Phase 5)</option>
+                          <option value="lichess">Lichess-Inspired</option>
+                        </select>
+                        <button
+                          onClick={() => handleRunInPageReview(true)}
+                          disabled={isRunningFullReview}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Reanalyse Engine</span>
+                        </button>
+                      </div>
                       <Link
                         to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors inline-flex items-center gap-1"

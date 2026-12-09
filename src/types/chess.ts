@@ -50,7 +50,8 @@ export type MoveClassification =
   | 'blunder'
   | 'missed_win'
   | 'forced'
-  | 'book';
+  | 'book'
+  | 'unevaluated';
 
 export type EngineVariant = 'auto' | 'lite' | 'full';
 
@@ -60,7 +61,7 @@ export type EngineRuntimeId =
   | 'stockfish-19-asm'
   | 'stockfish-10';
 
-export type AccuracyMode = 'standard' | 'lichess';
+export type AccuracyMode = 'standard' | 'lichess' | 'balanced';
 
 export type WdlSource = 'stockfish_wdl' | 'maia3_value' | 'terminal' | 'unavailable';
 
@@ -134,7 +135,7 @@ export interface PerformanceEstimate {
   isExperimental: boolean;
   sufficientData: boolean;
   evaluatedMoveCount: number;
-  method: 'acpl_calibrated_v2' | 'fide_tpr';
+  method: 'acpl_calibrated_v2' | 'experimental_move_quality_v3' | 'fide_tpr';
   reason?: string;
 }
 
@@ -205,6 +206,8 @@ export interface MoveAnalysis {
   fenAfter: string;
   evalBefore: PositionEvaluation;
   evalAfter: PositionEvaluation;
+  playedMoveScore?: EngineScore;
+  evaluationSource?: 'root_searchmoves' | 'multipv' | 'post_move' | 'best_move' | 'forced';
   wdlBefore?: WdlProbability;
   wdlAfter?: WdlProbability;
   achievedDepth?: number;
@@ -215,6 +218,8 @@ export interface MoveAnalysis {
   winProbabilityAfter: number;  // 0 to 100
   accuracy: number | null; // 0 to 100, or null if engine evaluation was unavailable
   isEvaluated?: boolean;
+  isForced?: boolean;
+  isBook?: boolean;
   classification: MoveClassification;
   commentary: string;
   phase?: 'opening' | 'middlegame' | 'endgame';
@@ -236,6 +241,10 @@ export interface GamePhaseMetrics {
   endgame: PhaseAccuracy;
 }
 
+export type ClassificationCounts = Record<Exclude<MoveClassification, 'unevaluated'>, number> & {
+  unevaluated?: number;
+};
+
 export interface GameAnalysisResult {
   gameId: string;
   analyzedAt: string;
@@ -255,14 +264,22 @@ export interface GameAnalysisResult {
   whiteAcpl: number | null; // Average Centipawn Loss
   blackAcpl: number | null;
   moves: MoveAnalysis[];
-  whiteClassifications: Record<MoveClassification, number>;
-  blackClassifications: Record<MoveClassification, number>;
+  whiteClassifications: ClassificationCounts;
+  blackClassifications: ClassificationCounts;
   totalPlies: number;
   whitePerformanceRating?: number | null;
   blackPerformanceRating?: number | null;
   whitePerformanceDetails?: PerformanceEstimate;
   blackPerformanceDetails?: PerformanceEstimate;
   phaseMetrics?: GamePhaseMetrics;
+  whiteBestMoveRate?: number | null;
+  blackBestMoveRate?: number | null;
+  whiteForcedCount?: number;
+  blackForcedCount?: number;
+  whiteBookCount?: number;
+  blackBookCount?: number;
+  whiteConversionQuality?: number | null;
+  blackConversionQuality?: number | null;
   previousAnalysis?: GameAnalysisResult;
 }
 

@@ -1,4 +1,5 @@
 import { MoveClassification, EngineScore } from '../types/chess';
+import { AccuracyService } from './accuracy';
 
 export interface MoveContext {
   san: string;
@@ -34,7 +35,6 @@ export class ClassificationService {
       winProbBefore,
       winProbAfter,
       legalMoveCount,
-      ply,
       evalBefore,
       evalAfter,
       isBook,
@@ -48,8 +48,16 @@ export class ClassificationService {
       };
     }
 
-    // 2. Book opening moves (from verified openings database or early plies with negligible loss)
-    if (isBook || (ply <= 6 && centipawnLoss <= 20)) {
+    // 2. Unevaluated check when engine score is unavailable
+    if (!AccuracyService.isValidScore(evalBefore) || !AccuracyService.isValidScore(evalAfter)) {
+      return {
+        classification: 'unevaluated',
+        commentary: 'Engine evaluation unavailable for this move.',
+      };
+    }
+
+    // 3. Verified Book opening moves (from verified openings database only)
+    if (isBook) {
       return {
         classification: 'book',
         commentary: `Book move. Standard opening theory (${san}).`,
@@ -102,17 +110,24 @@ export class ClassificationService {
 
     const bestTxt = bestMoveSan ? ` Best was ${bestMoveSan}.` : '';
 
-    // 7. Missed win: player was winning comfortably, but surrendered advantage back to equal or losing
-    if (wasWinning && nowEqualOrLosing && (deltaWinProb >= 20 || centipawnLoss >= 180)) {
+    // 7. Missed win: missed a forced mate or surrendered a winning advantage back to equal/losing
+    const playerHadForcedMate =
+      evalBefore.type === 'mate' &&
+      ((context.turn === 'w' && evalBefore.value > 0) || (context.turn === 'b' && evalBefore.value < 0));
+    const playerStillHasMate =
+      evalAfter.type === 'mate' &&
+      ((context.turn === 'w' && evalAfter.value > 0) || (context.turn === 'b' && evalAfter.value < 0));
+
+    if ((playerHadForcedMate && !playerStillHasMate) || (wasWinning && nowEqualOrLosing && (deltaWinProb >= 20 || centipawnLoss >= 180))) {
       return {
         classification: 'missed_win',
-        commentary: `Missed win. A winning tactical advantage was let slip.${bestTxt}`,
+        commentary: playerHadForcedMate
+          ? `Missed win. A forced checkmate sequence was missed.${bestTxt}`
+          : `Missed win. A winning tactical advantage was let slip.${bestTxt}`,
       };
     }
 
-    // 8. Decisive Advantage Handling (Winning Simplification)
-    // If the player remains overwhelmingly winning (winProbAfter >= 80%),
-    // selecting a safe simplification or slightly slower winning path is NEVER a blunder or mistake.
+    // 8. Decisive Advantage Handling (Winning Simplification vs Conversion Error)
     if (winProbBefore >= 85 && winProbAfter >= 80) {
       if (centipawnLoss <= 40 || deltaWinProb <= 2) {
         return {
@@ -120,10 +135,16 @@ export class ClassificationService {
           commentary: 'Excellent move. Simplifies the position while retaining a crushing advantage.',
         };
       }
-      if (centipawnLoss <= 150 || deltaWinProb <= 6) {
+      if (centipawnLoss < 120 && deltaWinProb <= 6) {
         return {
           classification: 'good',
           commentary: 'Good move. Maintains a decisive winning advantage.',
+        };
+      }
+      if (centipawnLoss >= 300) {
+        return {
+          classification: 'mistake',
+          commentary: `Mistake. Loses substantial advantage (${centipawnLoss} cp) despite remaining ahead.${bestTxt}`,
         };
       }
       return {

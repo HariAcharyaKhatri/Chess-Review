@@ -198,8 +198,25 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
 
       {/* Numerical Metrics Grid */}
       <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/60 text-center text-[11px] text-slate-400">
-        <div>
-          Win Prob: <strong className="text-slate-200 font-mono">{activeMove.winProbabilityAfter}%</strong>
+        <div
+          title={
+            activeMove.wdlAfter
+              ? 'Engine three-outcome White / Draw / Black probability'
+              : 'Centipawn-derived two-outcome expected score used in accuracy calculation'
+          }
+        >
+          {activeMove.wdlAfter ? (
+            <>
+              WDL:{' '}
+              <strong className="text-slate-200 font-mono">
+                {Math.round(activeMove.wdlAfter.white)}/{Math.round(activeMove.wdlAfter.draw)}/{Math.round(activeMove.wdlAfter.black)}
+              </strong>
+            </>
+          ) : (
+            <>
+              Exp. Score: <strong className="text-slate-200 font-mono">{activeMove.winProbabilityAfter}%</strong>
+            </>
+          )}
         </div>
         <div>
           Move Acc:{' '}

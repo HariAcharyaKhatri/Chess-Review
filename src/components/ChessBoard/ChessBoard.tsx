@@ -73,6 +73,7 @@ const BADGE_STYLES: Record<
   mistake: { symbol: '?', bg: 'bg-orange-500 text-white border-orange-200', label: 'Mistake' },
   missed_win: { symbol: '✖', bg: 'bg-rose-500 text-white border-rose-200', label: 'Missed Win' },
   blunder: { symbol: '??', bg: 'bg-red-600 text-white border-red-200', label: 'Blunder' },
+  unevaluated: { symbol: '?', bg: 'bg-slate-600 text-slate-200 border-slate-400', label: 'Unevaluated' },
 };
 
 export const ChessBoard: React.FC<ChessBoardProps> = ({

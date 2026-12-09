@@ -547,8 +547,9 @@ export const AnalysisPage: React.FC = () => {
                     }
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="standard">Standard Balanced</option>
-                    <option value="lichess">Lichess Compatible</option>
+                    <option value="standard">Standard (Win% Decay)</option>
+                    <option value="balanced">Balanced (Conversion-Calibrated)</option>
+                    <option value="lichess">Lichess-Inspired (Volatility + Harmonic)</option>
                   </select>
                 </div>
 

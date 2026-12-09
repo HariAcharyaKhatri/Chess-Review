@@ -181,8 +181,9 @@ export const SettingsPage: React.FC = () => {
                 }
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
               >
-                <option value="standard">Standard (Balanced Win% Mean)</option>
-                <option value="lichess">Lichess Compatible (Volatility-Weighted + Harmonic Mean)</option>
+                <option value="standard">Standard (Win% Decay + Lost Guard)</option>
+                <option value="balanced">Balanced (Phase 5 Conversion-Calibrated)</option>
+                <option value="lichess">Lichess-Inspired (Volatility-Weighted + Harmonic Mean)</option>
               </select>
               <span className="text-[11px] text-slate-500 mt-1 block">
                 Lichess mode weights sharp positions more heavily and penalizes major blunders.

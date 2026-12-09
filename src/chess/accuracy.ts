@@ -1,6 +1,8 @@
 import {
   EngineScore,
   MoveAnalysis,
+  GameAnalysisResult,
+  AccuracyMode,
   GamePhaseMetrics,
   PhaseAccuracy,
   PerformanceEstimate,
@@ -138,6 +140,56 @@ export class AccuracyService {
     }
     const delta = Math.max(0, winProbBefore - winProbAfter);
     const raw = 103.1668 * Math.exp(-0.04354 * delta) - 3.1668;
+    if (!Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+  }
+
+  /**
+   * Balanced Move Accuracy (Phase 5):
+   * Combines winning-chance loss with a dominant-position conversion guard
+   * (so dropping +8.0 -> +3.0 or missing forced mates is penalized proportionally
+   * instead of scoring 98-100%) and a lost-position guard.
+   */
+  static calculateBalancedMoveAccuracy(
+    winProbBefore: number,
+    winProbAfter: number,
+    centipawnLoss: number = 0,
+    evalBefore?: EngineScore | null,
+    evalAfter?: EngineScore | null,
+    turn?: 'w' | 'b'
+  ): number | null {
+    if (!Number.isFinite(winProbBefore) || !Number.isFinite(winProbAfter) || !Number.isFinite(centipawnLoss)) {
+      return null;
+    }
+    const safeCpl = Math.max(0, centipawnLoss);
+    const deltaWinProb = Math.max(0, winProbBefore - winProbAfter);
+
+    if (deltaWinProb <= 0.35 && safeCpl <= 8) return 100;
+
+    const effectiveDelta = Math.max(0, deltaWinProb - 0.25);
+    const wpAccuracy = 103.1668 * Math.exp(-0.04354 * effectiveDelta) - 3.1668;
+
+    // Dominant-position conversion guard: losing >= 80 cp when already >= 80% winning
+    let conversionAccuracy = 100;
+    if (winProbBefore >= 80 && safeCpl >= 80) {
+      conversionAccuracy = 100 * Math.exp(-0.0014 * (safeCpl - 40));
+      if (
+        evalBefore?.type === 'mate' &&
+        ((turn === 'w' && evalBefore.value > 0) || (turn === 'b' && evalBefore.value < 0) || !turn) &&
+        evalAfter?.type !== 'mate'
+      ) {
+        conversionAccuracy *= 0.85;
+      }
+      conversionAccuracy = 0.4 * wpAccuracy + 0.6 * conversionAccuracy;
+    }
+
+    // Lost-position guard
+    let lostGuard = 100;
+    if (winProbBefore < 20 && safeCpl > 60) {
+      lostGuard = 100 * Math.exp(-0.0045 * safeCpl);
+    }
+
+    const raw = Math.min(wpAccuracy, conversionAccuracy, lostGuard);
     if (!Number.isFinite(raw)) return null;
     return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
   }
@@ -310,7 +362,7 @@ export class AccuracyService {
         isExperimental: true,
         sufficientData: false,
         evaluatedMoveCount,
-        method: 'acpl_calibrated_v2',
+        method: 'experimental_move_quality_v3',
         reason:
           evaluatedMoveCount < MIN_MOVES_FOR_PERF
             ? `Insufficient data for performance estimation (${evaluatedMoveCount}/${MIN_MOVES_FOR_PERF} non-forced evaluated moves).`
@@ -329,7 +381,7 @@ export class AccuracyService {
         isExperimental: true,
         sufficientData: false,
         evaluatedMoveCount,
-        method: 'acpl_calibrated_v2',
+        method: 'experimental_move_quality_v3',
         reason: 'Insufficient data for performance estimation.',
       };
     }
@@ -350,7 +402,94 @@ export class AccuracyService {
       isExperimental: true,
       sufficientData: true,
       evaluatedMoveCount,
-      method: 'acpl_calibrated_v2',
+      method: 'experimental_move_quality_v3',
+      reason: 'Experimental single-game move-quality estimate (not an official Elo or statistical confidence interval).',
+    };
+  }
+
+  /**
+   * Recalculates game-level accuracy from existing MoveAnalysis evaluations under any AccuracyMode
+   * ('standard' | 'lichess' | 'balanced') without re-running Stockfish.
+   */
+  static recalculateGameAccuracy(
+    result: GameAnalysisResult,
+    mode: AccuracyMode
+  ): GameAnalysisResult {
+    const wAcc: Array<number | null> = [];
+    const bAcc: Array<number | null> = [];
+    const wCpl: Array<number | null> = [];
+    const bCpl: Array<number | null> = [];
+    const wWp: Array<number | null> = [];
+    const bWp: Array<number | null> = [];
+
+    const updatedMoves: MoveAnalysis[] = result.moves.map((m) => {
+      const scoreAfter = m.playedMoveScore || m.evalAfter?.score;
+      const valid = this.isValidScore(m.evalBefore?.score) && this.isValidScore(scoreAfter);
+      if (!valid) {
+        if (m.turn === 'w') {
+          wAcc.push(null);
+          wCpl.push(null);
+          wWp.push(null);
+        } else {
+          bAcc.push(null);
+          bCpl.push(null);
+          bWp.push(null);
+        }
+        return { ...m, accuracy: null, isEvaluated: false };
+      }
+
+      const wpB = this.getPlayerWinProbability(m.evalBefore.score, m.turn);
+      const wpA = this.getPlayerWinProbability(scoreAfter!, m.turn);
+      const isBest = Boolean(m.uci && m.bestMove && m.uci.toLowerCase() === m.bestMove.toLowerCase());
+      const cpl = isBest ? 0 : this.calculateCentipawnLoss(m.evalBefore.score, scoreAfter!, m.turn);
+      const isForced = m.isForced ?? m.classification === 'forced';
+
+      let moveAcc: number | null;
+      if (isBest) {
+        moveAcc = 100;
+      } else if (mode === 'lichess') {
+        moveAcc = this.calculateLichessMoveAccuracy(wpB, wpA);
+      } else if (mode === 'balanced') {
+        moveAcc = this.calculateBalancedMoveAccuracy(wpB, wpA, cpl, m.evalBefore.score, scoreAfter, m.turn);
+      } else {
+        moveAcc = this.calculateMoveAccuracy(wpB, wpA, cpl);
+      }
+
+      // Exclude genuinely forced 1-legal-move positions from player aggregate accuracy
+      const aggAcc = isForced ? null : moveAcc;
+      const aggCpl = isForced ? null : cpl;
+      if (m.turn === 'w') {
+        wAcc.push(aggAcc);
+        wCpl.push(aggCpl);
+        wWp.push(isForced ? null : wpB);
+      } else {
+        bAcc.push(aggAcc);
+        bCpl.push(aggCpl);
+        bWp.push(isForced ? null : wpB);
+      }
+
+      return { ...m, accuracy: moveAcc, centipawnLoss: cpl, isEvaluated: moveAcc !== null };
+    });
+
+    const wMetrics =
+      mode === 'lichess' || mode === 'balanced'
+        ? this.calculateLichessAggregateMetrics(wAcc, wCpl, wWp)
+        : this.calculateAggregateMetrics(wAcc, wCpl);
+    const bMetrics =
+      mode === 'lichess' || mode === 'balanced'
+        ? this.calculateLichessAggregateMetrics(bAcc, bCpl, bWp)
+        : this.calculateAggregateMetrics(bAcc, bCpl);
+
+    return {
+      ...result,
+      accuracyMode: mode,
+      accuracyVersion: 'v3.0-phase5',
+      whiteAccuracy: wMetrics.accuracy,
+      blackAccuracy: bMetrics.accuracy,
+      whiteAcpl: wMetrics.acpl,
+      blackAcpl: bMetrics.acpl,
+      moves: updatedMoves,
+      phaseMetrics: this.calculatePhaseMetrics(updatedMoves),
     };
   }
 

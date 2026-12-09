@@ -69,14 +69,19 @@ export const AccuracyCard: React.FC<AccuracyCardProps> = ({
           <Award className="h-4 w-4 text-emerald-400" />
           <span>Performance &amp; Accuracy</span>
         </h3>
-        <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+        <div
+          className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400"
+          title={`Engine: ${result.engineVersion} | Target Depth: ${result.targetDepth} | Achieved Avg: ${result.achievedDepthAvg ?? result.targetDepth} | Mode: ${result.accuracyMode || 'standard'} | Version: ${result.accuracyVersion || 'legacy'}`}
+        >
           {isLegacy && (
             <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-sans font-bold">
               Legacy SF10
             </span>
           )}
-          <span>Depth {result.targetDepth}</span>
+          <span>Depth {result.achievedDepthAvg ?? result.targetDepth}</span>
           {result.accuracyMode === 'lichess' && <span>• Lichess Mode</span>}
+          {result.accuracyMode === 'balanced' && <span>• Balanced Mode</span>}
+          {(!result.accuracyMode || result.accuracyMode === 'standard') && <span>• Standard Mode</span>}
         </div>
       </div>
 

@@ -1,0 +1,44 @@
+[
+  {
+    "label": "Tarek-lotfy vs HariAcharyaKhatri (189028275404, ~760 Bullet)",
+    "plies": 66,
+    "white": {
+      "old": 77,
+      "balanced": 66.5,
+      "lichess": 80.2
+    },
+    "black": {
+      "old": 96.8,
+      "balanced": 92,
+      "lichess": 93
+    }
+  },
+  {
+    "label": "Gukesh vs Sindarov (GM Classical)",
+    "plies": 67,
+    "white": {
+      "old": 94.6,
+      "balanced": 89.7,
+      "lichess": 89.4
+    },
+    "black": {
+      "old": 90.2,
+      "balanced": 80.5,
+      "lichess": 80.1
+    }
+  },
+  {
+    "label": "Byrne vs Fischer 1956 (GM)",
+    "plies": 82,
+    "white": {
+      "old": 88.2,
+      "balanced": 56.6,
+      "lichess": 89.8
+    },
+    "black": {
+      "old": 98.8,
+      "balanced": 98.5,
+      "lichess": 98.4
+    }
+  }
+]
