@@ -1,4 +1,5 @@
-import { GameAnalysisResult, GameMetadata, MoveAnalysis } from '../types/chess';
+import { Chess } from 'chess.js';
+import { GameAnalysisResult, GameMetadata, MoveAnalysis, EngineScore } from '../types/chess';
 import { TacticalDetectionService } from './tacticalDetectionService';
 import { AccuracyService } from '../chess/accuracy';
 
@@ -15,6 +16,8 @@ export interface PersonalPuzzle {
   id: string;
   sourceGameId: string;
   sourceTitle: string;
+  sourceWhite?: string;
+  sourceBlack?: string;
   moveNumber: number;
   ply: number;
   fen: string;
@@ -23,9 +26,12 @@ export interface PersonalPuzzle {
   themes: string[];
   verifiedSolutionUci: string;
   verifiedSolutionSan: string;
+  solutionLineUci: string[];
+  solutionLineSan: string[];
   acceptableAlternativesUci: string[];
   playedBadMoveSan: string;
   centipawnLoss: number;
+  evalBeforeScore?: EngineScore;
   difficulty: 'easy' | 'medium' | 'hard';
   supportingPv: string[];
   sourceAnalysisVersion: string;
@@ -102,10 +108,15 @@ export class PuzzleGenerationService {
         const difficulty: PersonalPuzzle['difficulty'] =
           m.centipawnLoss >= 300 ? 'easy' : m.centipawnLoss >= 180 ? 'medium' : 'hard';
 
+        // Extract verified multi-move solution ONLY for clear tactical/mate lines where >=3 legal plies exist
+        const { solutionUci, solutionSan } = this.extractVerifiedSolutionLine(m, category);
+
         puzzles.push({
           id: `puz_${res.gameId}_${m.ply}`,
           sourceGameId: res.gameId,
           sourceTitle: `${game.white} vs ${game.black}`,
+          sourceWhite: game.white,
+          sourceBlack: game.black,
           moveNumber: Math.ceil(m.ply / 2),
           ply: m.ply,
           fen: m.fenBefore,
@@ -114,9 +125,12 @@ export class PuzzleGenerationService {
           themes,
           verifiedSolutionUci: m.bestMove,
           verifiedSolutionSan: m.bestMoveSan || m.bestMove,
+          solutionLineUci: solutionUci,
+          solutionLineSan: solutionSan,
           acceptableAlternativesUci: alternatives,
           playedBadMoveSan: m.san,
           centipawnLoss: m.centipawnLoss,
+          evalBeforeScore: m.evalBefore.score,
           difficulty,
           supportingPv: m.evalBefore.pvSan?.slice(0, 5) || [m.bestMoveSan || m.bestMove],
           sourceAnalysisVersion: res.accuracyVersion || res.engineVersion || 'v3',
@@ -143,15 +157,58 @@ export class PuzzleGenerationService {
     return 'find_best_move';
   }
 
-  static validateMoveAttempt(puzzle: PersonalPuzzle, uciMove: string): {
+  private static extractVerifiedSolutionLine(
+    m: MoveAnalysis,
+    category: PuzzleCategory
+  ): { solutionUci: string[]; solutionSan: string[] } {
+    const pv = m.evalBefore.pv || [];
+    const fallback = {
+      solutionUci: [m.bestMove],
+      solutionSan: [m.bestMoveSan || m.bestMove],
+    };
+    // Only build multi-move puzzles for forced mates or verified tactical strikes with >= 3 legal PV moves
+    const allowMulti = category === 'find_forced_mate' || (category === 'find_tactic' && pv.length >= 3);
+    if (!allowMulti || pv.length < 3) return fallback;
+
+    try {
+      const c = new Chess(m.fenBefore);
+      const ucis: string[] = [];
+      const sans: string[] = [];
+      for (const uci of pv.slice(0, 3)) {
+        const mv = c.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          promotion: uci.slice(4, 5) || undefined,
+        });
+        if (!mv) break;
+        ucis.push(uci);
+        sans.push(mv.san);
+        if (c.isCheckmate()) break;
+      }
+      // Require odd number of plies so puzzle ends cleanly on user's move (1 or 3 plies)
+      if (ucis.length === 3 && ucis[0].toLowerCase() === m.bestMove.toLowerCase()) {
+        return { solutionUci: ucis, solutionSan: sans };
+      }
+    } catch {
+      // Fallback safely to single-move puzzle
+    }
+    return fallback;
+  }
+
+  static validateMoveAttempt(
+    puzzle: PersonalPuzzle,
+    uciMove: string,
+    stepIndex: number = 0
+  ): {
     correct: boolean;
     isAlternative: boolean;
   } {
     const normalized = uciMove.toLowerCase();
-    if (normalized === puzzle.verifiedSolutionUci.toLowerCase()) {
+    const expected = (puzzle.solutionLineUci?.[stepIndex] || puzzle.verifiedSolutionUci).toLowerCase();
+    if (normalized === expected) {
       return { correct: true, isAlternative: false };
     }
-    if (puzzle.acceptableAlternativesUci.some((a) => a.toLowerCase() === normalized)) {
+    if (stepIndex === 0 && puzzle.acceptableAlternativesUci.some((a) => a.toLowerCase() === normalized)) {
       return { correct: true, isAlternative: true };
     }
     return { correct: false, isAlternative: false };

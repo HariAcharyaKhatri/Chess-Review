@@ -2,6 +2,7 @@ import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { GameMetadata, GameAnalysisResult, EngineSettings, PlayerStats, AnalysisSession, BenchmarkResult } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
 import { PuzzleGenerationService } from '../services/puzzleGenerationService';
+import { RepertoireService } from '../services/repertoireService';
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -481,6 +482,8 @@ class StorageService {
       sessions,
       settings,
       puzzleSrsProgress: PuzzleGenerationService.loadProgress(),
+      repertoires: RepertoireService.loadRepertoires(),
+      openingSrsMastery: RepertoireService.loadMastery(),
     };
 
     return JSON.stringify(data, null, 2);
@@ -530,6 +533,22 @@ class StorageService {
     if (data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object') {
       const existing = mode === 'replace' ? {} : PuzzleGenerationService.loadProgress();
       PuzzleGenerationService.saveProgress({ ...existing, ...data.puzzleSrsProgress });
+    }
+
+    if (Array.isArray(data.repertoires)) {
+      if (mode === 'replace') {
+        RepertoireService.saveRepertoires(data.repertoires);
+      } else {
+        const existing = RepertoireService.loadRepertoires();
+        const existingIds = new Set(existing.map((r) => r.id));
+        const merged = [...existing, ...data.repertoires.filter((r: any) => r && r.id && !existingIds.has(r.id))];
+        RepertoireService.saveRepertoires(merged);
+      }
+    }
+
+    if (data.openingSrsMastery && typeof data.openingSrsMastery === 'object') {
+      const existingM = mode === 'replace' ? {} : RepertoireService.loadMastery();
+      RepertoireService.saveMastery({ ...existingM, ...data.openingSrsMastery });
     }
 
     let settingsRestored = false;

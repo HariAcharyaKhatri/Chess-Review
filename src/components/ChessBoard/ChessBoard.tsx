@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ChessPiece } from './ChessPieces';
 import { PositionService, BoardSquare } from '../../chess/positionService';
 import { MoveClassification } from '../../types/chess';
@@ -112,6 +112,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square; color: 'w' | 'b' } | null>(null);
   const [rightDragStart, setRightDragStart] = useState<Square | null>(null);
   const [annotateSource, setAnnotateSource] = useState<Square | null>(null);
+  const [touchDragFrom, setTouchDragFrom] = useState<Square | null>(null);
+  const [glidingPiece, setGlidingPiece] = useState<{
+    color: 'w' | 'b';
+    type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
+    from: string;
+    to: string;
+    active: boolean;
+  } | null>(null);
+  const prevFenRef = useRef<string>(fen);
+  const animTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setSelectedSquare(null);
@@ -120,7 +130,69 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     setPendingPromotion(null);
     setRightDragStart(null);
     setAnnotateSource(null);
+    setTouchDragFrom(null);
+
+    const prevFen = prevFenRef.current;
+    prevFenRef.current = fen;
+    if (prevFen === fen) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    try {
+      const prevBoard = PositionService.getBoard(prevFen);
+      const nextBoard = PositionService.getBoard(fen);
+      const vacated: BoardSquare[] = [];
+      const appeared: BoardSquare[] = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const pb = prevBoard[r]?.[c];
+          const nb = nextBoard[r]?.[c];
+          if (!pb || !nb) continue;
+          const prevKey = pb.piece ? `${pb.color}${pb.piece}` : '';
+          const nextKey = nb.piece ? `${nb.color}${nb.piece}` : '';
+          if (prevKey !== nextKey) {
+            if (pb.piece && !nb.piece) vacated.push(pb);
+            if (nb.piece && prevKey !== nextKey) appeared.push(nb);
+          }
+        }
+      }
+
+      if (vacated.length > 0 && appeared.length > 0 && vacated.length <= 2 && appeared.length <= 2) {
+        // Prefer king during castling, otherwise matching piece/color
+        const dest = appeared.find((a) => vacated.some((v) => v.color === a.color && v.piece === a.piece)) || appeared[0];
+        const src = vacated.find((v) => v.color === dest.color && v.piece === dest.piece) || vacated[0];
+        if (src && dest && src.square !== dest.square && dest.piece && dest.color) {
+          if (animTimeoutRef.current) clearTimeout(animTimeoutRef.current);
+          setGlidingPiece({
+            color: dest.color,
+            type: dest.piece,
+            from: src.square,
+            to: dest.square,
+            active: false,
+          });
+          const raf = requestAnimationFrame(() => {
+            setGlidingPiece((g) => (g ? { ...g, active: true } : null));
+          });
+          animTimeoutRef.current = setTimeout(() => {
+            setGlidingPiece(null);
+            animTimeoutRef.current = null;
+          }, 210);
+          return () => cancelAnimationFrame(raf);
+        }
+      }
+    } catch {
+      // Ignore invalid FEN diff
+    }
   }, [fen]);
+
+  useEffect(() => {
+    return () => {
+      if (animTimeoutRef.current) clearTimeout(animTimeoutRef.current);
+    };
+  }, []);
 
   const boardMatrix = PositionService.getBoard(fen);
   const isWhiteOrientation = orientation === 'white';
@@ -331,6 +403,25 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 onClick={() => handleSquareClick(sqData)}
                 onMouseDown={(e) => handleSquareMouseDown(e, sqData.square)}
                 onMouseUp={(e) => handleSquareMouseUp(e, sqData.square)}
+                onTouchStart={() => {
+                  if (interactive && !annotationMode && sqData.color === turn) {
+                    setTouchDragFrom(sqData.square);
+                  }
+                }}
+                onTouchEnd={(e) => {
+                  if (!interactive || annotationMode || !touchDragFrom) return;
+                  const touch = e.changedTouches[0];
+                  if (!touch) return;
+                  const el = document.elementFromPoint(touch.clientX, touch.clientY)?.closest?.('[data-square]');
+                  const targetSq = el?.getAttribute?.('data-square') as Square | null;
+                  const fromSq = touchDragFrom;
+                  setTouchDragFrom(null);
+                  if (targetSq && targetSq !== fromSq) {
+                    e.preventDefault();
+                    const moves = PositionService.getLegalMovesForSquare(fen, fromSq);
+                    attemptMove(fromSq, targetSq, moves);
+                  }
+                }}
                 onDragOver={(e) => {
                   if (interactive) e.preventDefault();
                 }}
@@ -396,7 +487,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 )}
 
                 {/* Chess Piece */}
-                {sqData.piece && sqData.color && (
+                {sqData.piece && sqData.color && !(glidingPiece && glidingPiece.to === sqData.square) && (
                   <div
                     draggable={interactive && sqData.color === turn}
                     onDragStart={(e) => handleDragStart(e, sqData)}
@@ -412,6 +503,36 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           })
         )}
       </div>
+
+      {/* Smooth Piece-Glide Overlay */}
+      {glidingPiece && (() => {
+        const getTopLeft = (sq: string) => {
+          const f = sq.charCodeAt(0) - 97;
+          const r = parseInt(sq[1], 10) - 1;
+          const col = isWhiteOrientation ? f : 7 - f;
+          const row = isWhiteOrientation ? 7 - r : r;
+          return { left: `${col * 12.5}%`, top: `${row * 12.5}%` };
+        };
+        const fromPos = getTopLeft(glidingPiece.from);
+        const toPos = getTopLeft(glidingPiece.to);
+        const currentPos = glidingPiece.active ? toPos : fromPos;
+        return (
+          <div
+            style={{
+              width: '12.5%',
+              height: '12.5%',
+              left: currentPos.left,
+              top: currentPos.top,
+              transition: 'left 200ms cubic-bezier(0.22, 1, 0.36, 1), top 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            className="absolute z-20 pointer-events-none flex items-center justify-center p-[6%]"
+          >
+            <div className="w-[85%] h-[85%] flex items-center justify-center drop-shadow-lg">
+              <ChessPiece color={glidingPiece.color} type={glidingPiece.type} />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Promotion Selection Overlay */}
       {pendingPromotion && (

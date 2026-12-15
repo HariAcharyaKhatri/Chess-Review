@@ -5,6 +5,8 @@ import { GameMetadata } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
 import { soundService } from '../services/soundService';
+import { engineClient } from '../engine/engineClient';
+import { AccuracyService } from '../chess/accuracy';
 import {
   PuzzleGenerationService,
   PersonalPuzzle,
@@ -26,6 +28,16 @@ import {
 } from 'lucide-react';
 
 const ACTIVE_PUZZLE_STORAGE_KEY = 'chess_review_active_puzzle_id';
+const DRILLS_CONTEXT_KEY = 'chess_review_drills_context_v1';
+
+interface SavedDrillsContext {
+  selectedGameId?: string;
+  statusFilter?: 'all' | 'unsolved' | 'solved' | 'failed' | 'due';
+  difficultyFilter?: 'all' | 'easy' | 'medium' | 'hard';
+  sideFilter?: 'all' | 'w' | 'b';
+  themeFilter?: string;
+  puzzleId?: string;
+}
 
 export const DrillsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -35,19 +47,37 @@ export const DrillsPage: React.FC = () => {
   const [allPuzzles, setAllPuzzles] = useState<PersonalPuzzle[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, PuzzleProgressRecord>>({});
 
-  // Filters
-  const [selectedGameId, setSelectedGameId] = useState<string>(searchParams.get('gameId') || 'all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'unsolved' | 'solved' | 'failed' | 'due'>('all');
-  const [difficultyFilter, setDifficultyFilter] = useState<'all' | 'easy' | 'medium' | 'hard'>('all');
-  const [sideFilter, setSideFilter] = useState<'all' | 'w' | 'b'>('all');
+  // Filters (restored if returning from source game or page reload)
+  const initialCtx = useMemo<SavedDrillsContext>(() => {
+    try {
+      const raw = sessionStorage.getItem(DRILLS_CONTEXT_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }, []);
+
+  const [selectedGameId, setSelectedGameId] = useState<string>(
+    searchParams.get('gameId') || initialCtx.selectedGameId || 'all'
+  );
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unsolved' | 'solved' | 'failed' | 'due'>(
+    initialCtx.statusFilter || 'all'
+  );
+  const [difficultyFilter, setDifficultyFilter] = useState<'all' | 'easy' | 'medium' | 'hard'>(
+    initialCtx.difficultyFilter || 'all'
+  );
+  const [sideFilter, setSideFilter] = useState<'all' | 'w' | 'b'>(initialCtx.sideFilter || 'all');
+  const [themeFilter, setThemeFilter] = useState<string>(initialCtx.themeFilter || 'all');
 
   // Active puzzle state
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [solutionStepIndex, setSolutionStepIndex] = useState(0);
   const [jumpInput, setJumpInput] = useState('');
   const [boardFen, setBoardFen] = useState<string>('');
   const [feedback, setFeedback] = useState<{ isCorrect: boolean; text: string } | null>(null);
   const [hintLevel, setHintLevel] = useState<number>(0);
   const [wasRevealed, setWasRevealed] = useState<boolean>(false);
+  const [isCheckingMove, setIsCheckingMove] = useState<boolean>(false);
   const [wrongMoveSquares, setWrongMoveSquares] = useState<{ from: string; to: string } | null>(null);
   const [correctMoveSquares, setCorrectMoveSquares] = useState<{ from: string; to: string } | null>(null);
   const [isAnimatingSnapBack, setIsAnimatingSnapBack] = useState<boolean>(false);
@@ -57,11 +87,16 @@ export const DrillsPage: React.FC = () => {
   const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
 
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const opponentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelSnapBack = () => {
     if (snapTimerRef.current) {
       clearTimeout(snapTimerRef.current);
       snapTimerRef.current = null;
+    }
+    if (opponentTimerRef.current) {
+      clearTimeout(opponentTimerRef.current);
+      opponentTimerRef.current = null;
     }
     setIsAnimatingSnapBack(false);
     setWrongMoveSquares(null);
@@ -83,13 +118,16 @@ export const DrillsPage: React.FC = () => {
 
     const generated = PuzzleGenerationService.generateFromGames(loadedGames, loadedResults);
     setAllPuzzles(generated);
-    setProgressMap(PuzzleGenerationService.loadProgress());
+    const prog = PuzzleGenerationService.loadProgress();
+    setProgressMap(prog);
 
     const paramGameId = searchParams.get('gameId');
+    const resolvedGameId = paramGameId || selectedGameId;
     if (paramGameId) setSelectedGameId(paramGameId);
 
     const requestedPuzzleId =
       searchParams.get('puzzleId') ||
+      initialCtx.puzzleId ||
       (() => {
         try {
           return sessionStorage.getItem(ACTIVE_PUZZLE_STORAGE_KEY);
@@ -98,7 +136,19 @@ export const DrillsPage: React.FC = () => {
         }
       })();
 
-    const initialList = generated.filter((p) => !paramGameId || paramGameId === 'all' || p.sourceGameId === paramGameId);
+    const nowMs = Date.now();
+    const initialList = generated.filter((p) => {
+      if (resolvedGameId !== 'all' && p.sourceGameId !== resolvedGameId) return false;
+      if (difficultyFilter !== 'all' && p.difficulty !== difficultyFilter) return false;
+      if (sideFilter !== 'all' && p.sideToMove !== sideFilter) return false;
+      if (themeFilter !== 'all' && !p.themes.includes(themeFilter)) return false;
+      const rec = prog[p.id];
+      if (statusFilter === 'solved' && !(rec && rec.solvedCount > 0)) return false;
+      if (statusFilter === 'unsolved' && rec && rec.solvedCount > 0) return false;
+      if (statusFilter === 'failed' && !(rec && rec.attempts > rec.solvedCount)) return false;
+      if (statusFilter === 'due' && rec?.nextReviewAt && Date.parse(rec.nextReviewAt) > nowMs) return false;
+      return true;
+    });
     let idx = 0;
     if (requestedPuzzleId) {
       const found = initialList.findIndex((p) => p.id === requestedPuzzleId);
@@ -117,6 +167,7 @@ export const DrillsPage: React.FC = () => {
       if (selectedGameId !== 'all' && p.sourceGameId !== selectedGameId) return false;
       if (difficultyFilter !== 'all' && p.difficulty !== difficultyFilter) return false;
       if (sideFilter !== 'all' && p.sideToMove !== sideFilter) return false;
+      if (themeFilter !== 'all' && !p.themes.includes(themeFilter)) return false;
 
       const prog = progressMap[p.id];
       if (statusFilter === 'solved' && !(prog && prog.solvedCount > 0)) return false;
@@ -127,13 +178,14 @@ export const DrillsPage: React.FC = () => {
       }
       return true;
     });
-  }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, statusFilter, progressMap]);
+  }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, themeFilter, statusFilter, progressMap]);
 
   const safeIndex = filteredPuzzles.length > 0 ? Math.min(currentIndex, filteredPuzzles.length - 1) : 0;
   const currentPuzzle = filteredPuzzles[safeIndex] || null;
 
   useEffect(() => {
     cancelSnapBack();
+    setSolutionStepIndex(0);
     if (currentPuzzle) {
       setBoardFen(currentPuzzle.fen);
       setFeedback(null);
@@ -142,14 +194,26 @@ export const DrillsPage: React.FC = () => {
       setCorrectMoveSquares(null);
       try {
         sessionStorage.setItem(ACTIVE_PUZZLE_STORAGE_KEY, currentPuzzle.id);
+        sessionStorage.setItem(
+          DRILLS_CONTEXT_KEY,
+          JSON.stringify({
+            selectedGameId,
+            statusFilter,
+            difficultyFilter,
+            sideFilter,
+            themeFilter,
+            puzzleId: currentPuzzle.id,
+          })
+        );
       } catch {
         // ignore
       }
     }
-  }, [currentPuzzle?.id]);
+  }, [currentPuzzle?.id, selectedGameId, statusFilter, difficultyFilter, sideFilter, themeFilter]);
 
   const handleSelectIndex = (idx: number) => {
     cancelSnapBack();
+    setSolutionStepIndex(0);
     const clamped = Math.max(0, Math.min(filteredPuzzles.length - 1, idx));
     setCurrentIndex(clamped);
     if (filteredPuzzles[clamped]) {
@@ -161,23 +225,90 @@ export const DrillsPage: React.FC = () => {
     }
   };
 
-  const handleBoardMove = (from: Square, to: Square, promotion?: string) => {
-    if (!currentPuzzle || isAnimatingSnapBack || (feedback && feedback.isCorrect)) return;
+  const handleBoardMove = async (from: Square, to: Square, promotion?: string) => {
+    if (!currentPuzzle || isAnimatingSnapBack || isCheckingMove || (feedback && feedback.isCorrect)) return;
 
     try {
-      const canonicalFen = currentPuzzle.fen;
-      const testChess = new Chess(canonicalFen);
+      const currentPositionFen = boardFen || currentPuzzle.fen;
+      const testChess = new Chess(currentPositionFen);
       const played = testChess.move({ from, to, promotion: promotion as any });
       if (!played) return;
 
       const playedUci = `${from}${to}${played.promotion || ''}`;
-      const validation = PuzzleGenerationService.validateMoveAttempt(currentPuzzle, playedUci);
+      let validation = PuzzleGenerationService.validateMoveAttempt(currentPuzzle, playedUci, solutionStepIndex);
+
+      // Optional on-demand Stockfish verification when an engine is already ready and a novel alternative is played
+      if (
+        !validation.correct &&
+        solutionStepIndex === 0 &&
+        engineClient.getStatus() === 'ready' &&
+        currentPuzzle.evalBeforeScore
+      ) {
+        setIsCheckingMove(true);
+        setFeedback({ isCorrect: false, text: `Checking move (${played.san})...` });
+        try {
+          const checkRes = await engineClient.evaluatePosition(currentPositionFen, {
+            depth: 10,
+            searchMoves: [playedUci],
+          });
+          if (AccuracyService.isValidScore(checkRes?.score)) {
+            const cpl = AccuracyService.calculateCentipawnLoss(
+              currentPuzzle.evalBeforeScore,
+              checkRes.score,
+              currentPuzzle.sideToMove
+            );
+            if (cpl <= 25) {
+              validation = { correct: true, isAlternative: true };
+            }
+          }
+        } catch {
+          // Fall back safely to stored candidates
+        } finally {
+          setIsCheckingMove(false);
+        }
+      }
 
       if (validation.correct) {
         soundService.playSuccess();
-        setBoardFen(testChess.fen());
+        const afterUserFen = testChess.fen();
+        setBoardFen(afterUserFen);
         setCorrectMoveSquares({ from, to });
         setWrongMoveSquares(null);
+
+        const totalLineLen = currentPuzzle.solutionLineUci?.length || 1;
+        const hasOpponentFollowUp = !validation.isAlternative && solutionStepIndex + 2 < totalLineLen;
+
+        if (hasOpponentFollowUp) {
+          const oppUci = currentPuzzle.solutionLineUci[solutionStepIndex + 1];
+          const oppSan = currentPuzzle.solutionLineSan?.[solutionStepIndex + 1] || oppUci;
+          setFeedback({
+            isCorrect: false,
+            text: `Good move (${played.san})! Waiting for opponent response (${oppSan}) — keep going...`,
+          });
+          opponentTimerRef.current = setTimeout(() => {
+            try {
+              const followChess = new Chess(afterUserFen);
+              const oppMove = followChess.move({
+                from: oppUci.slice(0, 2),
+                to: oppUci.slice(2, 4),
+                promotion: oppUci.slice(4, 5) || undefined,
+              });
+              if (oppMove) {
+                setBoardFen(followChess.fen());
+                setCorrectMoveSquares({ from: oppMove.from, to: oppMove.to });
+                setSolutionStepIndex((prev) => prev + 2);
+                setFeedback({
+                  isCorrect: false,
+                  text: `Opponent played ${oppMove.san}. Find the follow-up winning move!`,
+                });
+              }
+            } catch {
+              // ignore
+            }
+            opponentTimerRef.current = null;
+          }, 360);
+          return;
+        }
 
         if (!wasRevealed) {
           const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, true);
@@ -192,7 +323,7 @@ export const DrillsPage: React.FC = () => {
           isCorrect: true,
           text: validation.isAlternative
             ? `Strong alternative! ${played.san} is objectively equivalent to ${currentPuzzle.verifiedSolutionSan}. Engine line: ${pvLine}`
-            : `Correct! ${played.san} is the top continuation. Line: ${pvLine}`,
+            : `Correct! ${played.san} completes the solution. Line: ${pvLine}`,
         });
       } else {
         soundService.playMistake();
@@ -216,7 +347,7 @@ export const DrillsPage: React.FC = () => {
         const delayMs = reducedMotion ? 120 : 550;
 
         snapTimerRef.current = setTimeout(() => {
-          setBoardFen(canonicalFen);
+          setBoardFen(currentPositionFen);
           setWrongMoveSquares(null);
           setIsAnimatingSnapBack(false);
           snapTimerRef.current = null;
@@ -228,9 +359,10 @@ export const DrillsPage: React.FC = () => {
   };
 
   const handleShowHint = () => {
-    if (!currentPuzzle || isAnimatingSnapBack) return;
+    if (!currentPuzzle || isAnimatingSnapBack || isCheckingMove) return;
+    const targetUci = currentPuzzle.solutionLineUci?.[solutionStepIndex] || currentPuzzle.verifiedSolutionUci;
     if (hintLevel === 0) {
-      const pieceFrom = currentPuzzle.verifiedSolutionUci.substring(0, 2);
+      const pieceFrom = targetUci.substring(0, 2);
       setHintLevel(1);
       setFeedback({
         isCorrect: false,
@@ -240,7 +372,7 @@ export const DrillsPage: React.FC = () => {
       setHintLevel(2);
       setFeedback({
         isCorrect: false,
-        text: `Hint 2: Move from ${currentPuzzle.verifiedSolutionUci.substring(0, 2).toUpperCase()} to ${currentPuzzle.verifiedSolutionUci.substring(2, 4).toUpperCase()}.`,
+        text: `Hint 2: Move from ${targetUci.substring(0, 2).toUpperCase()} to ${targetUci.substring(2, 4).toUpperCase()}.`,
       });
     }
   };
@@ -271,6 +403,7 @@ export const DrillsPage: React.FC = () => {
   const handleResetPosition = () => {
     if (!currentPuzzle) return;
     cancelSnapBack();
+    setSolutionStepIndex(0);
     setBoardFen(currentPuzzle.fen);
     setFeedback(null);
     setHintLevel(0);
@@ -303,6 +436,12 @@ export const DrillsPage: React.FC = () => {
       </div>
     );
   }
+
+  const availableThemes = useMemo(() => {
+    const s = new Set<string>();
+    allPuzzles.forEach((p) => p.themes.forEach((t) => s.add(t)));
+    return Array.from(s).sort();
+  }, [allPuzzles]);
 
   const totalSolved = Object.values(progressMap).filter((p) => p.solvedCount > 0).length;
   const activeProg = currentPuzzle ? progressMap[currentPuzzle.id] : undefined;
@@ -395,6 +534,23 @@ export const DrillsPage: React.FC = () => {
             <option value="w">White to Move</option>
             <option value="b">Black to Move</option>
           </select>
+
+          <select
+            value={themeFilter}
+            onChange={(e) => {
+              setThemeFilter(e.target.value);
+              setCurrentIndex(0);
+            }}
+            aria-label="Filter by tactical theme"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-[160px]"
+          >
+            <option value="all">All Themes</option>
+            {availableThemes.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -408,6 +564,7 @@ export const DrillsPage: React.FC = () => {
               setStatusFilter('all');
               setDifficultyFilter('all');
               setSideFilter('all');
+              setThemeFilter('all');
             }}
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
           >

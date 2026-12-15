@@ -45,6 +45,8 @@ describe('Phase 6.1: Source Position Routes & Puzzle Trainer Validation', () => 
       themes: ['Pawn Promotion'],
       verifiedSolutionUci: 'a7a8q',
       verifiedSolutionSan: 'a8=Q+',
+      solutionLineUci: ['a7a8q'],
+      solutionLineSan: ['a8=Q+'],
       acceptableAlternativesUci: ['a7a8r'],
       playedBadMoveSan: 'Kd2',
       centipawnLoss: 800,

@@ -1,9 +1,88 @@
+import { Chess } from 'chess.js';
 import openingsList from './openingsData.json';
 
 export interface OpeningInfo {
   eco: string;
   name: string;
   moves: string;
+}
+
+export function normalizeOpeningFenKey(fen: string): string {
+  return fen.trim().split(/\s+/).slice(0, 4).join(' ');
+}
+
+let fenIndexCache: Map<string, OpeningInfo> | null = null;
+let fenContinuationsCache: Map<string, { move: string; name: string; eco: string }[]> | null = null;
+
+function ensureFenIndex(): {
+  fenMap: Map<string, OpeningInfo>;
+  contMap: Map<string, { move: string; name: string; eco: string }[]>;
+} {
+  if (fenIndexCache && fenContinuationsCache) {
+    return { fenMap: fenIndexCache, contMap: fenContinuationsCache };
+  }
+  const fenMap = new Map<string, OpeningInfo>();
+  const contMap = new Map<string, { move: string; name: string; eco: string }[]>();
+  const seenEdge = new Set<string>();
+
+  for (const item of openingsList as OpeningInfo[]) {
+    try {
+      const c = new Chess();
+      const sans = item.moves.split(' ').filter(Boolean);
+      let prevKey = normalizeOpeningFenKey(c.fen());
+      for (const san of sans) {
+        const mv = c.move(san);
+        if (!mv) break;
+        const edgeKey = `${prevKey}|${mv.san}`;
+        if (!seenEdge.has(edgeKey)) {
+          seenEdge.add(edgeKey);
+          const list = contMap.get(prevKey) || [];
+          if (list.length < 15) {
+            list.push({ move: mv.san, name: item.name, eco: item.eco });
+            contMap.set(prevKey, list);
+          }
+        }
+        prevKey = normalizeOpeningFenKey(c.fen());
+      }
+      // Prefer shorter/canonical name when multiple lines share identical terminal FEN, or preserve deeper line if unmapped
+      if (!fenMap.has(prevKey)) {
+        fenMap.set(prevKey, item);
+      }
+    } catch {
+      // Skip malformed move tokens gracefully
+    }
+  }
+
+  fenIndexCache = fenMap;
+  fenContinuationsCache = contMap;
+  return { fenMap, contMap };
+}
+
+export function getOpeningDatabaseMetadata() {
+  const list = openingsList as OpeningInfo[];
+  return {
+    totalEntries: list.length,
+    uniqueEcoCodes: new Set(list.map((o) => o.eco)).size,
+    uniqueNames: new Set(list.map((o) => o.name)).size,
+    sourceName: 'Lichess ECO Opening Nomenclature Dataset (CC0 / Public Domain TSV)',
+    indexedByTransposition: true,
+  };
+}
+
+export function lookupOpeningByFen(fen: string): OpeningInfo | undefined {
+  const key = normalizeOpeningFenKey(fen);
+  const { fenMap } = ensureFenIndex();
+  return fenMap.get(key);
+}
+
+export function getTranspositionContinuations(fen: string): {
+  move: string;
+  name: string;
+  eco: string;
+}[] {
+  const key = normalizeOpeningFenKey(fen);
+  const { contMap } = ensureFenIndex();
+  return contMap.get(key) || [];
 }
 
 export interface OpeningDeviation {
@@ -54,14 +133,27 @@ for (const item of openingsList as OpeningInfo[]) {
  * Looks up the most specific opening matching the played moves sequence.
  * Uses longest matching prefix search.
  */
-export function lookupOpening(movesSan: string[]): OpeningInfo | undefined {
-  if (!movesSan || movesSan.length === 0) return undefined;
-
-  for (let len = movesSan.length; len >= 1; len--) {
-    const key = movesSan.slice(0, len).join(' ');
-    const found = openingsMap.get(key);
-    if (found) {
-      return found;
+export function lookupOpening(movesSan: string[], currentFen?: string): OpeningInfo | undefined {
+  if (movesSan && movesSan.length > 0) {
+    const exact = openingsMap.get(movesSan.join(' '));
+    if (exact) {
+      return exact;
+    }
+  }
+  // Check exact board-position transposition before walking back to shorter prefixes
+  if (currentFen) {
+    const byFen = lookupOpeningByFen(currentFen);
+    if (byFen) {
+      return byFen;
+    }
+  }
+  if (movesSan && movesSan.length > 0) {
+    for (let len = movesSan.length - 1; len >= 1; len--) {
+      const key = movesSan.slice(0, len).join(' ');
+      const found = openingsMap.get(key);
+      if (found) {
+        return found;
+      }
     }
   }
   return undefined;
@@ -81,10 +173,10 @@ export function isOpeningBookMove(movesSan: string[]): boolean {
  * Detects the identified opening, whether the position is still within theory,
  * the exact deviation point (if any), and theoretical next moves.
  */
-export function analyzeOpening(movesSan: string[]): OpeningAnalysisResult | undefined {
-  if (!movesSan || movesSan.length === 0) return undefined;
+export function analyzeOpening(movesSan: string[], currentFen?: string): OpeningAnalysisResult | undefined {
+  if ((!movesSan || movesSan.length === 0) && !currentFen) return undefined;
 
-  const opening = lookupOpening(movesSan);
+  const opening = lookupOpening(movesSan || [], currentFen);
   if (!opening) return undefined;
 
   const theoryMoves = opening.moves.split(' ');
@@ -132,6 +224,19 @@ export function analyzeOpening(movesSan: string[]): OpeningAnalysisResult | unde
           move: nextMove,
           openingName: opt.name,
           eco: opt.eco,
+        });
+      }
+    }
+  }
+
+  if (candidateContinuations.length === 0 && currentFen) {
+    for (const t of getTranspositionContinuations(currentFen)) {
+      if (!seenMoves.has(t.move)) {
+        seenMoves.add(t.move);
+        candidateContinuations.push({
+          move: t.move,
+          openingName: t.name,
+          eco: t.eco,
         });
       }
     }
