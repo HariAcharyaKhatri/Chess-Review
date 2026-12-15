@@ -180,6 +180,12 @@ export const DrillsPage: React.FC = () => {
     });
   }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, themeFilter, statusFilter, progressMap]);
 
+  const availableThemes = useMemo(() => {
+    const s = new Set<string>();
+    allPuzzles.forEach((p) => p.themes.forEach((t) => s.add(t)));
+    return Array.from(s).sort();
+  }, [allPuzzles]);
+
   const safeIndex = filteredPuzzles.length > 0 ? Math.min(currentIndex, filteredPuzzles.length - 1) : 0;
   const currentPuzzle = filteredPuzzles[safeIndex] || null;
 
@@ -436,12 +442,6 @@ export const DrillsPage: React.FC = () => {
       </div>
     );
   }
-
-  const availableThemes = useMemo(() => {
-    const s = new Set<string>();
-    allPuzzles.forEach((p) => p.themes.forEach((t) => s.add(t)));
-    return Array.from(s).sort();
-  }, [allPuzzles]);
 
   const totalSolved = Object.values(progressMap).filter((p) => p.solvedCount > 0).length;
   const activeProg = currentPuzzle ? progressMap[currentPuzzle.id] : undefined;
