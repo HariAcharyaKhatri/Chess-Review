@@ -447,14 +447,14 @@ export const DrillsPage: React.FC = () => {
   const activeProg = currentPuzzle ? progressMap[currentPuzzle.id] : undefined;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-4">
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4 overflow-x-hidden">
       {/* Top Header & Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center border border-rose-500/20">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3 w-full max-w-full">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-10 w-10 shrink-0 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center border border-rose-500/20">
             <Target className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-extrabold text-white">Personal Puzzle Trainer</h1>
             <p className="text-xs text-slate-400">
               {allPuzzles.length} deduplicated puzzles • {totalSolved} mastered
@@ -462,8 +462,8 @@ export const DrillsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
+        <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 shrink-0">
             <Flame className="h-4 w-4 text-amber-500" />
             <span className="text-slate-400">Streak:</span>
             <strong className="text-white font-mono">{streak}</strong>
@@ -476,7 +476,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by source game"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-[200px]"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full sm:max-w-[200px] min-w-0"
           >
             <option value="all">All Games ({allPuzzles.length})</option>
             {games.map((g) => {
@@ -497,7 +497,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by puzzle status"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
           >
             <option value="all">All Statuses</option>
             <option value="unsolved">Unsolved</option>
@@ -513,7 +513,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by difficulty"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
           >
             <option value="all">All Difficulties</option>
             <option value="easy">Easy (300+ cp)</option>
@@ -528,7 +528,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by side to move"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
           >
             <option value="all">White &amp; Black</option>
             <option value="w">White to Move</option>
@@ -542,7 +542,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by tactical theme"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-[160px]"
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full sm:max-w-[160px] min-w-0"
           >
             <option value="all">All Themes</option>
             {availableThemes.map((t) => (
@@ -572,10 +572,10 @@ export const DrillsPage: React.FC = () => {
           </button>
         </div>
       ) : currentPuzzle ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start w-full min-w-0">
           {/* Left: Interactive ChessBoard */}
-          <div className="lg:col-span-7 flex flex-col items-center gap-3">
-            <div className="w-full flex justify-center">
+          <div className="lg:col-span-7 flex flex-col items-center gap-3 w-full min-w-0">
+            <div className="w-full flex justify-center min-w-0">
               <div className="w-full max-w-[480px] aspect-square">
                 <ChessBoard
                   fen={boardFen || currentPuzzle.fen}
@@ -609,7 +609,7 @@ export const DrillsPage: React.FC = () => {
           </div>
 
           {/* Right: Puzzle Details, Feedback & Controls */}
-          <div className="lg:col-span-5 flex flex-col gap-3.5 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl">
+          <div className="lg:col-span-5 flex flex-col gap-3.5 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl w-full min-w-0">
             <div className="border-b border-slate-800 pb-3 space-y-1">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-mono font-bold text-slate-400">
@@ -742,7 +742,7 @@ export const DrillsPage: React.FC = () => {
             </div>
 
             {/* Navigation: Prev / Jump / Next */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
               <button
                 type="button"
                 disabled={safeIndex === 0}
@@ -771,7 +771,7 @@ export const DrillsPage: React.FC = () => {
                   placeholder={`#1-${filteredPuzzles.length}`}
                   value={jumpInput}
                   onChange={(e) => setJumpInput(e.target.value)}
-                  className="w-20 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono"
+                  className="w-16 sm:w-20 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono"
                 />
                 <button
                   type="submit"
