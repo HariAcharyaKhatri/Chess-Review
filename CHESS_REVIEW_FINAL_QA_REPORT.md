@@ -233,3 +233,46 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
   - **Solving & Persistence:** Played `[data-square="f3"]` → `[data-square="f4"]`, verified `"Correct!"`, `"Solved (1x)"`, and `1 mastered`; reloaded page and confirmed `1 mastered`, `"Solved (1x)"`, and `Attempts: 2` persisted.
   - **Source Position & Return to Puzzle:** On Puzzle 2 (`Hello vs noone`), **Open Puzzle Position** opened `#/review?gameId=lichess_if9pd74b&ply=46&source=drill&puzzleId=puz_lichess_if9pd74b_47` at ply `46/60` (`23... Nc7??`), forward/backward navigation worked (`47/60` ↔ `46/60`), and **Return to Puzzle** restored `#/drills?puzzleId=puz_lichess_if9pd74b_47` on Puzzle 2.
   - **Console Errors:** 0 console errors observed across all steps.
+
+---
+
+## 15. Phase 7: Opening Academy, Explorer, Repertoire, Trainer, Prep & Phase 6.1 Completion (`cc3be47`, `6f87adb`, `d88ec45`)
+
+### Implemented Improvements
+1. **Phase 6.1 Puzzle Trainer Completion & Hotfixes (`src/components/ChessBoard/ChessBoard.tsx`, `src/services/puzzleGenerationService.ts`, `src/pages/DrillsPage.tsx`, `src/index.css`):**
+   - Added GPU-accelerated piece-glide animation overlay (`200ms cubic-bezier`, respecting `prefers-reduced-motion`), capture restoration, castling/promotion glide safety, and native mobile touch drag (`onTouchStart` / `onTouchEnd` via `elementFromPoint`).
+   - Added multi-move verified tactical sequences (`solutionLineUci` / `solutionLineSan`) with automatic verified opponent responses, optional on-demand Stockfish alternative verification (`"Checking move..."`), Tactical Theme filtering (`themeFilter`), and full filter/index context persistence across `sessionStorage`.
+   - Fixed a React hook-order bug (`Minified React error #310`) in `DrillsPage.tsx` (`6f87adb`) caused by calling `availableThemes = useMemo(...)` after an early `allPuzzles.length === 0` return, and added an async-load mount regression test in `tests/components.test.tsx`.
+   - Fixed mobile `390x844` horizontal overflow on `DrillsPage.tsx` and added `overflow-x: clip` on `html, body` in `src/index.css` (`d88ec45`).
+2. **Transposition-Aware Opening Database (`src/chess/openings.ts`, `OPENING_DATABASE_AND_SOURCES.md`):**
+   - Verified `src/chess/openingsData.json` covers **3,865** ECO entries, **500** unique ECO codes (`A00`–`E99`), and **3,177** unique variation names.
+   - Built a lazy normalized-FEN transposition index (`normalizeOpeningFenKey`, `lookupOpeningByFen`, `getTranspositionContinuations`) and prioritized exact FEN transposition matches over shorter SAN prefix fallbacks in `lookupOpening()`.
+3. **Genuine Opening Statistics (`src/services/openingStatisticsService.ts`):**
+   - **Masters Database:** Live HTTPS integration with `https://explorer.lichess.ovh/masters` (anonymous CORS-enabled `200 OK`), query caching, AbortSignal cancellation, HTTP 429 handling, and largest-remainder rounding so `White% + Draw% + Black% = 100%`.
+   - **Lichess Online Database (`https://explorer.lichess.ovh/lichess`):** Verified anonymous requests return HTTP `401 Authorization Required`; displays an explicit unavailable/auth-required message unless a user-provided token is entered, never fabricating statistics or embedding tokens.
+   - **My Games (`IndexedDB`):** Aggregates local imported games with transposition FEN matching and speed/player filters, visually separated from Stockfish WDL and Maia-3 forecasts.
+4. **Opening Academy (`src/pages/OpeningsPage.tsx`, `src/services/repertoireService.ts`, `src/services/openingAcademyContent.ts`, `src/services/openingPerformanceService.ts`, `src/services/opponentPreparationService.ts`):**
+   - Unified seven workflows on one persistent interactive chessboard: **Explorer** (Stockfish 19 + WDL, Maia-3, FEN/PGN import & export, manual arrows), **Learn** (10 structured lessons across 5 categories with Beginner/Intermediate/Advanced study levels), **Repertoire** (multi-repertoire White/Black tree builder persisted in `localStorage` and integrated into `IndexedDB` v3 JSON backup/restore with PGN round-trip), **Trainer** (interactive SM-2 spaced repetition where reveals never inflate mastery), **My Openings** (strictly player-color-attributed accuracy with direct source-ply links), **Traps** (6 verified traps & safe refutations), and **Opponent Prep** (verified Chess.com/Lichess scoping & sample-size gating).
+   - Documentation added: [OPENING_ACADEMY.md](file:///d:/HARI%20KHATRI/Chess%20Review/OPENING_ACADEMY.md), [OPENING_DATABASE_AND_SOURCES.md](file:///d:/HARI%20KHATRI/Chess%20Review/OPENING_DATABASE_AND_SOURCES.md), [OPENING_REPERTOIRE.md](file:///d:/HARI%20KHATRI/Chess%20Review/OPENING_REPERTOIRE.md), [OPENING_TRAINER.md](file:///d:/HARI%20KHATRI/Chess%20Review/OPENING_TRAINER.md), [OPPONENT_PREPARATION.md](file:///d:/HARI%20KHATRI/Chess%20Review/OPPONENT_PREPARATION.md), and updated [TRAINING_SYSTEM.md](file:///d:/HARI%20KHATRI/Chess%20Review/TRAINING_SYSTEM.md).
+
+### Verification Results (Phase 7 + Hotfixes)
+- **TypeScript (`npx tsc --noEmit`) & Production Build (`npm run build`):** **PASS** (0 errors; synced Stockfish 19 NNUE, Maia-3 5M ONNX, and ONNX Runtime Web assets).
+- **Vitest Suite (`npm test`):** **19 test files / 134 tests PASS** (added `tests/phase7OpeningAcademy.test.ts` with 7 tests and `DrillsPage` async mount test in `tests/components.test.tsx`; 0 skipped or failed).
+- **GitHub Actions CI/CD & Pages Deployment:**
+  - `cc3be47`: **PASS** (run `49588473194`) — Phase 7 & Phase 6.1 Polish
+  - `6f87adb`: **PASS** (run `49594806300`) — `DrillsPage` React #310 hotfix + regression test
+  - `d88ec45`: **PASS** (run `49597773403`) — Mobile `390px` responsive overflow fix
+- **Live Website Verification (`https://hariacharyakhatri.github.io/Chess-Review/`):**
+  - **Import & Analysis:** Retrieved 10 Chess.com games for `hariacharyakhatri` (`10` newly imported, library `59 → 69`); ran Quick Review on `HariAcharyaKhatri vs Heerlerheide` (`White 64.8%`, `Black 70.1%`, `Drills (8)`).
+  - **Opening Academy (`#/openings`):**
+    - Verified Explorer `1. e4 e5 2. Nf3 Nc6` (`C44`), live Masters DB (`264,440` games, `W 28% / D 52% / B 20% = 100%`), explicit HTTP `401` gating on Lichess Online DB, My Games (`11` local games), FEN transposition `1. d4 e6 2. e4 d5` → `C00 French Defense`, and Stockfish 19 / Maia-3 toggles.
+    - Created repertoire `White 1.e4 QA`, added `1. e4 e5 2. Nf3 Nc6 3. Bc4` and `(3. Bb5 {Spanish alternative})`, reloaded page and confirmed persistence & PGN export, practiced in Trainer (wrong move `1. a3` showed repertoire recommendation and restored position; `1. e4` auto-played `e5` and updated `Due Today: 3 → 2`, `Mastered: 0 → 1`).
+    - Verified Learn (Ruy Lopez across Beginner/Intermediate/Advanced), Traps (`Play Safe Refutation`), My Openings (`Open Source Position` jumping to `#/review?gameId=chesscom_188687298420&ply=9&source=skill`), Opponent Prep (`hariacharyakhatri`, 25 games), and `390x844` mobile layout (`384.8px <= 390px`, tap move working).
+  - **Puzzle Trainer (`#/drills` post-`6f87adb` & `d88ec45`):**
+    - Mounted cleanly (`990 deduplicated puzzles`, 0 console errors), wrong legal move `b3` restored position cleanly, multi-move solving (`Nd5` → `Nxd5` → `Rxd5`) and castling puzzle (`e1 → c1`) worked end-to-end, `Open Puzzle Position` jumped to exact non-zero ply (`ply=31`), and `Return to Puzzle` restored `#/drills` with active puzzle ID, index, and filters intact.
+    - Re-verified at `390x844` post-`d88ec45`: `html` / `body` / `header` / `main` measured `384.8px <= 390px`, filters wrapped cleanly across 3 rows (max right edge `354.65px`), board scaled to `360.8px × 360.8px`, tap-move solve worked, and 0 console errors occurred.
+
+### Known Remaining Limitations
+- `explorer.lichess.ovh/lichess` requires OAuth authentication anonymously (HTTP 401), so Online DB crowd statistics remain intentionally gated unless a user supplies their own session token in the UI.
+- Mobile touch interactions and layout metrics were verified via Chromium responsive/touch emulation at `390x844`, not on physical iOS/Android hardware.
+- Repository scripts use strict TypeScript (`tsc --noEmit` and `tsc && vite build`); no standalone `eslint` npm script is configured.
