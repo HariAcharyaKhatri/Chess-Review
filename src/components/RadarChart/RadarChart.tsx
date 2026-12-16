@@ -385,7 +385,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
         </div>
 
         {/* Compact Primary Control Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0 max-w-full">
           <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-slate-800">
             {(['filled', 'outline'] as RadarStyleMode[]).map((mode) => (
               <button
