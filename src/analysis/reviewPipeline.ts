@@ -329,6 +329,8 @@ export class ReviewPipeline {
         classification: classificationResult.classification,
         commentary: classificationResult.commentary,
         phase,
+        clockSeconds: move.clockSeconds,
+        thinkTimeSeconds: move.thinkTimeSeconds,
       };
 
       analyzedMoves.push(moveAnalysis);

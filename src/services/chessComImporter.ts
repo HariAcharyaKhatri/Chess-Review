@@ -2,11 +2,34 @@ import { GameMetadata, TimeClass } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
 
 export interface ChessComProfile {
+  player_id?: number;
   username: string;
   name?: string;
   avatar?: string;
+  country?: string;
+  title?: string;
+  fide?: number;
+  joined?: number;
+  last_online?: number;
   url: string;
   status: string;
+}
+
+export interface ChessComRatingStat {
+  last?: { rating: number; date: number; rd?: number };
+  best?: { rating: number; date: number; game?: string };
+  record?: { win: number; loss: number; draw: number };
+}
+
+export interface ChessComStatsResponse {
+  chess_bullet?: ChessComRatingStat;
+  chess_blitz?: ChessComRatingStat;
+  chess_rapid?: ChessComRatingStat;
+  chess_daily?: ChessComRatingStat;
+  chess960_daily?: ChessComRatingStat;
+  fide?: number;
+  tactics?: { highest?: { rating: number; date: number }; lowest?: { rating: number; date: number } };
+  puzzle_rush?: { best?: { total_attempts: number; score: number } };
 }
 
 export interface PlatformImportResult {
@@ -48,6 +71,27 @@ export class ChessComImporter {
       }
       throw err;
     }
+  }
+
+  /**
+   * Retrieves public format ratings and lifetime W/L/D stats from Chess.com.
+   */
+  static async getPlayerStats(username: string): Promise<ChessComStatsResponse> {
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanUsername) {
+      throw new Error('A valid Chess.com username is required.');
+    }
+    const res = await fetch(`${this.BASE_URL}/player/${encodeURIComponent(cleanUsername)}/stats`);
+    if (res.status === 404) {
+      throw new Error(`Chess.com stats for "${cleanUsername}" were not found.`);
+    }
+    if (res.status === 429) {
+      throw new Error('Chess.com API rate limit reached. Please wait a moment and try again.');
+    }
+    if (!res.ok) {
+      throw new Error(`Chess.com stats request failed with status: ${res.status}`);
+    }
+    return await res.json();
   }
 
   /**
@@ -160,6 +204,10 @@ export class ChessComImporter {
             parsed.metadata.platform = 'chesscom';
             parsed.metadata.sourceGameId = String(rawId);
             parsed.metadata.url = g.url;
+            if (g.white?.uuid) parsed.metadata.whiteUuid = String(g.white.uuid);
+            if (g.black?.uuid) parsed.metadata.blackUuid = String(g.black.uuid);
+            if (typeof g.white?.rating === 'number') parsed.metadata.whiteElo = g.white.rating;
+            if (typeof g.black?.rating === 'number') parsed.metadata.blackElo = g.black.rating;
             if (typeof g.end_time === 'number' && Number.isFinite(g.end_time)) {
               parsed.metadata.endTime = g.end_time * 1000;
             }

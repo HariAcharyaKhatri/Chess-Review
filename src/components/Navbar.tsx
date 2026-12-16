@@ -15,6 +15,7 @@ import {
   Award,
   Upload,
   Cpu,
+  Radio,
 } from 'lucide-react';
 import { analysisQueue } from '../analysis/analysisQueue';
 
@@ -62,6 +63,7 @@ export const Navbar: React.FC = () => {
     { to: '/report', label: 'Report', icon: Award },
     { to: '/drills', label: 'Drills', icon: Target },
     { to: '/openings', label: 'Openings', icon: BookOpen },
+    { to: '/live', label: 'Live', icon: Radio },
     { to: '/player', label: 'Stats', icon: BarChart3 },
     { to: '/compare', label: 'Compare', icon: Scale },
     { to: '/settings', label: 'Settings', icon: Settings },

@@ -7,6 +7,9 @@ import { ClassificationService } from '../chess/classification';
 import { analyzeOpening } from '../chess/openings';
 import { PgnParser } from '../chess/pgnParser';
 import { PositionService } from '../chess/positionService';
+import { PlayerSummaryService } from '../services/playerSummaryService';
+import { RadarMetricsService } from '../services/radarMetricsService';
+import { RadarChart } from '../components/RadarChart/RadarChart';
 import {
   AreaChart,
   Area,
@@ -42,6 +45,8 @@ export const GameReportPage: React.FC = () => {
   const [openingName, setOpeningName] = useState<string>('Standard Chess Game');
   const [openingEco, setOpeningEco] = useState<string>('ECO');
   const [reportTab, setReportTab] = useState<'summary' | 'turningPoints' | 'moves'>('summary');
+  const [radarView, setRadarView] = useState<'both' | 'white' | 'black'>('both');
+  const [retentionNotice, setRetentionNotice] = useState<string>('');
 
   // Move table pagination
   const [movePage, setMovePage] = useState(1);
@@ -198,6 +203,16 @@ export const GameReportPage: React.FC = () => {
     );
   }
 
+  const gameIntelligence = useMemo(() => {
+    if (!activeGame || !analysisResult) return null;
+    const sum = PlayerSummaryService.buildSummary(activeGame, analysisResult);
+    return {
+      summary: sum,
+      whiteRadar: RadarMetricsService.computeSingleGameRadar(sum.whitePerformance, sum),
+      blackRadar: RadarMetricsService.computeSingleGameRadar(sum.blackPerformance, sum),
+    };
+  }, [activeGame, analysisResult]);
+
   const classificationRows: {
     key: MoveClassification;
     label: string;
@@ -214,6 +229,8 @@ export const GameReportPage: React.FC = () => {
     { key: 'mistake', label: 'Mistake', icon: '?', colorClass: 'text-orange-400' },
     { key: 'missed_win', label: 'Missed Win', icon: '✖', colorClass: 'text-rose-400' },
     { key: 'blunder', label: 'Blunder', icon: '??', colorClass: 'text-red-500' },
+    { key: 'forced', label: 'Forced', icon: '🔒', colorClass: 'text-slate-400' },
+    { key: 'unevaluated', label: 'Unevaluated', icon: '—', colorClass: 'text-slate-500' },
   ];
 
   return (
@@ -565,7 +582,7 @@ export const GameReportPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 sm:gap-3">
                   {classificationRows.map((row) => {
                     const wCount = analysisResult.whiteClassifications[row.key] || 0;
                     const bCount = analysisResult.blackClassifications[row.key] || 0;
@@ -589,7 +606,175 @@ export const GameReportPage: React.FC = () => {
                     );
                   })}
                 </div>
+                {gameIntelligence && (
+                  <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 font-mono">
+                    <span>
+                      Classification Reconciliation: W{' '}
+                      <strong className="text-slate-200">
+                        {PlayerSummaryService.getClassificationTotal(gameIntelligence.summary.whitePerformance.classifications)}
+                      </strong>{' '}
+                      + B{' '}
+                      <strong className="text-slate-200">
+                        {PlayerSummaryService.getClassificationTotal(gameIntelligence.summary.blackPerformance.classifications)}
+                      </strong>{' '}
+                      = <strong className="text-emerald-400">{gameIntelligence.summary.analyzedPlies}</strong> plies
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await storageService.deleteRawGamePreserveSummary(activeGame.id);
+                        setRetentionNotice(
+                          'Raw PGN and per-move engine lines freed; analytical summary permanently preserved in Player Intelligence.'
+                        );
+                      }}
+                      className="px-3 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 cursor-pointer"
+                    >
+                      Free Raw PGN (Keep Summary)
+                    </button>
+                  </div>
+                )}
+                {retentionNotice && (
+                  <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">
+                    {retentionNotice}
+                  </p>
+                )}
               </div>
+
+              {/* Extended Independent Player Intelligence Dashboard */}
+              {gameIntelligence && (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-white">
+                        Single-Game Intelligence Metrics (White vs Black)
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Methodology: {gameIntelligence.summary.methodology.formulaLabel} • Depth{' '}
+                        {gameIntelligence.summary.methodology.targetDepth}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-[11px] font-mono text-slate-400 uppercase">
+                          <th className="py-2 pr-3">Metric</th>
+                          <th className="py-2 px-3">{activeGame.white} (White)</th>
+                          <th className="py-2 pl-3">{activeGame.black} (Black)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70 font-mono">
+                        {[
+                          [
+                            'Rating / Change',
+                            gameIntelligence.summary.whitePerformance.ratingDelta !== undefined
+                              ? `${gameIntelligence.summary.whitePerformance.ratingBefore} → ${gameIntelligence.summary.whitePerformance.ratingAfter} (${gameIntelligence.summary.whitePerformance.ratingDelta >= 0 ? '+' : ''}${gameIntelligence.summary.whitePerformance.ratingDelta})`
+                              : String(gameIntelligence.summary.whitePerformance.ratingAtGame ?? 'Unrated'),
+                            gameIntelligence.summary.blackPerformance.ratingDelta !== undefined
+                              ? `${gameIntelligence.summary.blackPerformance.ratingBefore} → ${gameIntelligence.summary.blackPerformance.ratingAfter} (${gameIntelligence.summary.blackPerformance.ratingDelta >= 0 ? '+' : ''}${gameIntelligence.summary.blackPerformance.ratingDelta})`
+                              : String(gameIntelligence.summary.blackPerformance.ratingAtGame ?? 'Unrated'),
+                          ],
+                          [
+                            'Median CPL / Avg CPL',
+                            `${gameIntelligence.summary.whitePerformance.medianCpl ?? 'N/A'} / ${gameIntelligence.summary.whitePerformance.acpl ?? 'N/A'} cp`,
+                            `${gameIntelligence.summary.blackPerformance.medianCpl ?? 'N/A'} / ${gameIntelligence.summary.blackPerformance.acpl ?? 'N/A'} cp`,
+                          ],
+                          [
+                            'Best-Move Match Rate',
+                            gameIntelligence.summary.whitePerformance.bestMoveRate !== null
+                              ? `${gameIntelligence.summary.whitePerformance.bestMoveRate}%`
+                              : 'N/A',
+                            gameIntelligence.summary.blackPerformance.bestMoveRate !== null
+                              ? `${gameIntelligence.summary.blackPerformance.bestMoveRate}%`
+                              : 'N/A',
+                          ],
+                          [
+                            'Meaningful Decisions / Forced',
+                            `${gameIntelligence.summary.whitePerformance.meaningfulDecisionCount} / ${gameIntelligence.summary.whitePerformance.forcedCount} forced`,
+                            `${gameIntelligence.summary.blackPerformance.meaningfulDecisionCount} / ${gameIntelligence.summary.blackPerformance.forcedCount} forced`,
+                          ],
+                          [
+                            'Tactical Performance',
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.whitePerformance.tacticalAccuracy),
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.blackPerformance.tacticalAccuracy),
+                          ],
+                          [
+                            'Advantage Conversion',
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.whitePerformance.conversionScore),
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.blackPerformance.conversionScore),
+                          ],
+                          [
+                            'Defensive Resilience',
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.whitePerformance.defensiveScore),
+                            PlayerSummaryService.formatAccuracyPct(gameIntelligence.summary.blackPerformance.defensiveScore),
+                          ],
+                          [
+                            'Critical Mistakes (Mistake/Miss/Blunder)',
+                            String(gameIntelligence.summary.whitePerformance.criticalMistakesCount),
+                            String(gameIntelligence.summary.blackPerformance.criticalMistakesCount),
+                          ],
+                          [
+                            'Time Management (Clocks)',
+                            gameIntelligence.summary.whitePerformance.hasClockData
+                              ? `${gameIntelligence.summary.whitePerformance.avgThinkTimeSec}s/move (${gameIntelligence.summary.whitePerformance.timeTroubleErrorsCount} low-clock errors)`
+                              : 'No PGN clock timestamps',
+                            gameIntelligence.summary.blackPerformance.hasClockData
+                              ? `${gameIntelligence.summary.blackPerformance.avgThinkTimeSec}s/move (${gameIntelligence.summary.blackPerformance.timeTroubleErrorsCount} low-clock errors)`
+                              : 'No PGN clock timestamps',
+                          ],
+                        ].map(([label, wVal, bVal]) => (
+                          <tr key={label}>
+                            <td className="py-2 pr-3 font-sans font-semibold text-slate-300">{label}</td>
+                            <td className="py-2 px-3 text-emerald-300">{wVal}</td>
+                            <td className="py-2 pl-3 text-sky-300">{bVal}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Single-Game Skill Radar */}
+              {gameIntelligence && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+                    {([
+                      ['both', 'White vs Black Overlay'],
+                      ['white', 'White Only'],
+                      ['black', 'Black Only'],
+                    ] as const).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setRadarView(mode)}
+                        className={`px-3 py-1 rounded-lg font-semibold cursor-pointer border ${
+                          radarView === mode
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : 'bg-slate-900 text-slate-300 border-slate-800'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <RadarChart
+                    title="Single-Game Skill Profile Radar"
+                    scopeLabel="Single-Game Scope"
+                    primaryName={
+                      radarView === 'black' ? `${activeGame.black} (Black)` : `${activeGame.white} (White)`
+                    }
+                    primaryColor={radarView === 'black' ? '#38bdf8' : '#10b981'}
+                    primaryMetrics={
+                      radarView === 'black' ? gameIntelligence.blackRadar : gameIntelligence.whiteRadar
+                    }
+                    secondaryName={radarView === 'both' ? `${activeGame.black} (Black)` : undefined}
+                    secondaryColor="#38bdf8"
+                    secondaryMetrics={radarView === 'both' ? gameIntelligence.blackRadar : undefined}
+                  />
+                </div>
+              )}
             </div>
           )}
 

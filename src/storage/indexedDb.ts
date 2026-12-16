@@ -1,8 +1,20 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { GameMetadata, GameAnalysisResult, EngineSettings, PlayerStats, AnalysisSession, BenchmarkResult } from '../types/chess';
+import {
+  DataRetentionMode,
+  GameAnalysisSummary,
+  LiveEvent,
+  PlayerIdentity,
+  PlayerRatingSnapshot,
+  ProfileSnapshot,
+  StorageRepository,
+  StorageUsageSummary,
+  SynchronizationCheckpoint,
+} from '../types/playerIntelligence';
 import { PgnParser } from '../chess/pgnParser';
 import { PuzzleGenerationService } from '../services/puzzleGenerationService';
 import { RepertoireService } from '../services/repertoireService';
+import { PlayerSummaryService } from '../services/playerSummaryService';
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -52,10 +64,38 @@ interface ChessAppDB extends DBSchema {
     key: string;
     value: BenchmarkResult;
   };
+  playerIdentities: {
+    key: string;
+    value: PlayerIdentity;
+    indexes: { 'by-username': string; 'by-platform': string };
+  };
+  ratingSnapshots: {
+    key: string;
+    value: PlayerRatingSnapshot;
+    indexes: { 'by-player': string; 'by-date': string };
+  };
+  gameSummaries: {
+    key: string;
+    value: GameAnalysisSummary;
+    indexes: { 'by-date': string; 'by-platform': string; 'by-white': string; 'by-black': string };
+  };
+  profileSnapshots: {
+    key: string;
+    value: ProfileSnapshot;
+    indexes: { 'by-player': string; 'by-date': string };
+  };
+  syncCheckpoints: {
+    key: string;
+    value: SynchronizationCheckpoint;
+  };
+  liveBroadcasts: {
+    key: string;
+    value: LiveEvent;
+  };
 }
 
 const DB_NAME = 'chess_player_analytics_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export function isLegacyOrOutdatedAnalysis(result: GameAnalysisResult | undefined): boolean {
   if (!result) return false;
@@ -109,6 +149,38 @@ class StorageService {
 
             if (!db.objectStoreNames.contains('benchmarks')) {
               db.createObjectStore('benchmarks', { keyPath: 'date' });
+            }
+          }
+
+          // Version 3 stores: Permanent Player Intelligence, Summaries, Ratings, Snapshots, Sync & Live Broadcasts
+          if (oldVersion < 3) {
+            if (!db.objectStoreNames.contains('playerIdentities')) {
+              const pStore = db.createObjectStore('playerIdentities', { keyPath: 'playerId' });
+              pStore.createIndex('by-username', 'username');
+              pStore.createIndex('by-platform', 'platform');
+            }
+            if (!db.objectStoreNames.contains('ratingSnapshots')) {
+              const rStore = db.createObjectStore('ratingSnapshots', { keyPath: 'id' });
+              rStore.createIndex('by-player', 'playerId');
+              rStore.createIndex('by-date', 'capturedAt');
+            }
+            if (!db.objectStoreNames.contains('gameSummaries')) {
+              const sStore = db.createObjectStore('gameSummaries', { keyPath: 'gameId' });
+              sStore.createIndex('by-date', 'date');
+              sStore.createIndex('by-platform', 'platform');
+              sStore.createIndex('by-white', 'white');
+              sStore.createIndex('by-black', 'black');
+            }
+            if (!db.objectStoreNames.contains('profileSnapshots')) {
+              const psStore = db.createObjectStore('profileSnapshots', { keyPath: 'id' });
+              psStore.createIndex('by-player', 'playerId');
+              psStore.createIndex('by-date', 'createdAt');
+            }
+            if (!db.objectStoreNames.contains('syncCheckpoints')) {
+              db.createObjectStore('syncCheckpoints', { keyPath: 'playerId' });
+            }
+            if (!db.objectStoreNames.contains('liveBroadcasts')) {
+              db.createObjectStore('liveBroadcasts', { keyPath: 'id' });
             }
           }
         },
@@ -177,17 +249,78 @@ class StorageService {
 
   async deleteGame(id: string): Promise<void> {
     const db = await this.getDB();
-    const tx = db.transaction(['games', 'analysisResults'], 'readwrite');
+    const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
     await tx.objectStore('games').delete(id);
     await tx.objectStore('analysisResults').delete(id);
+    await tx.objectStore('gameSummaries').delete(id);
     await tx.done;
+  }
+
+  /**
+   * Deletes the raw PGN (`games`) and full move-by-move `analysisResults` to free storage
+   * while permanently retaining the `GameAnalysisSummary` so career totals & classifications stay intact.
+   */
+  async deleteRawGamePreserveSummary(gameId: string): Promise<GameAnalysisSummary | null> {
+    const db = await this.getDB();
+    let summary = await db.get('gameSummaries', gameId);
+    if (!summary) {
+      const game = await db.get('games', gameId);
+      const res = await db.get('analysisResults', gameId);
+      if (game && res) {
+        summary = PlayerSummaryService.buildSummary(game, res, 'summary_only', false, false);
+      }
+    } else {
+      summary = {
+        ...summary,
+        retentionMode: 'summary_only',
+        hasRawPgn: false,
+        hasDetailedAnalysis: false,
+        summaryUpdatedAt: new Date().toISOString(),
+      };
+    }
+
+    const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
+    if (summary) {
+      await tx.objectStore('gameSummaries').put(summary);
+    }
+    await tx.objectStore('games').delete(gameId);
+    await tx.objectStore('analysisResults').delete(gameId);
+    await tx.done;
+    return summary || null;
   }
 
   // --- Analysis Results CRUD ---
 
-  async saveAnalysisResult(result: GameAnalysisResult): Promise<void> {
+  async saveAnalysisResult(
+    result: GameAnalysisResult,
+    options?: { retentionMode?: DataRetentionMode; gameOverride?: GameMetadata }
+  ): Promise<void> {
+    const settings = await this.getSettings();
+    const mode: DataRetentionMode = options?.retentionMode || settings.retentionMode || 'full';
+    if (mode === 'temporary') {
+      return;
+    }
+
     const db = await this.getDB();
+    const game = options?.gameOverride || (await db.get('games', result.gameId));
+
+    if (mode === 'summary_only') {
+      if (game) {
+        const summary = PlayerSummaryService.buildSummary(game, result, 'summary_only', false, false);
+        const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
+        await tx.objectStore('gameSummaries').put(summary);
+        await tx.objectStore('games').delete(result.gameId);
+        await tx.objectStore('analysisResults').delete(result.gameId);
+        await tx.done;
+      }
+      return;
+    }
+
     await db.put('analysisResults', result);
+    if (game) {
+      const summary = PlayerSummaryService.buildSummary(game, result, 'full', true, true);
+      await db.put('gameSummaries', summary);
+    }
   }
 
   async saveAnalysisResultWithHistory(
@@ -466,16 +599,215 @@ class StorageService {
     await db.put('settings', { ...current, ...settings }, 'engine_settings');
   }
 
+  // --- Permanent Player Intelligence, Summaries & Live CRUD (DB v3) ---
+
+  async savePlayerIdentity(player: PlayerIdentity): Promise<void> {
+    const db = await this.getDB();
+    await db.put('playerIdentities', player);
+  }
+
+  async getPlayerIdentity(playerId: string): Promise<PlayerIdentity | undefined> {
+    const db = await this.getDB();
+    return db.get('playerIdentities', playerId);
+  }
+
+  async getAllPlayerIdentities(): Promise<PlayerIdentity[]> {
+    const db = await this.getDB();
+    return db.getAll('playerIdentities');
+  }
+
+  async deletePlayerIdentity(playerId: string): Promise<void> {
+    const db = await this.getDB();
+    await db.delete('playerIdentities', playerId);
+  }
+
+  async saveRatingSnapshot(snapshot: PlayerRatingSnapshot): Promise<void> {
+    const db = await this.getDB();
+    await db.put('ratingSnapshots', snapshot);
+  }
+
+  async getRatingSnapshotsByPlayer(playerId: string): Promise<PlayerRatingSnapshot[]> {
+    const db = await this.getDB();
+    return db.getAllFromIndex('ratingSnapshots', 'by-player', playerId);
+  }
+
+  async getAllRatingSnapshots(): Promise<PlayerRatingSnapshot[]> {
+    const db = await this.getDB();
+    return db.getAll('ratingSnapshots');
+  }
+
+  async saveGameSummary(summary: GameAnalysisSummary): Promise<void> {
+    const db = await this.getDB();
+    await db.put('gameSummaries', summary);
+  }
+
+  async getGameSummary(gameId: string): Promise<GameAnalysisSummary | undefined> {
+    const db = await this.getDB();
+    return db.get('gameSummaries', gameId);
+  }
+
+  async getAllGameSummaries(): Promise<GameAnalysisSummary[]> {
+    const db = await this.getDB();
+    return db.getAll('gameSummaries');
+  }
+
+  async deleteGameSummary(gameId: string): Promise<void> {
+    const db = await this.getDB();
+    await db.delete('gameSummaries', gameId);
+  }
+
+  async saveProfileSnapshot(snapshot: ProfileSnapshot): Promise<void> {
+    const db = await this.getDB();
+    await db.put('profileSnapshots', snapshot);
+  }
+
+  async getProfileSnapshotsByPlayer(playerId: string): Promise<ProfileSnapshot[]> {
+    const db = await this.getDB();
+    return db.getAllFromIndex('profileSnapshots', 'by-player', playerId);
+  }
+
+  async getAllProfileSnapshots(): Promise<ProfileSnapshot[]> {
+    const db = await this.getDB();
+    return db.getAll('profileSnapshots');
+  }
+
+  async saveSyncCheckpoint(checkpoint: SynchronizationCheckpoint): Promise<void> {
+    const db = await this.getDB();
+    await db.put('syncCheckpoints', checkpoint);
+  }
+
+  async getSyncCheckpoint(playerId: string): Promise<SynchronizationCheckpoint | undefined> {
+    const db = await this.getDB();
+    return db.get('syncCheckpoints', playerId);
+  }
+
+  async getAllSyncCheckpoints(): Promise<SynchronizationCheckpoint[]> {
+    const db = await this.getDB();
+    return db.getAll('syncCheckpoints');
+  }
+
+  async saveLiveBroadcast(event: LiveEvent): Promise<void> {
+    const db = await this.getDB();
+    await db.put('liveBroadcasts', event);
+  }
+
+  async getLiveBroadcast(id: string): Promise<LiveEvent | undefined> {
+    const db = await this.getDB();
+    return db.get('liveBroadcasts', id);
+  }
+
+  async getAllLiveBroadcasts(): Promise<LiveEvent[]> {
+    const db = await this.getDB();
+    return db.getAll('liveBroadcasts');
+  }
+
+  async deleteLiveBroadcast(id: string): Promise<void> {
+    const db = await this.getDB();
+    await db.delete('liveBroadcasts', id);
+  }
+
+  /**
+   * Idempotently backfills `gameSummaries` from any pre-v3 `games` + `analysisResults`.
+   */
+  async migrateExistingResultsToSummaries(): Promise<{ migratedCount: number }> {
+    const [games, results, existingSummaries] = await Promise.all([
+      this.getAllGames(),
+      this.getAllAnalysisResults(),
+      this.getAllGameSummaries(),
+    ]);
+    const gameMap = new Map(games.map((g) => [g.id, g]));
+    const existingIds = new Set(existingSummaries.map((s) => s.gameId));
+
+    const db = await this.getDB();
+    const tx = db.transaction('gameSummaries', 'readwrite');
+    let migratedCount = 0;
+
+    for (const res of results) {
+      if (existingIds.has(res.gameId)) continue;
+      const g = gameMap.get(res.gameId);
+      if (!g) continue;
+      const summary = PlayerSummaryService.buildSummary(g, res, 'full', true, true);
+      await tx.store.put(summary);
+      migratedCount++;
+    }
+    await tx.done;
+    return { migratedCount };
+  }
+
+  async getStorageUsageSummary(): Promise<StorageUsageSummary> {
+    const [
+      games,
+      results,
+      summaries,
+      players,
+      ratingSnaps,
+      profileSnaps,
+      broadcasts,
+    ] = await Promise.all([
+      this.getAllGames(),
+      this.getAllAnalysisResults(),
+      this.getAllGameSummaries(),
+      this.getAllPlayerIdentities(),
+      this.getAllRatingSnapshots(),
+      this.getAllProfileSnapshots(),
+      this.getAllLiveBroadcasts(),
+    ]);
+
+    let estimatedUsageBytes: number | undefined;
+    let estimatedQuotaBytes: number | undefined;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+        const est = await navigator.storage.estimate();
+        estimatedUsageBytes = est.usage;
+        estimatedQuotaBytes = est.quota;
+      }
+    } catch {
+      // ignore storage estimate unsupported in headless/test envs
+    }
+
+    return {
+      gamesCount: games.length,
+      analysisResultsCount: results.length,
+      gameSummariesCount: summaries.length,
+      summaryOnlyCount: summaries.filter((s) => s.retentionMode === 'summary_only').length,
+      playerIdentitiesCount: players.length,
+      ratingSnapshotsCount: ratingSnaps.length,
+      profileSnapshotsCount: profileSnaps.length,
+      liveBroadcastsCount: broadcasts.length,
+      estimatedUsageBytes,
+      estimatedQuotaBytes,
+    };
+  }
+
   // --- Data Export & Import ---
 
   async exportAllData(): Promise<string> {
-    const games = await this.getAllGames();
-    const results = await this.getAllAnalysisResults();
-    const sessions = await this.getAllSessions();
-    const settings = await this.getSettings();
+    const [
+      games,
+      results,
+      sessions,
+      settings,
+      playerIdentities,
+      ratingSnapshots,
+      gameSummaries,
+      profileSnapshots,
+      syncCheckpoints,
+      liveBroadcasts,
+    ] = await Promise.all([
+      this.getAllGames(),
+      this.getAllAnalysisResults(),
+      this.getAllSessions(),
+      this.getSettings(),
+      this.getAllPlayerIdentities(),
+      this.getAllRatingSnapshots(),
+      this.getAllGameSummaries(),
+      this.getAllProfileSnapshots(),
+      this.getAllSyncCheckpoints(),
+      this.getAllLiveBroadcasts(),
+    ]);
 
     const data = {
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       games,
       analysisResults: results,
@@ -484,6 +816,12 @@ class StorageService {
       puzzleSrsProgress: PuzzleGenerationService.loadProgress(),
       repertoires: RepertoireService.loadRepertoires(),
       openingSrsMastery: RepertoireService.loadMastery(),
+      playerIdentities,
+      ratingSnapshots,
+      gameSummaries,
+      profileSnapshots,
+      syncCheckpoints,
+      liveBroadcasts,
     };
 
     return JSON.stringify(data, null, 2);
@@ -492,18 +830,19 @@ class StorageService {
   async importData(
     jsonString: string,
     mode: 'merge' | 'replace' = 'merge'
-  ): Promise<{ gamesImported: number; resultsImported: number; settingsRestored: boolean }> {
+  ): Promise<{ gamesImported: number; resultsImported: number; summariesImported: number; settingsRestored: boolean }> {
     const data = JSON.parse(jsonString);
-    if (!data || typeof data !== 'object' || !Array.isArray(data.games)) {
-      throw new Error('Invalid backup file format: missing games list');
+    if (!data || typeof data !== 'object' || (!Array.isArray(data.games) && !Array.isArray(data.gameSummaries))) {
+      throw new Error('Invalid backup file format: missing games or summaries list');
     }
 
     if (mode === 'replace') {
       await this.clearAllData();
     }
 
-    if (data.games.length > 0) {
-      await this.saveGames(data.games);
+    const incomingGames: GameMetadata[] = Array.isArray(data.games) ? data.games : [];
+    if (incomingGames.length > 0) {
+      await this.saveGames(incomingGames);
     }
 
     let resultsImported = 0;
@@ -528,6 +867,40 @@ class StorageService {
         }
       }
       await tx.done;
+    }
+
+    let summariesImported = 0;
+    if (Array.isArray(data.gameSummaries)) {
+      const db = await this.getDB();
+      const tx = db.transaction('gameSummaries', 'readwrite');
+      for (const sum of data.gameSummaries) {
+        if (sum && sum.gameId) {
+          await tx.store.put(sum);
+          summariesImported++;
+        }
+      }
+      await tx.done;
+    }
+
+    const putArray = async (storeName: 'playerIdentities' | 'ratingSnapshots' | 'profileSnapshots' | 'syncCheckpoints' | 'liveBroadcasts', items: any) => {
+      if (!Array.isArray(items) || items.length === 0) return;
+      const db = await this.getDB();
+      const tx = db.transaction(storeName, 'readwrite');
+      for (const item of items) {
+        if (item) await tx.store.put(item);
+      }
+      await tx.done;
+    };
+
+    await putArray('playerIdentities', data.playerIdentities);
+    await putArray('ratingSnapshots', data.ratingSnapshots);
+    await putArray('profileSnapshots', data.profileSnapshots);
+    await putArray('syncCheckpoints', data.syncCheckpoints);
+    await putArray('liveBroadcasts', data.liveBroadcasts);
+
+    // Ensure v1-v3 backups populate summaries cleanly
+    if (summariesImported === 0 && resultsImported > 0) {
+      await this.migrateExistingResultsToSummaries();
     }
 
     if (data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object') {
@@ -581,8 +954,14 @@ class StorageService {
       if (['auto', 'lite', 'full'].includes(data.settings.engineVariant)) {
         sanitizedSettings.engineVariant = data.settings.engineVariant;
       }
-      if (['standard', 'lichess'].includes(data.settings.accuracyMode)) {
+      if (['standard', 'lichess', 'balanced'].includes(data.settings.accuracyMode)) {
         sanitizedSettings.accuracyMode = data.settings.accuracyMode;
+      }
+      if (['full', 'summary_only', 'temporary'].includes(data.settings.retentionMode)) {
+        sanitizedSettings.retentionMode = data.settings.retentionMode;
+      }
+      if (typeof data.settings.fairPlayUsername === 'string') {
+        sanitizedSettings.fairPlayUsername = data.settings.fairPlayUsername;
       }
       if (typeof data.settings.showWdl === 'boolean') {
         sanitizedSettings.showWdl = data.settings.showWdl;
@@ -612,30 +991,82 @@ class StorageService {
     }
 
     return {
-      gamesImported: data.games.length,
+      gamesImported: incomingGames.length,
       resultsImported,
+      summariesImported,
       settingsRestored,
     };
   }
 
-  async clearAllGames(): Promise<void> {
+  async clearAllGames(options?: { preserveSummaries?: boolean }): Promise<void> {
     const db = await this.getDB();
-    const tx = db.transaction(['games', 'analysisResults'], 'readwrite');
+    if (options?.preserveSummaries) {
+      const summaries = await this.getAllGameSummaries();
+      const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
+      for (const s of summaries) {
+        await tx.objectStore('gameSummaries').put({
+          ...s,
+          retentionMode: 'summary_only',
+          hasRawPgn: false,
+          hasDetailedAnalysis: false,
+        });
+      }
+      await tx.objectStore('games').clear();
+      await tx.objectStore('analysisResults').clear();
+      await tx.done;
+      return;
+    }
+
+    const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
     await tx.objectStore('games').clear();
     await tx.objectStore('analysisResults').clear();
+    await tx.objectStore('gameSummaries').clear();
     await tx.done;
   }
 
   async clearAllData(): Promise<void> {
     const db = await this.getDB();
-    const tx = db.transaction(['games', 'analysisResults', 'playerProfiles', 'sessions', 'benchmarks'], 'readwrite');
+    const tx = db.transaction(
+      [
+        'games',
+        'analysisResults',
+        'playerProfiles',
+        'sessions',
+        'benchmarks',
+        'playerIdentities',
+        'ratingSnapshots',
+        'gameSummaries',
+        'profileSnapshots',
+        'syncCheckpoints',
+        'liveBroadcasts',
+      ],
+      'readwrite'
+    );
     await tx.objectStore('games').clear();
     await tx.objectStore('analysisResults').clear();
     await tx.objectStore('playerProfiles').clear();
     await tx.objectStore('sessions').clear();
     await tx.objectStore('benchmarks').clear();
+    await tx.objectStore('playerIdentities').clear();
+    await tx.objectStore('ratingSnapshots').clear();
+    await tx.objectStore('gameSummaries').clear();
+    await tx.objectStore('profileSnapshots').clear();
+    await tx.objectStore('syncCheckpoints').clear();
+    await tx.objectStore('liveBroadcasts').clear();
     await tx.done;
   }
 }
 
 export const storageService = new StorageService();
+
+/**
+ * Explicitly documents the local IndexedDB repository boundary vs optional future cloud backends.
+ */
+export const localStorageRepository: StorageRepository = {
+  kind: 'indexeddb_local',
+  supportsCrossDeviceSync: false,
+  listGames: () => storageService.getAllGames(),
+  listGameSummaries: () => storageService.getAllGameSummaries(),
+  listPlayers: () => storageService.getAllPlayerIdentities(),
+  exportBackup: () => storageService.exportAllData(),
+};

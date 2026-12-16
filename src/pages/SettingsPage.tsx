@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { EngineDiagnostics, EngineSettings } from '../types/chess';
-import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
+import { StorageUsageSummary } from '../types/playerIntelligence';
+import { storageService, DEFAULT_SETTINGS, localStorageRepository } from '../storage/indexedDb';
 import { soundService } from '../services/soundService';
 import { engineClient } from '../engine/engineClient';
 import { maiaHumanService, MAIA_RATING_SCALE_NOTE } from '../human/maiaService';
@@ -21,6 +22,8 @@ export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<EngineSettings>(DEFAULT_SETTINGS);
   const [gamesCount, setGamesCount] = useState(0);
   const [resultsCount, setResultsCount] = useState(0);
+  const [storageSummary, setStorageSummary] = useState<StorageUsageSummary | null>(null);
+  const [migrationMsg, setMigrationMsg] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostics>(() => engineClient.getDiagnostics());
@@ -41,6 +44,15 @@ export const SettingsPage: React.FC = () => {
     setGamesCount(games.length);
     const results = await storageService.getAllAnalysisResults();
     setResultsCount(results.length);
+    const usage = await storageService.getStorageUsageSummary();
+    setStorageSummary(usage);
+  };
+
+  const handleMigrateSummaries = async () => {
+    const res = await storageService.migrateExistingResultsToSummaries();
+    const usage = await storageService.getStorageUsageSummary();
+    setStorageSummary(usage);
+    setMigrationMsg(`Migrated ${res.migratedCount} game analysis record(s) into permanent player summaries.`);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -507,23 +519,98 @@ export const SettingsPage: React.FC = () => {
         </h2>
 
         <p className="text-xs text-slate-400 leading-relaxed">
-          All your imported games, Stockfish analysis results, and preferences are stored locally in your browser's IndexedDB. They are never sent to external servers. Export backups to prevent accidental browser cache clearing.
+          Repository Mode: <strong className="text-slate-200">{localStorageRepository.kind}</strong> •{' '}
+          Cross-Device Cloud Sync: <strong className="text-amber-300">Local Browser Only (Disabled — export JSON backups to transfer across devices)</strong>.
         </p>
 
+        {/* Retention & Fair Play Defaults */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-950/70 p-4 rounded-xl border border-slate-800">
+          <div>
+            <label className="text-slate-300 font-semibold block mb-1.5">Default Analysis Retention Mode</label>
+            <select
+              value={settings.retentionMode || 'full'}
+              onChange={(e) => {
+                const next = { ...settings, retentionMode: e.target.value as any };
+                setSettings(next);
+                storageService.saveSettings({ retentionMode: next.retentionMode });
+              }}
+              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
+            >
+              <option value="full">Full Game (Retain PGN + Move Tree + Career Summary)</option>
+              <option value="summary_only">Summary Only (Free Raw PGN Storage, Retain Career Stats)</option>
+              <option value="temporary">Temporary Session Analysis (Do Not Save Permanently)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-300 font-semibold block mb-1.5">
+              Fair Play Participant Guard (Live Center)
+            </label>
+            <input
+              type="text"
+              placeholder="Your Chess.com / Lichess username"
+              value={settings.fairPlayUsername || ''}
+              onChange={(e) => {
+                const next = { ...settings, fairPlayUsername: e.target.value };
+                setSettings(next);
+                storageService.saveSettings({ fairPlayUsername: e.target.value });
+              }}
+              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
+            />
+            <span className="text-[10px] text-slate-500 mt-1 block">
+              Disables actionable live engine move hints if you are playing an ongoing game (*).
+            </span>
+          </div>
+        </div>
+
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-4 text-xs font-medium">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-medium">
           <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
             <span className="text-slate-400 block mb-1">Stored Games</span>
             <span className="text-xl font-bold font-mono text-white">{gamesCount}</span>
           </div>
           <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block mb-1">Analyzed Reviews</span>
+            <span className="text-slate-400 block mb-1">Detailed Analyses</span>
             <span className="text-xl font-bold font-mono text-emerald-400">{resultsCount}</span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+            <span className="text-slate-400 block mb-1">Permanent Summaries</span>
+            <span className="text-xl font-bold font-mono text-teal-400">
+              {storageSummary?.gameSummariesCount ?? 0}
+              {storageSummary && storageSummary.summaryOnlyCount > 0 ? ` (${storageSummary.summaryOnlyCount} summary-only)` : ''}
+            </span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+            <span className="text-slate-400 block mb-1">Players / Snapshots</span>
+            <span className="text-xl font-bold font-mono text-sky-400">
+              {storageSummary?.playerIdentitiesCount ?? 0} / {storageSummary?.profileSnapshotsCount ?? 0}
+            </span>
           </div>
         </div>
 
+        {storageSummary?.estimatedUsageBytes !== undefined && (
+          <div className="text-[11px] font-mono text-slate-400">
+            Browser Storage Used: {(storageSummary.estimatedUsageBytes / (1024 * 1024)).toFixed(2)} MB
+            {storageSummary.estimatedQuotaBytes
+              ? ` of ${(storageSummary.estimatedQuotaBytes / (1024 * 1024 * 1024)).toFixed(2)} GB quota`
+              : ''}
+          </div>
+        )}
+
+        {migrationMsg && (
+          <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">
+            {migrationMsg}
+          </div>
+        )}
+
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleMigrateSummaries}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <span>Backfill Permanent Summaries</span>
+          </button>
           <button
             type="button"
             onClick={handleExportBackup}

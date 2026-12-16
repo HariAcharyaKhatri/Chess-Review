@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult } from '../types/chess';
+import { GameAnalysisSummary, PlayerIdentity, ProfileSnapshot } from '../types/playerIntelligence';
 import { storageService } from '../storage/indexedDb';
 import { PlayerAnalytics } from '../services/playerAnalytics';
+import { PlayerCareerService } from '../services/playerCareerService';
+import { PlayerIdentityService } from '../services/playerIdentityService';
+import { RadarMetricsService } from '../services/radarMetricsService';
+import { RadarChart } from '../components/RadarChart/RadarChart';
 import {
   Scale,
   AlertCircle,
@@ -12,6 +17,9 @@ import {
   Award,
   CheckCircle2,
   Calendar,
+  Users,
+  History,
+  Swords,
 } from 'lucide-react';
 import {
   BarChart,
@@ -25,34 +33,77 @@ import {
 
 export const ComparePage: React.FC = () => {
   const [games, setGames] = useState<GameMetadata[]>([]);
+  const [summaries, setSummaries] = useState<GameAnalysisSummary[]>([]);
+  const [players, setPlayers] = useState<PlayerIdentity[]>([]);
+  const [snapshots, setSnapshots] = useState<ProfileSnapshot[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
+  const [compareMode, setCompareMode] = useState<'cohort' | 'period' | 'players'>('cohort');
+
+  // Mode 1: Oldest vs Recent Cohort
   const [username, setUsername] = useState('');
   const [sampleSize, setSampleSize] = useState(25);
-  const [activeTab, setActiveTab] = useState<'cards' | 'charts'>('cards');
+  const [activeTab, setActiveTab] = useState<'cards' | 'charts' | 'radar'>('cards');
+
+  // Mode 2: Date Range / Snapshot Period Comparison
+  const [periodAType, setPeriodAType] = useState<'prev_month' | 'prev_week' | 'custom'>('prev_month');
+  const [periodAFrom, setPeriodAFrom] = useState('');
+  const [periodATo, setPeriodATo] = useState('');
+  const [periodBFrom, setPeriodBFrom] = useState('');
+  const [periodBTo, setPeriodBTo] = useState('');
+  const [snapAId, setSnapAId] = useState('');
+  const [snapBId, setSnapBId] = useState('');
+
+  // Mode 3: Player A vs Player B
+  const [playerA, setPlayerA] = useState('');
+  const [playerB, setPlayerB] = useState('');
 
   useEffect(() => {
     loadData();
   }, []);
 
   const loadData = async () => {
-    const loadedGames = await storageService.getAllGames();
-    const loadedResults = await storageService.getAllAnalysisResults();
+    await storageService.migrateExistingResultsToSummaries();
+    const [loadedGames, loadedResults, loadedSummaries, loadedSnaps] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+      storageService.getAllGameSummaries(),
+      storageService.getAllProfileSnapshots(),
+    ]);
+    const discovered = await PlayerIdentityService.discoverLocalProfiles(loadedGames, loadedSummaries);
+
     setGames(loadedGames);
+    setSummaries(loadedSummaries);
+    setPlayers(discovered);
+    setSnapshots(loadedSnaps);
 
     const map = new Map<string, GameAnalysisResult>();
     loadedResults.forEach((r) => map.set(r.gameId, r));
     setResultsMap(map);
 
-    if (loadedGames.length > 0) {
+    if (loadedGames.length > 0 || loadedSummaries.length > 0) {
       const counts: Record<string, number> = {};
       loadedGames.forEach((g) => {
         if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
         if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
       });
-      const topUser = Object.keys(counts).reduce((a, b) =>
-        counts[a] > counts[b] ? a : b
-      );
-      setUsername(topUser);
+      loadedSummaries.forEach((s) => {
+        if (!loadedGames.some((g) => g.id === s.gameId)) {
+          if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
+          if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
+        }
+      });
+      const sortedNames = Object.entries(counts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([n]) => n);
+      if (sortedNames[0]) {
+        setUsername(sortedNames[0]);
+        setPlayerA(sortedNames[0]);
+      }
+      if (sortedNames[1]) {
+        setPlayerB(sortedNames[1]);
+      } else if (sortedNames[0]) {
+        setPlayerB(sortedNames[0]);
+      }
     }
   };
 
@@ -62,10 +113,131 @@ export const ComparePage: React.FC = () => {
       if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
       if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
     });
+    summaries.forEach((s) => {
+      if (!games.some((g) => g.id === s.gameId)) {
+        if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
+        if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
+      }
+    });
     return Object.entries(counts)
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
-  }, [games]);
+  }, [games, summaries]);
+
+  const oldestRecentRadars = useMemo(() => {
+    if (!username || summaries.length === 0) return null;
+    const clean = username.trim().toLowerCase();
+    const matching = summaries
+      .filter((s) => s.white.toLowerCase() === clean || s.black.toLowerCase() === clean)
+      .sort((a, b) => (a.endTime ?? Date.parse(a.date.replace(/\./g, '-'))) - (b.endTime ?? Date.parse(b.date.replace(/\./g, '-'))));
+    if (matching.length < 2) return null;
+    const actualSize = Math.min(sampleSize, Math.floor(matching.length / 2) || 1);
+    const oldest = matching.slice(0, actualSize);
+    const recent = matching.slice(-actualSize);
+    const oldAgg = PlayerCareerService.computeCareerAggregate(username, oldest, []);
+    const recAgg = PlayerCareerService.computeCareerAggregate(username, recent, []);
+    const oldMeth = Object.keys(oldAgg.methodologyBreakdown);
+    const recMeth = Object.keys(recAgg.methodologyBreakdown);
+    const methodologyMismatch =
+      oldMeth.length > 0 && recMeth.length > 0 && JSON.stringify(oldMeth.sort()) !== JSON.stringify(recMeth.sort());
+    return {
+      oldRadar: RadarMetricsService.computeCareerRadar(oldest, oldAgg, [username]),
+      recRadar: RadarMetricsService.computeCareerRadar(recent, recAgg, [username]),
+      methodologyMismatch,
+      oldMeth: oldMeth.join(', '),
+      recMeth: recMeth.join(', '),
+    };
+  }, [username, summaries, sampleSize]);
+
+  const periodComparison = useMemo(() => {
+    if (!username) return null;
+    const now = new Date();
+    const iso = (d: Date) => d.toISOString().split('T')[0];
+    let fA = periodAFrom;
+    let tA = periodATo;
+    let fB = periodBFrom;
+    let tB = periodBTo;
+
+    if (periodAType === 'prev_week') {
+      const d7 = new Date(now.getTime() - 7 * 86400000);
+      const d14 = new Date(now.getTime() - 14 * 86400000);
+      fA = iso(d14); tA = iso(d7);
+      fB = iso(d7); tB = iso(now);
+    } else if (periodAType === 'prev_month') {
+      const d30 = new Date(now.getTime() - 30 * 86400000);
+      const d60 = new Date(now.getTime() - 60 * 86400000);
+      fA = iso(d60); tA = iso(d30);
+      fB = iso(d30); tB = iso(now);
+    }
+
+    const aggA = PlayerCareerService.computeCareerAggregate(username, summaries, games, {
+      dateFrom: fA || undefined,
+      dateTo: tA || undefined,
+    });
+    const aggB = PlayerCareerService.computeCareerAggregate(username, summaries, games, {
+      dateFrom: fB || undefined,
+      dateTo: tB || undefined,
+    });
+    const clean = username.trim().toLowerCase();
+    const filterSums = (df?: string, dt?: string) =>
+      summaries.filter((s) => {
+        if (s.white.toLowerCase() !== clean && s.black.toLowerCase() !== clean) return false;
+        const d = s.date.replace(/\./g, '-');
+        if (df && d < df) return false;
+        if (dt && d > dt) return false;
+        return true;
+      });
+    const sumsA = filterSums(fA || undefined, tA || undefined);
+    const sumsB = filterSums(fB || undefined, tB || undefined);
+    return {
+      fA: fA || 'Start',
+      tA: tA || 'Now',
+      fB: fB || 'Start',
+      tB: tB || 'Now',
+      aggA,
+      aggB,
+      radarA: RadarMetricsService.computeCareerRadar(sumsA, aggA, [username]),
+      radarB: RadarMetricsService.computeCareerRadar(sumsB, aggB, [username]),
+    };
+  }, [username, summaries, games, periodAType, periodAFrom, periodATo, periodBFrom, periodBTo]);
+
+  const playerVsPlayer = useMemo(() => {
+    if (!playerA || !playerB) return null;
+    const aggA = PlayerCareerService.computeCareerAggregate(playerA, summaries, games);
+    const aggB = PlayerCareerService.computeCareerAggregate(playerB, summaries, games);
+    const radarA = RadarMetricsService.computeCareerRadar(summaries, aggA, [playerA]);
+    const radarB = RadarMetricsService.computeCareerRadar(summaries, aggB, [playerB]);
+    const idA = players.find((p) => p.username.toLowerCase() === playerA.toLowerCase());
+    const idB = players.find((p) => p.username.toLowerCase() === playerB.toLowerCase());
+
+    const lowA = playerA.trim().toLowerCase();
+    const lowB = playerB.trim().toLowerCase();
+    const h2hGames = games.filter(
+      (g) =>
+        (g.white.toLowerCase() === lowA && g.black.toLowerCase() === lowB) ||
+        (g.white.toLowerCase() === lowB && g.black.toLowerCase() === lowA)
+    );
+    let winsA = 0, winsB = 0, draws = 0;
+    for (const g of h2hGames) {
+      const aWhite = g.white.toLowerCase() === lowA;
+      if (g.result === '1-0') { if (aWhite) winsA++; else winsB++; }
+      else if (g.result === '0-1') { if (!aWhite) winsA++; else winsB++; }
+      else if (g.result === '1/2-1/2') draws++;
+    }
+
+    const methA = Object.keys(aggA.methodologyBreakdown).sort().join('|');
+    const methB = Object.keys(aggB.methodologyBreakdown).sort().join('|');
+    return {
+      aggA,
+      aggB,
+      radarA,
+      radarB,
+      idA,
+      idB,
+      h2h: { total: h2hGames.length, winsA, winsB, draws },
+      methodologyMismatch: Boolean(methA && methB && methA !== methB),
+    };
+  }, [playerA, playerB, summaries, games, players]);
 
   const comparison =
     username && games.length > 0
@@ -155,7 +327,31 @@ export const ComparePage: React.FC = () => {
         </div>
       )}
 
-      {comparison ? (
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 text-xs font-bold">
+        {([
+          ['cohort', 'Oldest vs Recent Cohorts', Scale],
+          ['period', 'Date Range & Snapshots', History],
+          ['players', 'Player vs Player', Users],
+        ] as const).map(([mode, label, Icon]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setCompareMode(mode)}
+            className={`flex-1 min-w-[140px] py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+              compareMode === mode
+                ? 'bg-emerald-600 text-white shadow-md'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Mode 1: Oldest vs Recent */}
+      {compareMode === 'cohort' && (comparison ? (
         <div className="space-y-6">
           {/* Subnavigation Tabs */}
           <div className="flex items-center gap-1 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
@@ -169,6 +365,18 @@ export const ComparePage: React.FC = () => {
             >
               <BarChart3 className="h-4 w-4" />
               <span>Side-by-Side Scorecards &amp; Deltas</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('radar')}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeTab === 'radar'
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+              }`}
+            >
+              <Swords className="h-4 w-4" />
+              <span>Radar Overlay</span>
             </button>
 
             <button
@@ -391,6 +599,32 @@ export const ComparePage: React.FC = () => {
             </div>
           )}
 
+          {activeTab === 'radar' && (
+            <div className="space-y-4">
+              {oldestRecentRadars?.methodologyMismatch && (
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                  <strong>Methodology Compatibility Warning:</strong> The Oldest cohort ({oldestRecentRadars.oldMeth}) and Recent cohort ({oldestRecentRadars.recMeth}) contain mixed engine depths or accuracy formulas. Compare changes cautiously.
+                </div>
+              )}
+              {oldestRecentRadars ? (
+                <RadarChart
+                  title="Cohort Before vs After Skill Overlay"
+                  scopeLabel="Career Profile Scope"
+                  primaryName={comparison.oldestSample.label}
+                  primaryColor="#94a3b8"
+                  primaryMetrics={oldestRecentRadars.oldRadar}
+                  secondaryName={comparison.recentSample.label}
+                  secondaryColor="#10b981"
+                  secondaryMetrics={oldestRecentRadars.recRadar}
+                />
+              ) : (
+                <div className="p-8 rounded-2xl bg-slate-900 border border-slate-800 text-center text-xs text-slate-400">
+                  Analyse at least 2 games for {username} to generate cohort radar overlays.
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === 'charts' && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
               <div className="flex items-center justify-between">
@@ -436,6 +670,204 @@ export const ComparePage: React.FC = () => {
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
+        </div>
+      ))}
+
+      {/* Mode 2: Date Range & Saved Profile Snapshots */}
+      {compareMode === 'period' && (
+        <div className="space-y-5">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white">Historical Period &amp; Snapshot Comparison</h2>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  ['prev_week', 'Prev 7 Days vs Last 7 Days'],
+                  ['prev_month', 'Prev 30 Days vs Last 30 Days'],
+                  ['custom', 'Custom Date Ranges'],
+                ] as const).map(([t, lbl]) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setPeriodAType(t)}
+                    className={`px-3 py-1 rounded-lg font-semibold border cursor-pointer ${
+                      periodAType === t
+                        ? 'bg-emerald-600 text-white border-emerald-500'
+                        : 'bg-slate-950 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {periodAType === 'custom' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950 p-3 rounded-xl border border-slate-800">
+                <div className="space-y-1">
+                  <span className="font-semibold text-slate-300 block">Period A (Before)</span>
+                  <div className="flex gap-2">
+                    <input type="date" value={periodAFrom} onChange={(e) => setPeriodAFrom(e.target.value)} className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200" />
+                    <input type="date" value={periodATo} onChange={(e) => setPeriodATo(e.target.value)} className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200" />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <span className="font-semibold text-emerald-300 block">Period B (After)</span>
+                  <div className="flex gap-2">
+                    <input type="date" value={periodBFrom} onChange={(e) => setPeriodBFrom(e.target.value)} className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200" />
+                    <input type="date" value={periodBTo} onChange={(e) => setPeriodBTo(e.target.value)} className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200" />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {snapshots.length >= 2 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950 p-3 rounded-xl border border-slate-800">
+                <div>
+                  <label className="text-slate-400 block mb-1">Saved Snapshot A (Before)</label>
+                  <select value={snapAId} onChange={(e) => setSnapAId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+                    <option value="">Select snapshot...</option>
+                    {snapshots.map((s) => (
+                      <option key={s.id} value={s.id}>{s.label} ({s.analysedCount} analysed)</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Saved Snapshot B (After)</label>
+                  <select value={snapBId} onChange={(e) => setSnapBId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+                    <option value="">Select snapshot...</option>
+                    {snapshots.map((s) => (
+                      <option key={s.id} value={s.id}>{s.label} ({s.analysedCount} analysed)</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] text-slate-500">
+              Statistical Note: Metrics track observed performance correlations across periods; improved outcomes do not establish causation by a single training change alone.
+            </p>
+          </div>
+
+          {(() => {
+            const snapA = snapshots.find((s) => s.id === snapAId);
+            const snapB = snapshots.find((s) => s.id === snapBId);
+            if (snapA && snapB) {
+              return (
+                <RadarChart
+                  title={`Snapshot Comparison: ${snapA.label} vs ${snapB.label}`}
+                  scopeLabel="Saved Profile Snapshots"
+                  primaryName={`${snapA.label} (${snapA.analysedCount}g)`}
+                  primaryColor="#94a3b8"
+                  primaryMetrics={snapA.radarMetrics}
+                  secondaryName={`${snapB.label} (${snapB.analysedCount}g)`}
+                  secondaryColor="#10b981"
+                  secondaryMetrics={snapB.radarMetrics}
+                />
+              );
+            }
+            if (!periodComparison) return null;
+            return (
+              <RadarChart
+                title={`${username} — ${periodComparison.fA}..${periodComparison.tA} vs ${periodComparison.fB}..${periodComparison.tB}`}
+                scopeLabel="Time Period Comparison"
+                primaryName={`Before (${periodComparison.aggA.analysedGames} analysed)`}
+                primaryColor="#94a3b8"
+                primaryMetrics={periodComparison.radarA}
+                secondaryName={`After (${periodComparison.aggB.analysedGames} analysed)`}
+                secondaryColor="#10b981"
+                secondaryMetrics={periodComparison.radarB}
+              />
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Mode 3: Player vs Player */}
+      {compareMode === 'players' && (
+        <div className="space-y-5">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="text-slate-400 font-semibold block mb-1">Player A</label>
+              <select
+                value={playerA}
+                onChange={(e) => setPlayerA(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+              >
+                {detectedPlayers.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name} ({p.count} games)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 font-semibold block mb-1">Player B</label>
+              <select
+                value={playerB}
+                onChange={(e) => setPlayerB(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+              >
+                {detectedPlayers.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name} ({p.count} games)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {playerVsPlayer && (
+            <>
+              {playerVsPlayer.methodologyMismatch && (
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                  <strong>Methodology Compatibility Notice:</strong> {playerA} and {playerB} were analysed under different engine depths or accuracy formulas. Direct accuracy differences may partly reflect analysis settings.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                {[
+                  { name: playerA, agg: playerVsPlayer.aggA, id: playerVsPlayer.idA, accent: 'text-emerald-400' },
+                  { name: playerB, agg: playerVsPlayer.aggB, id: playerVsPlayer.idB, accent: 'text-sky-400' },
+                ].map((side) => (
+                  <div key={side.name} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <h3 className={`text-base font-bold ${side.accent}`}>{side.name}</h3>
+                    <div className="font-mono text-slate-300 space-y-1">
+                      <div>Coverage: {side.agg.analysedGames} analysed / {side.agg.totalImportedGames} games</div>
+                      <div>Record: {side.agg.wins}W / {side.agg.draws}D / {side.agg.losses}L ({side.agg.winRate ?? 'N/A'}%)</div>
+                      <div>Accuracy: {side.agg.averageAccuracy ?? 'N/A'}% • ACPL: {side.agg.averageAcpl ?? 'N/A'} cp</div>
+                      <div>Best Move Rate: {side.agg.bestMoveRate ?? 'N/A'}% • Blunders/g: {side.agg.blundersPerGame ?? 'N/A'}</div>
+                      {side.id && Object.values(side.id.currentRatings).slice(0, 3).map((r) => (
+                        <div key={r.format} className="text-[11px] text-slate-400">
+                          {r.label}: <strong className="text-slate-200">{r.currentRating ?? 'N/A'}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                  <h3 className="text-base font-bold text-amber-400">Head-to-Head in Library</h3>
+                  <div className="font-mono text-slate-300 space-y-1">
+                    <div>Total Shared Games: {playerVsPlayer.h2h.total}</div>
+                    <div>{playerA} Wins: {playerVsPlayer.h2h.winsA}</div>
+                    <div>Draws: {playerVsPlayer.h2h.draws}</div>
+                    <div>{playerB} Wins: {playerVsPlayer.h2h.winsB}</div>
+                  </div>
+                </div>
+              </div>
+
+              <RadarChart
+                title={`${playerA} vs ${playerB} — Skill Comparison Radar`}
+                scopeLabel="Player-vs-Player Career Profile"
+                primaryName={`${playerA} (${playerVsPlayer.aggA.analysedGames}g)`}
+                primaryColor="#10b981"
+                primaryMetrics={playerVsPlayer.radarA}
+                secondaryName={`${playerB} (${playerVsPlayer.aggB.analysedGames}g)`}
+                secondaryColor="#38bdf8"
+                secondaryMetrics={playerVsPlayer.radarB}
+              />
+            </>
+          )}
         </div>
       )}
     </div>

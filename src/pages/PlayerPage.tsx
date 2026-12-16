@@ -1,9 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, PlayerStats, TimeClass } from '../types/chess';
+import {
+  GameAnalysisSummary,
+  PlayerIdentity,
+  PlayerRatingSnapshot,
+} from '../types/playerIntelligence';
 import { storageService } from '../storage/indexedDb';
+import { analysisQueue } from '../analysis/analysisQueue';
 import { PlayerAnalytics } from '../services/playerAnalytics';
 import { SkillAssessmentService } from '../services/skillAssessmentService';
+import { PlayerCareerService } from '../services/playerCareerService';
+import { PlayerIdentityService } from '../services/playerIdentityService';
+import { RadarMetricsService } from '../services/radarMetricsService';
+import { PlayerDirectoryPanel } from '../components/PlayerIntelligence/PlayerDirectoryPanel';
+import { CareerAnalyticsPanel } from '../components/PlayerIntelligence/CareerAnalyticsPanel';
 import {
   LineChart,
   Line,
@@ -31,41 +42,114 @@ import {
 
 export const PlayerPage: React.FC = () => {
   const [games, setGames] = useState<GameMetadata[]>([]);
+  const [summaries, setSummaries] = useState<GameAnalysisSummary[]>([]);
+  const [players, setPlayers] = useState<PlayerIdentity[]>([]);
+  const [activePlayerId, setActivePlayerId] = useState<string>('');
+  const [ratingSnapshots, setRatingSnapshots] = useState<PlayerRatingSnapshot[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [selectedUser, setSelectedUser] = useState<string>('');
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'progression' | 'openings' | 'skills'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'career' | 'progression' | 'openings' | 'skills'>('overview');
   const [skillTimeClass, setSkillTimeClass] = useState<TimeClass | 'all'>('all');
   const [trainingMinutes, setTrainingMinutes] = useState<5 | 10 | 15 | 30 | 60>(15);
+  const [queueStatus, setQueueStatus] = useState(() => analysisQueue.getStatus());
+  const [snapshotNotice, setSnapshotNotice] = useState<string>('');
 
   useEffect(() => {
     loadData();
+    const unsub = analysisQueue.subscribe(() => {
+      setQueueStatus(analysisQueue.getStatus());
+    });
+    return unsub;
   }, []);
 
-  const loadData = async () => {
-    const loadedGames = await storageService.getAllGames();
-    const loadedResults = await storageService.getAllAnalysisResults();
+  const loadData = async (preferredPlayerId?: string) => {
+    await storageService.migrateExistingResultsToSummaries();
+    const [loadedGames, loadedResults, loadedSummaries] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+      storageService.getAllGameSummaries(),
+    ]);
 
+    const discovered = await PlayerIdentityService.discoverLocalProfiles(loadedGames, loadedSummaries);
     setGames(loadedGames);
+    setSummaries(loadedSummaries);
+    setPlayers(discovered);
 
     const map = new Map<string, GameAnalysisResult>();
     loadedResults.forEach((r) => map.set(r.gameId, r));
     setResultsMap(map);
 
-    if (loadedGames.length > 0) {
-      const counts: Record<string, number> = {};
-      loadedGames.forEach((g) => {
-        if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
-        if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
+    let chosenIdentity: PlayerIdentity | undefined;
+    if (preferredPlayerId) {
+      chosenIdentity = discovered.find((p) => p.playerId === preferredPlayerId);
+    }
+
+    const counts: Record<string, number> = {};
+    for (const g of loadedGames) {
+      if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
+      if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
+    }
+    for (const s of loadedSummaries) {
+      if (!loadedGames.some((g) => g.id === s.gameId)) {
+        if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
+        if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
+      }
+    }
+
+    const topName = Object.keys(counts).length
+      ? Object.keys(counts).reduce((a, b) => (counts[a] > counts[b] ? a : b))
+      : '';
+
+    const activeId = chosenIdentity || discovered.find((p) => p.username.toLowerCase() === topName.toLowerCase()) || discovered[0];
+    const targetUsername = chosenIdentity?.username || topName || activeId?.username || '';
+
+    if (activeId) {
+      setActivePlayerId(activeId.playerId);
+      const rSnaps = await storageService.getRatingSnapshotsByPlayer(activeId.playerId);
+      setRatingSnapshots(rSnaps);
+    }
+
+    if (targetUsername) {
+      setSelectedUser(targetUsername);
+      const pseudoGamesFromSummaries: GameMetadata[] = loadedSummaries
+        .filter((s) => !loadedGames.some((g) => g.id === s.gameId))
+        .map((s) => ({
+          id: s.gameId,
+          platform: s.platform,
+          url: s.url,
+          white: s.white,
+          black: s.black,
+          whiteElo: s.whiteElo,
+          blackElo: s.blackElo,
+          result: s.result,
+          date: s.date,
+          timeControl: s.timeControl,
+          timeClass: s.timeClass,
+          timeControlDisplay: s.timeControlDisplay,
+          eco: s.eco,
+          openingName: s.openingName,
+          pgn: '',
+          plyCount: s.plyCount,
+          endTime: s.endTime,
+        }));
+      const combinedForLegacy = [...loadedGames, ...pseudoGamesFromSummaries];
+      const generated = PlayerAnalytics.generateStats(targetUsername, combinedForLegacy, map);
+      // Overlay true analysed count across retained summaries
+      const career = PlayerCareerService.computeCareerAggregate(targetUsername, loadedSummaries, loadedGames, {
+        usernames: activeId ? [activeId.username, ...activeId.usernameHistory] : [targetUsername],
+        playerId: activeId?.playerId,
       });
-
-      const topUser = Object.keys(counts).reduce((a, b) =>
-        counts[a] > counts[b] ? a : b
-      );
-
-      setSelectedUser(topUser);
-      const generated = PlayerAnalytics.generateStats(topUser, loadedGames, map);
-      setStats(generated);
+      setStats({
+        ...generated,
+        totalGames: career.totalImportedGames,
+        analyzedGames: career.analysedGames,
+        averageWhiteAccuracy: career.whiteRecord.avgAccuracy ?? generated.averageWhiteAccuracy,
+        averageBlackAccuracy: career.blackRecord.avgAccuracy ?? generated.averageBlackAccuracy,
+        averageAccuracy: career.averageAccuracy ?? generated.averageAccuracy,
+        averageAcpl: career.averageAcpl ?? generated.averageAcpl,
+        blundersPerGame: career.blundersPerGame ?? generated.blundersPerGame,
+      });
     }
   };
 
@@ -75,13 +159,91 @@ export const PlayerPage: React.FC = () => {
       if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
       if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
     });
+    summaries.forEach((s) => {
+      if (!games.some((g) => g.id === s.gameId)) {
+        if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
+        if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
+      }
+    });
     return Object.entries(counts)
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
-  }, [games]);
+  }, [games, summaries]);
+
+  const activeIdentity = useMemo(
+    () => players.find((p) => p.playerId === activePlayerId),
+    [players, activePlayerId]
+  );
+
+  const activeLinkedUsernames = useMemo(() => {
+    if (!activeIdentity) return selectedUser ? [selectedUser] : [];
+    const linked = (activeIdentity.linkedPlayerIds || [])
+      .map((id) => players.find((p) => p.playerId === id))
+      .filter((p): p is PlayerIdentity => Boolean(p))
+      .flatMap((p) => [p.username, ...p.usernameHistory]);
+    return Array.from(new Set([activeIdentity.username, ...activeIdentity.usernameHistory, ...linked]));
+  }, [activeIdentity, players, selectedUser]);
+
+  const lifetimeGamesFromPlatform = useMemo(() => {
+    if (!activeIdentity?.platformLifetimeStats) return null;
+    const vals = Object.values(activeIdentity.platformLifetimeStats);
+    if (vals.length === 0) return null;
+    const sum = vals.reduce((acc, v) => acc + v.games, 0);
+    return sum > 0 ? sum : null;
+  }, [activeIdentity]);
+
+  const careerAggregate = useMemo(
+    () =>
+      PlayerCareerService.computeCareerAggregate(
+        selectedUser || activeIdentity?.username || 'Player',
+        summaries,
+        games,
+        {
+          usernames: activeLinkedUsernames,
+          playerId: activePlayerId || undefined,
+          platformLifetimeGames: lifetimeGamesFromPlatform,
+        }
+      ),
+    [selectedUser, activeIdentity, summaries, games, activeLinkedUsernames, activePlayerId, lifetimeGamesFromPlatform]
+  );
+
+  const careerRadar = useMemo(
+    () =>
+      RadarMetricsService.computeCareerRadar(
+        summaries,
+        careerAggregate,
+        activeLinkedUsernames.length > 0 ? activeLinkedUsernames : [selectedUser],
+        activePlayerId || undefined
+      ),
+    [summaries, careerAggregate, activeLinkedUsernames, selectedUser, activePlayerId]
+  );
+
+  const handleSelectDirectoryPlayer = async (identity: PlayerIdentity) => {
+    setActivePlayerId(identity.playerId);
+    setSelectedUser(identity.username);
+    const rSnaps = await storageService.getRatingSnapshotsByPlayer(identity.playerId);
+    setRatingSnapshots(rSnaps);
+    const generated = PlayerAnalytics.generateStats(identity.username, games, resultsMap);
+    const career = PlayerCareerService.computeCareerAggregate(identity.username, summaries, games, {
+      usernames: [identity.username, ...identity.usernameHistory],
+      playerId: identity.playerId,
+    });
+    setStats({
+      ...generated,
+      totalGames: career.totalImportedGames,
+      analyzedGames: career.analysedGames,
+      averageWhiteAccuracy: career.whiteRecord.avgAccuracy ?? generated.averageWhiteAccuracy,
+      averageBlackAccuracy: career.blackRecord.avgAccuracy ?? generated.averageBlackAccuracy,
+      averageAccuracy: career.averageAccuracy ?? generated.averageAccuracy,
+      averageAcpl: career.averageAcpl ?? generated.averageAcpl,
+      blundersPerGame: career.blundersPerGame ?? generated.blundersPerGame,
+    });
+  };
 
   const handleUserChange = (username: string) => {
     setSelectedUser(username);
+    const match = players.find((p) => p.username.toLowerCase() === username.toLowerCase());
+    if (match) setActivePlayerId(match.playerId);
     const generated = PlayerAnalytics.generateStats(username, games, resultsMap);
     setStats(generated);
   };
@@ -90,33 +252,130 @@ export const PlayerPage: React.FC = () => {
     window.print();
   };
 
-  if (!stats || games.length === 0) {
+  const handleExportProfileJson = async () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      identity: activeIdentity || { username: selectedUser },
+      careerAggregate,
+      radarMetrics: careerRadar,
+      ratingSnapshots,
+      summaries: summaries.filter((s) =>
+        activeLinkedUsernames.some(
+          (u) => u.toLowerCase() === s.white.toLowerCase() || u.toLowerCase() === s.black.toLowerCase()
+        )
+      ),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(selectedUser || 'player').replace(/[^a-z0-9_-]/gi, '_')}_intelligence_profile.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCareerCsv = () => {
+    const csv = PlayerIdentityService.exportCareerCsv(selectedUser || 'Player', summaries);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(selectedUser || 'player').replace(/[^a-z0-9_-]/gi, '_')}_career_summaries.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveSnapshot = async () => {
+    if (!activePlayerId) return;
+    const snap = await PlayerIdentityService.createProfileSnapshot(
+      activePlayerId,
+      `Checkpoint ${new Date().toLocaleDateString()}`,
+      'manual',
+      activeLinkedUsernames
+    );
+    if (snap) {
+      setSnapshotNotice(`Saved immutable profile snapshot "${snap.label}" (${snap.analysedCount} analysed games).`);
+    }
+  };
+
+  const handleFreeRawPgns = async () => {
+    const matchingIds = games
+      .filter((g) =>
+        activeLinkedUsernames.some(
+          (u) => u.toLowerCase() === g.white.toLowerCase() || u.toLowerCase() === g.black.toLowerCase()
+        )
+      )
+      .map((g) => g.id);
+    let freed = 0;
+    for (const gid of matchingIds) {
+      const kept = await storageService.deleteRawGamePreserveSummary(gid);
+      if (kept) freed++;
+    }
+    setSnapshotNotice(
+      `Freed raw PGN storage for ${freed} analysed game(s) while preserving permanent career summary records.`
+    );
+    await loadData(activePlayerId);
+  };
+
+  if ((!stats || (games.length === 0 && summaries.length === 0)) && players.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
-        <div className="h-14 w-14 rounded-2xl bg-slate-900 border border-slate-800 text-slate-500 flex items-center justify-center mx-auto">
-          <User className="h-7 w-7" />
-        </div>
-        <h2 className="text-xl font-bold text-white">No Player Data Available</h2>
-        <p className="text-sm text-slate-400 max-w-md mx-auto">
-          Import your matches from Chess.com or Lichess and run Stockfish analysis to view detailed player KPIs.
-        </p>
-        <div className="pt-2">
-          <Link
-            to="/import"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition-all"
-          >
-            <span>Import Games</span>
-            <ArrowRight className="h-4 w-4" />
-          </Link>
+      <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
+        <PlayerDirectoryPanel
+          players={players}
+          activePlayerId={activePlayerId}
+          selectedUsername={selectedUser}
+          queueStatus={queueStatus}
+          onSelectPlayer={handleSelectDirectoryPlayer}
+          onDirectoryChanged={loadData}
+          onExportCsv={handleExportCareerCsv}
+          onExportJson={handleExportProfileJson}
+        />
+        <div className="max-w-2xl mx-auto px-4 py-12 text-center space-y-4">
+          <div className="h-14 w-14 rounded-2xl bg-slate-900 border border-slate-800 text-slate-500 flex items-center justify-center mx-auto">
+            <User className="h-7 w-7" />
+          </div>
+          <h2 className="text-xl font-bold text-white">No Player Data Available</h2>
+          <p className="text-sm text-slate-400 max-w-md mx-auto">
+            Sync a Chess.com or Lichess username above, or import games to inspect career analytics and radar profiles.
+          </p>
+          <div className="pt-2">
+            <Link
+              to="/import"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/30 transition-all"
+            >
+              <span>Import Games</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
-  const totalGames = stats.wins + stats.losses + stats.draws;
-  const winPercent = totalGames > 0 ? (stats.wins / totalGames) * 100 : 0;
-  const lossPercent = totalGames > 0 ? (stats.losses / totalGames) * 100 : 0;
-  const drawPercent = totalGames > 0 ? (stats.draws / totalGames) * 100 : 0;
+  const safeStats: PlayerStats = stats || {
+    username: selectedUser || activeIdentity?.username || 'Player',
+    platform: activeIdentity?.platform === 'lichess' ? 'lichess' : 'chesscom',
+    totalGames: 0,
+    analyzedGames: 0,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    winRate: 0,
+    averageWhiteAccuracy: null,
+    averageBlackAccuracy: null,
+    averageAccuracy: null,
+    averageAcpl: null,
+    blundersPerGame: null,
+    mistakesPerGame: null,
+    inaccuraciesPerGame: null,
+    openings: [],
+    timeControls: [],
+    ratingHistory: [],
+  };
+  const totalGames = safeStats.wins + safeStats.losses + safeStats.draws;
+  const winPercent = totalGames > 0 ? (safeStats.wins / totalGames) * 100 : 0;
+  const lossPercent = totalGames > 0 ? (safeStats.losses / totalGames) * 100 : 0;
+  const drawPercent = totalGames > 0 ? (safeStats.draws / totalGames) * 100 : 0;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -128,9 +387,9 @@ export const PlayerPage: React.FC = () => {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">{stats.username}</h1>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">{safeStats.username}</h1>
               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                {stats.totalGames} Games
+                {safeStats.totalGames} Games
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -165,11 +424,22 @@ export const PlayerPage: React.FC = () => {
         </div>
       </div>
 
+      <PlayerDirectoryPanel
+        players={players}
+        activePlayerId={activePlayerId}
+        selectedUsername={selectedUser}
+        queueStatus={queueStatus}
+        onSelectPlayer={handleSelectDirectoryPlayer}
+        onDirectoryChanged={loadData}
+        onExportCsv={handleExportCareerCsv}
+        onExportJson={handleExportProfileJson}
+      />
+
       {/* Modern Tab Navigation (Page-Based Navigation) */}
-      <div className="flex items-center gap-1 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
+      <div className="flex flex-wrap items-center gap-1 bg-slate-900/80 p-1.5 rounded-2xl border border-slate-800">
         <button
           onClick={() => setActiveTab('overview')}
-          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
             activeTab === 'overview'
               ? 'bg-emerald-600 text-white shadow-md'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
@@ -177,6 +447,18 @@ export const PlayerPage: React.FC = () => {
         >
           <BarChart3 className="h-4 w-4" />
           <span>Overview &amp; KPIs</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('career')}
+          className={`flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            activeTab === 'career'
+              ? 'bg-emerald-600 text-white shadow-md'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
+          }`}
+        >
+          <Trophy className="h-4 w-4" />
+          <span>Career, Ratings &amp; Radar</span>
         </button>
 
         <button
@@ -228,10 +510,10 @@ export const PlayerPage: React.FC = () => {
                 <Trophy className="h-4 w-4 text-amber-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono">
-                {stats.winRate}%
+                {safeStats.winRate}%
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                {stats.wins}W • {stats.losses}L • {stats.draws}D
+                {safeStats.wins}W • {safeStats.losses}L • {safeStats.draws}D
               </div>
             </div>
 
@@ -242,11 +524,11 @@ export const PlayerPage: React.FC = () => {
                 <Target className="h-4 w-4 text-emerald-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400 font-mono">
-                {stats.analyzedGames > 0 ? `${stats.averageAccuracy}%` : 'Not analyzed'}
+                {safeStats.analyzedGames > 0 ? `${safeStats.averageAccuracy}%` : 'Not analyzed'}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                {stats.analyzedGames > 0
-                  ? `W: ${stats.averageWhiteAccuracy}% • B: ${stats.averageBlackAccuracy}%`
+                {safeStats.analyzedGames > 0
+                  ? `W: ${safeStats.averageWhiteAccuracy}% • B: ${safeStats.averageBlackAccuracy}%`
                   : 'Run Stockfish analysis for accuracy'}
               </div>
             </div>
@@ -258,16 +540,16 @@ export const PlayerPage: React.FC = () => {
                 <TrendingUp className="h-4 w-4 text-blue-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono">
-                {stats.analyzedGames > 0 ? (
+                {safeStats.analyzedGames > 0 ? (
                   <>
-                    {stats.averageAcpl} <span className="text-xs text-slate-400 font-normal">cp</span>
+                    {safeStats.averageAcpl} <span className="text-xs text-slate-400 font-normal">cp</span>
                   </>
                 ) : (
                   <span className="text-lg text-slate-400">N/A</span>
                 )}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                {stats.analyzedGames} analyzed games
+                {safeStats.analyzedGames} analyzed games
               </div>
             </div>
 
@@ -278,10 +560,10 @@ export const PlayerPage: React.FC = () => {
                 <AlertTriangle className="h-4 w-4 text-rose-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-extrabold text-rose-400 font-mono">
-                {stats.analyzedGames > 0 ? stats.blundersPerGame : <span className="text-lg text-slate-400">N/A</span>}
+                {safeStats.analyzedGames > 0 ? safeStats.blundersPerGame : <span className="text-lg text-slate-400">N/A</span>}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                {stats.analyzedGames > 0 ? `Mistakes: ${stats.mistakesPerGame} / game` : 'Analysis pending'}
+                {safeStats.analyzedGames > 0 ? `Mistakes: ${safeStats.mistakesPerGame} / game` : 'Analysis pending'}
               </div>
             </div>
           </div>
@@ -301,32 +583,32 @@ export const PlayerPage: React.FC = () => {
               <div
                 style={{ width: `${winPercent}%` }}
                 className="bg-emerald-500 transition-all"
-                title={`Wins: ${stats.wins} (${winPercent.toFixed(1)}%)`}
+                title={`Wins: ${safeStats.wins} (${winPercent.toFixed(1)}%)`}
               />
               <div
                 style={{ width: `${drawPercent}%` }}
                 className="bg-slate-500 transition-all"
-                title={`Draws: ${stats.draws} (${drawPercent.toFixed(1)}%)`}
+                title={`Draws: ${safeStats.draws} (${drawPercent.toFixed(1)}%)`}
               />
               <div
                 style={{ width: `${lossPercent}%` }}
                 className="bg-rose-500 transition-all"
-                title={`Losses: ${stats.losses} (${lossPercent.toFixed(1)}%)`}
+                title={`Losses: ${safeStats.losses} (${lossPercent.toFixed(1)}%)`}
               />
             </div>
 
             {/* Legend */}
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-                <div className="text-emerald-400 font-bold font-mono text-base">{stats.wins}</div>
+                <div className="text-emerald-400 font-bold font-mono text-base">{safeStats.wins}</div>
                 <div className="text-slate-400 text-[11px]">Wins ({winPercent.toFixed(0)}%)</div>
               </div>
               <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-                <div className="text-slate-300 font-bold font-mono text-base">{stats.draws}</div>
+                <div className="text-slate-300 font-bold font-mono text-base">{safeStats.draws}</div>
                 <div className="text-slate-400 text-[11px]">Draws ({drawPercent.toFixed(0)}%)</div>
               </div>
               <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-                <div className="text-rose-400 font-bold font-mono text-base">{stats.losses}</div>
+                <div className="text-rose-400 font-bold font-mono text-base">{safeStats.losses}</div>
                 <div className="text-slate-400 text-[11px]">Losses ({lossPercent.toFixed(0)}%)</div>
               </div>
             </div>
@@ -373,11 +655,24 @@ export const PlayerPage: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 2: Progression Charts & Time Controls */}
+      {/* Tab 2: Permanent Career Analytics, All-Format Ratings & Radar */}
+      {activeTab === 'career' && (
+        <CareerAnalyticsPanel
+          identity={activeIdentity}
+          aggregate={careerAggregate}
+          radarMetrics={careerRadar}
+          ratingSnapshots={ratingSnapshots}
+          onSaveSnapshot={handleSaveSnapshot}
+          onFreeRawPgnsKeepSummary={handleFreeRawPgns}
+          snapshotNotice={snapshotNotice}
+        />
+      )}
+
+      {/* Tab 3: Progression Charts & Time Controls */}
       {activeTab === 'progression' && (
         <div className="space-y-6">
           {/* Rating History Timeline */}
-          {stats.ratingHistory.length > 1 ? (
+          {safeStats.ratingHistory.length > 1 ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-md">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
@@ -385,12 +680,12 @@ export const PlayerPage: React.FC = () => {
                   <span>Rating Progression Timeline</span>
                 </h2>
                 <span className="text-xs text-slate-500">
-                  {stats.ratingHistory.length} data points
+                  {safeStats.ratingHistory.length} data points
                 </span>
               </div>
               <div className="h-64 sm:h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={stats.ratingHistory}>
+                  <LineChart data={safeStats.ratingHistory}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                     <XAxis dataKey="date" stroke="#64748b" textAnchor="end" tick={{ fontSize: 11 }} />
                     <YAxis domain={['auto', 'auto']} stroke="#64748b" tick={{ fontSize: 11 }} />
@@ -436,7 +731,7 @@ export const PlayerPage: React.FC = () => {
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {stats.timeControls.map((tc) => (
+              {safeStats.timeControls.map((tc) => (
                 <div
                   key={tc.timeClass}
                   className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/90 flex flex-col justify-between gap-3 text-xs capitalize"
@@ -500,7 +795,7 @@ export const PlayerPage: React.FC = () => {
           </div>
 
           <div className="space-y-2.5">
-            {stats.openings.slice(0, 10).map((op) => (
+            {safeStats.openings.slice(0, 10).map((op) => (
               <div
                 key={op.name}
                 className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs"

@@ -51,3 +51,29 @@ Native Stockfish 19 (`Depth 12`, `Threads=1`, `Hash=32`):
 ### Key Takeaway & Limitations
 - In `189028275404`, `Balanced` and `Lichess` reduce Black's inflated `96.8%` down to `92.0%–93.0%`, while `Standard` remains the safest default when a single catastrophic blunder (such as Byrne's `0%` move in `Byrne–Fischer`) would otherwise be overly amplified by harmonic mean (`56.6%`).
 - Single-game performance Elo (`experimental_move_quality_v3`) remains explicitly labelled experimental and separate from FIDE Tournament Performance Rating (`fide_tpr`).
+
+---
+
+## 4. Phase 9 Expanded 100-Game Calibration Benchmark (`benchmarks/phase9-calibration-100games.json`)
+
+Executed via `scripts/benchmark-phase9-100games.mjs` using native **Stockfish 19** (`Depth 10`, `Threads=1`, `Hash=64`) across **100 distinct rated public games** (`200` player-game samples, `42s` runtime):
+
+### Accuracy & ACPL by Rating Tier
+| Rating Tier | Samples | Mean Standard | Mean Balanced | Mean Lichess | Mean ACPL |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Beginner (`< 1200`) | 47 | 80.2% | 66.9% | 68.4% | 134.8 cp |
+| Intermediate (`1200–1799`) | 110 | 85.4% | 75.4% | 78.3% | 96.7 cp |
+| Advanced (`1800–2199`) | 29 | 89.8% | 81.4% | 84.7% | 66.2 cp |
+| Master / GM (`2200+`) | 14 | 87.5% | 78.9% | 76.1% | 83.3 cp |
+
+### Accuracy & ACPL by Time Control
+| Time Control | Samples | Mean Standard | Mean Balanced | Mean Lichess | Mean ACPL |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Bullet | 82 | 84.2% | 72.8% | 72.5% | 104.3 cp |
+| Blitz | 80 | 87.2% | 78.1% | 82.6% | 82.2 cp |
+| Rapid | 38 | 81.9% | 70.8% | 73.8% | 129.7 cp |
+
+### Empirical Observations & Correlation Summary
+- **Pearson Correlation vs Player Elo (`N = 200`):** Balanced (`r = 0.262`), Standard (`r = 0.255`), Lichess-Inspired (`r = 0.191`). Balanced shows the strongest linear discrimination between beginner (`66.9%`) and advanced (`81.4%`) pools, while single-game variance remains wide in fast bullet pools (`Master/GM 2200+` contained fast Bullet samples pulling mean ACPL slightly above slow-blitz Advanced pools).
+- **Repeated-Analysis Stability (`li_HzBWQxdF`, 8 plies):** `88%` exact best-move agreement when transposition table hash carries between passes (100% deterministic when hash is cleared via `ucinewgame`).
+- **Remaining Limitation:** Single-game performance Elo estimates (`experimental_move_quality_v3`) remain explicitly flagged experimental until calibrated over classical multi-game tournament samples.

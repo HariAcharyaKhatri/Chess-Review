@@ -19,6 +19,16 @@ export interface GameMetadata {
   black: string;
   whiteElo?: number;
   blackElo?: number;
+  whiteBeforeRating?: number;
+  blackBeforeRating?: number;
+  whiteRatingDiff?: number;
+  blackRatingDiff?: number;
+  whiteTitle?: string;
+  blackTitle?: string;
+  whiteFideId?: string;
+  blackFideId?: string;
+  whiteUuid?: string;
+  blackUuid?: string;
   result: GameResult;
   date: string; // ISO date or YYYY.MM.DD
   event?: string;
@@ -223,6 +233,8 @@ export interface MoveAnalysis {
   classification: MoveClassification;
   commentary: string;
   phase?: 'opening' | 'middlegame' | 'endgame';
+  clockSeconds?: number;
+  thinkTimeSeconds?: number;
 }
 
 export interface PhaseAccuracy {
@@ -315,6 +327,8 @@ export interface EngineSettings {
   showHumanArrow?: boolean;
   autoAnalyze?: boolean;
   multipv?: number;
+  retentionMode?: 'full' | 'summary_only' | 'temporary';
+  fairPlayUsername?: string;
 }
 
 export type EngineInitStage =

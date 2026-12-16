@@ -9,6 +9,8 @@ export interface ParsedMove {
   uci: string;
   fenBefore: string;
   fenAfter: string;
+  clockSeconds?: number;
+  thinkTimeSeconds?: number;
 }
 
 export interface ParsedGame {
@@ -275,6 +277,14 @@ export class PgnParser {
     const blackEloStr = headers['BlackElo'];
     const whiteElo = whiteEloStr ? parseInt(whiteEloStr, 10) : undefined;
     const blackElo = blackEloStr ? parseInt(blackEloStr, 10) : undefined;
+    const whiteRatingDiffRaw = headers['WhiteRatingDiff'] ? parseInt(headers['WhiteRatingDiff'], 10) : undefined;
+    const blackRatingDiffRaw = headers['BlackRatingDiff'] ? parseInt(headers['BlackRatingDiff'], 10) : undefined;
+    const whiteRatingDiff = Number.isFinite(whiteRatingDiffRaw) ? whiteRatingDiffRaw : undefined;
+    const blackRatingDiff = Number.isFinite(blackRatingDiffRaw) ? blackRatingDiffRaw : undefined;
+    const whiteTitle = PgnParser.sanitizeHeader(headers['WhiteTitle']);
+    const blackTitle = PgnParser.sanitizeHeader(headers['BlackTitle']);
+    const whiteFideId = PgnParser.sanitizeHeader(headers['WhiteFideId']);
+    const blackFideId = PgnParser.sanitizeHeader(headers['BlackFideId']);
     const date = PgnParser.sanitizeHeader((headers['Date'] || headers['UTCDate'] || new Date().toISOString().split('T')[0]) as string) || new Date().toISOString().split('T')[0];
     const timeControl = PgnParser.sanitizeHeader(headers['TimeControl']);
     const event = PgnParser.sanitizeHeader(headers['Event']);
@@ -282,6 +292,17 @@ export class PgnParser {
     const round = PgnParser.sanitizeHeader(headers['Round']);
     const tcDetails = this.parseTimeControlDetails(timeControl, event);
     const timeClass = tcDetails.timeClass;
+
+    // Parse base & increment seconds when standard format (for genuine clock think-time delta)
+    let tcBaseSec: number | undefined;
+    let tcIncSec = 0;
+    if (timeControl) {
+      const m = timeControl.trim().match(/^(?:\d+\/)?(\d+)(?:\+(\d+))?/);
+      if (m) {
+        tcBaseSec = parseInt(m[1], 10);
+        tcIncSec = m[2] ? parseInt(m[2], 10) : 0;
+      }
+    }
 
     // Parse UTCDate + UTCTime or Date into epoch ms for accurate chronological sorting
     let endTime: number | undefined;
@@ -296,7 +317,30 @@ export class PgnParser {
       }
     }
 
-    // Replay moves to extract FENs and SAN/UCI
+    // Build queue map of PGN comments keyed by FEN to extract [%clk H:MM:SS] accurately
+    const commentQueues = new Map<string, string[]>();
+    try {
+      for (const c of chess.getComments()) {
+        const list = commentQueues.get(c.fen) || [];
+        list.push(c.comment);
+        commentQueues.set(c.fen, list);
+      }
+    } catch {
+      // fallback safely if comments unavailable
+    }
+
+    const extractClockSeconds = (comment?: string): number | undefined => {
+      if (!comment) return undefined;
+      const m = comment.match(/\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/);
+      if (!m) {
+        const shortM = comment.match(/\[%clk\s+(\d+):(\d{1,2}(?:\.\d+)?)\]/);
+        if (!shortM) return undefined;
+        return parseInt(shortM[1], 10) * 60 + parseFloat(shortM[2]);
+      }
+      return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
+    };
+
+    // Replay moves to extract FENs, SAN/UCI, and optional clock deltas
     const history = chess.history({ verbose: true });
     const moves: ParsedMove[] = [];
     let replayChess: Chess;
@@ -306,6 +350,8 @@ export class PgnParser {
       replayChess = new Chess();
     }
     const sanList: string[] = [];
+    let prevWhiteClk = tcBaseSec;
+    let prevBlackClk = tcBaseSec;
 
     for (let i = 0; i < history.length; i++) {
       const move = history[i];
@@ -313,6 +359,24 @@ export class PgnParser {
       const madeMove = replayChess.move(move.san);
       if (!madeMove) break;
       const fenAfter = replayChess.fen();
+
+      const commentList = commentQueues.get(fenAfter);
+      const comment = commentList && commentList.length > 0 ? commentList.shift() : undefined;
+      const clockSeconds = extractClockSeconds(comment);
+      let thinkTimeSeconds: number | undefined;
+      if (clockSeconds !== undefined) {
+        if (move.color === 'w') {
+          if (prevWhiteClk !== undefined) {
+            thinkTimeSeconds = Math.max(0, Math.round((prevWhiteClk + tcIncSec - clockSeconds) * 10) / 10);
+          }
+          prevWhiteClk = clockSeconds;
+        } else {
+          if (prevBlackClk !== undefined) {
+            thinkTimeSeconds = Math.max(0, Math.round((prevBlackClk + tcIncSec - clockSeconds) * 10) / 10);
+          }
+          prevBlackClk = clockSeconds;
+        }
+      }
 
       sanList.push(move.san);
       moves.push({
@@ -322,6 +386,8 @@ export class PgnParser {
         uci: `${move.from}${move.to}${move.promotion || ''}`,
         fenBefore,
         fenAfter,
+        clockSeconds,
+        thinkTimeSeconds,
       });
     }
 
@@ -357,6 +423,14 @@ export class PgnParser {
       black,
       whiteElo: Number.isNaN(whiteElo) ? undefined : whiteElo,
       blackElo: Number.isNaN(blackElo) ? undefined : blackElo,
+      whiteBeforeRating: Number.isFinite(whiteElo) && whiteRatingDiff !== undefined ? whiteElo : undefined,
+      blackBeforeRating: Number.isFinite(blackElo) && blackRatingDiff !== undefined ? blackElo : undefined,
+      whiteRatingDiff,
+      blackRatingDiff,
+      whiteTitle,
+      blackTitle,
+      whiteFideId,
+      blackFideId,
       result,
       date,
       event,

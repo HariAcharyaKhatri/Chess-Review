@@ -2,11 +2,43 @@ import { GameMetadata, TimeClass } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
 import { PlatformImportResult } from './chessComImporter';
 
+export interface LichessPerfStat {
+  games?: number;
+  rating?: number;
+  rd?: number;
+  prog?: number;
+  prov?: boolean;
+}
+
 export interface LichessUser {
   id: string;
   username: string;
   title?: string;
-  online: boolean;
+  online?: boolean;
+  url?: string;
+  createdAt?: number;
+  seenAt?: number;
+  profile?: {
+    realName?: string;
+    country?: string;
+    location?: string;
+    fideRating?: number;
+    uscfRating?: number;
+    ecfRating?: number;
+  };
+  count?: {
+    all?: number;
+    rated?: number;
+    win?: number;
+    loss?: number;
+    draw?: number;
+  };
+  perfs?: Record<string, LichessPerfStat>;
+}
+
+export interface LichessRatingHistorySeries {
+  name: string;
+  points: Array<[number, number, number, number]>; // [year, month(0-based), day, rating]
 }
 
 export class LichessImporter {
@@ -31,6 +63,24 @@ export class LichessImporter {
       throw new Error(`Failed to fetch Lichess profile (HTTP ${res.status}).`);
     }
     return await res.json();
+  }
+
+  /**
+   * Fetches public Lichess rating history time-series across formats.
+   */
+  static async getRatingHistory(username: string): Promise<LichessRatingHistorySeries[]> {
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanUsername) {
+      throw new Error('A valid Lichess username is required.');
+    }
+    const res = await fetch(`${this.BASE_URL}/user/${encodeURIComponent(cleanUsername)}/rating-history`);
+    if (!res.ok) {
+      if (res.status === 404) return [];
+      if (res.status === 429) throw new Error('Lichess rate limit reached. Please try again shortly.');
+      throw new Error(`Failed to fetch Lichess rating history (HTTP ${res.status}).`);
+    }
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
   }
 
   /**
@@ -107,6 +157,24 @@ export class LichessImporter {
         parsed.metadata.url = `https://lichess.org/${item.id}`;
         if (typeof item.lastMoveAt === 'number' || typeof item.createdAt === 'number') {
           parsed.metadata.endTime = item.lastMoveAt || item.createdAt;
+        }
+        const wPlayer = item.players?.white;
+        const bPlayer = item.players?.black;
+        if (typeof wPlayer?.rating === 'number') {
+          parsed.metadata.whiteBeforeRating = wPlayer.rating;
+          parsed.metadata.whiteElo =
+            typeof wPlayer.ratingDiff === 'number' ? wPlayer.rating + wPlayer.ratingDiff : wPlayer.rating;
+          if (typeof wPlayer.ratingDiff === 'number') {
+            parsed.metadata.whiteRatingDiff = wPlayer.ratingDiff;
+          }
+        }
+        if (typeof bPlayer?.rating === 'number') {
+          parsed.metadata.blackBeforeRating = bPlayer.rating;
+          parsed.metadata.blackElo =
+            typeof bPlayer.ratingDiff === 'number' ? bPlayer.rating + bPlayer.ratingDiff : bPlayer.rating;
+          if (typeof bPlayer.ratingDiff === 'number') {
+            parsed.metadata.blackRatingDiff = bPlayer.ratingDiff;
+          }
         }
         if (item.speed) {
           const speedTc = (item.speed === 'ultraBullet' ? 'bullet' : item.speed) as TimeClass;

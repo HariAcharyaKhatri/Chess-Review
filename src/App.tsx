@@ -10,6 +10,7 @@ import { ReviewPage } from './pages/ReviewPage';
 import { GameReportPage } from './pages/GameReportPage';
 import { DrillsPage } from './pages/DrillsPage';
 import { OpeningsPage } from './pages/OpeningsPage';
+import { LiveChessPage } from './pages/LiveChessPage';
 import { PlayerPage } from './pages/PlayerPage';
 import { ComparePage } from './pages/ComparePage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -70,6 +71,7 @@ export const App: React.FC = () => {
               <Route path="/report/:gameId" element={<GameReportPage />} />
               <Route path="/drills" element={<DrillsPage />} />
               <Route path="/openings" element={<OpeningsPage />} />
+              <Route path="/live" element={<LiveChessPage />} />
               <Route path="/player" element={<PlayerPage />} />
               <Route path="/compare" element={<ComparePage />} />
               <Route path="/settings" element={<SettingsPage />} />
