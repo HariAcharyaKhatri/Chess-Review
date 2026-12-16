@@ -219,10 +219,15 @@ export class PlayerAnalytics {
       (g) => g.white.toLowerCase() === cleanUser || g.black.toLowerCase() === cleanUser
     );
 
-    // Sort chronologically ascending
-    const sorted = [...userGames].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-    );
+    // Sort chronologically ascending (prefer precise endTime timestamp when available)
+    const parseTime = (g: GameMetadata) => {
+      if (typeof g.endTime === 'number' && Number.isFinite(g.endTime)) {
+        return g.endTime > 1e12 ? g.endTime : g.endTime * 1000;
+      }
+      const parsed = Date.parse(String(g.date || '').replace(/\./g, '-'));
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const sorted = [...userGames].sort((a, b) => parseTime(a) - parseTime(b));
 
     const actualSize = Math.min(sampleSize, Math.floor(sorted.length / 2) || 1);
     const oldestGames = sorted.slice(0, actualSize);

@@ -542,7 +542,41 @@ export class PlayerIdentityService {
       registerSide(s.black, s.platform);
     }
 
-    return Array.from(map.values());
+    // Recompute live imported & analysed counts per identity so directory cards stay synchronized
+    const updated: PlayerIdentity[] = [];
+    for (const identity of map.values()) {
+      const namesLower = new Set(
+        [identity.username, ...(identity.usernameHistory || [])]
+          .filter(Boolean)
+          .map((n) => n.trim().toLowerCase())
+      );
+      const importedIds = new Set<string>();
+      const analysedIds = new Set<string>();
+      const matchesPlatform = (p: ChessPlatform) =>
+        identity.platform === 'local' || identity.platform === 'fide' || identity.platform === p;
+
+      for (const g of games) {
+        if (!matchesPlatform(g.platform)) continue;
+        if (namesLower.has(g.white.toLowerCase()) || namesLower.has(g.black.toLowerCase())) {
+          importedIds.add(g.id);
+        }
+      }
+      for (const s of summaries) {
+        if (!matchesPlatform(s.platform)) continue;
+        if (namesLower.has(s.white.toLowerCase()) || namesLower.has(s.black.toLowerCase())) {
+          importedIds.add(s.gameId);
+          analysedIds.add(s.gameId);
+        }
+      }
+
+      updated.push({
+        ...identity,
+        importedGameCount: importedIds.size,
+        analysedGameCount: analysedIds.size,
+      });
+    }
+
+    return updated;
   }
 
   /**

@@ -177,6 +177,16 @@ export const GameReportPage: React.FC = () => {
     ? Math.max(1, Math.ceil(analysisResult.moves.length / MOVES_PER_PAGE))
     : 1;
 
+  const gameIntelligence = useMemo(() => {
+    if (!activeGame || !analysisResult) return null;
+    const sum = PlayerSummaryService.buildSummary(activeGame, analysisResult);
+    return {
+      summary: sum,
+      whiteRadar: RadarMetricsService.computeSingleGameRadar(sum.whitePerformance, sum),
+      blackRadar: RadarMetricsService.computeSingleGameRadar(sum.blackPerformance, sum),
+    };
+  }, [activeGame, analysisResult]);
+
   if (!activeGame) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
@@ -202,16 +212,6 @@ export const GameReportPage: React.FC = () => {
       </div>
     );
   }
-
-  const gameIntelligence = useMemo(() => {
-    if (!activeGame || !analysisResult) return null;
-    const sum = PlayerSummaryService.buildSummary(activeGame, analysisResult);
-    return {
-      summary: sum,
-      whiteRadar: RadarMetricsService.computeSingleGameRadar(sum.whitePerformance, sum),
-      blackRadar: RadarMetricsService.computeSingleGameRadar(sum.blackPerformance, sum),
-    };
-  }, [activeGame, analysisResult]);
 
   const classificationRows: {
     key: MoveClassification;

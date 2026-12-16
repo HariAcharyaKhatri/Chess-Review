@@ -239,9 +239,62 @@ export const ComparePage: React.FC = () => {
     };
   }, [playerA, playerB, summaries, games, players]);
 
+  const { cohortGames, cohortResultsMap } = useMemo(() => {
+    const rawIds = new Set(games.map((g) => g.id));
+    const mergedGames: GameMetadata[] = [...games];
+    const mergedResults = new Map<string, GameAnalysisResult>(resultsMap);
+
+    for (const s of summaries) {
+      if (!rawIds.has(s.gameId)) {
+        mergedGames.push({
+          id: s.gameId,
+          platform: s.platform,
+          url: s.url,
+          white: s.white,
+          black: s.black,
+          whiteElo: s.whiteElo,
+          blackElo: s.blackElo,
+          result: s.result,
+          date: s.date,
+          timeControl: s.timeControl,
+          timeClass: s.timeClass,
+          timeControlDisplay: s.timeControlDisplay,
+          eco: s.eco,
+          openingName: s.openingName,
+          pgn: '',
+          plyCount: s.plyCount,
+          endTime: s.endTime,
+        });
+      }
+      if (!mergedResults.has(s.gameId)) {
+        mergedResults.set(s.gameId, {
+          gameId: s.gameId,
+          analyzedAt: s.analyzedAt,
+          engineVersion: s.methodology.engineBuild,
+          engineBuild: s.methodology.engineBuild,
+          nnueNetwork: s.methodology.nnueNetwork,
+          accuracyMode:
+            s.methodology.accuracyMode === 'unknown' ? undefined : s.methodology.accuracyMode,
+          targetDepth: s.methodology.targetDepth,
+          analyzedPlies: s.analyzedPlies,
+          whiteAccuracy: s.whitePerformance.accuracy,
+          blackAccuracy: s.blackPerformance.accuracy,
+          whiteAcpl: s.whitePerformance.acpl,
+          blackAcpl: s.blackPerformance.acpl,
+          moves: [],
+          whiteClassifications: s.whitePerformance.classifications,
+          blackClassifications: s.blackPerformance.classifications,
+          totalPlies: s.plyCount,
+        });
+      }
+    }
+
+    return { cohortGames: mergedGames, cohortResultsMap: mergedResults };
+  }, [games, resultsMap, summaries]);
+
   const comparison =
-    username && games.length > 0
-      ? PlayerAnalytics.compareOldestVsRecent(username, games, resultsMap, sampleSize)
+    username && cohortGames.length > 0
+      ? PlayerAnalytics.compareOldestVsRecent(username, cohortGames, cohortResultsMap, sampleSize)
       : null;
 
   const chartData = comparison
@@ -322,7 +375,7 @@ export const ComparePage: React.FC = () => {
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-amber-300 text-xs">
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
           <div>
-            <span className="font-bold">Cohort Overlap Notice:</span> You currently have {games.length} total games. The oldest {comparison.oldestSample.gameCount} and recent {comparison.recentSample.gameCount} samples share {comparison.overlapCount} overlapping games. Import more historical games to generate completely disjoint cohorts.
+            <span className="font-bold">Cohort Overlap Notice:</span> You currently have {cohortGames.length} total games. The oldest {comparison.oldestSample.gameCount} and recent {comparison.recentSample.gameCount} samples share {comparison.overlapCount} overlapping games. Import more historical games to generate completely disjoint cohorts.
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { Chess } from 'chess.js';
 import { PgnParser } from '../src/chess/pgnParser';
 import { PlayerSummaryService } from '../src/services/playerSummaryService';
@@ -10,6 +11,8 @@ import { IncrementalSyncService } from '../src/services/incrementalSyncService';
 import { LiveProvidersService } from '../src/services/liveProvidersService';
 import { LiveSpectatorService } from '../src/services/liveSpectatorService';
 import { RadarChart } from '../src/components/RadarChart/RadarChart';
+import { GameReportPage } from '../src/pages/GameReportPage';
+import { ComparePage } from '../src/pages/ComparePage';
 import { ChessComImporter } from '../src/services/chessComImporter';
 import { LichessImporter } from '../src/services/lichessImporter';
 import { storageService, DEFAULT_SETTINGS } from '../src/storage/indexedDb';
@@ -477,5 +480,96 @@ describe('Phase 9: Player Intelligence, Summary Retention, Radar & Live Streams'
     expect(parsed.gameSummaries.length).toBe(1);
     expect(parsed.settings.retentionMode).toBe('summary_only');
     expect(parsed.settings.fairPlayUsername).toBe('HariAcharyaKhatri');
+  });
+
+  it('renders GameReportPage without React hook #310 error across loading -> loaded transition', async () => {
+    const g: GameMetadata = {
+      id: 'rep_g1',
+      platform: 'chesscom',
+      white: 'AlphaPlayer',
+      black: 'BetaPlayer',
+      result: '1-0',
+      date: '2026.12.16',
+      timeClass: 'blitz',
+      pgn: '[White "AlphaPlayer"]\n[Black "BetaPlayer"]\n[Result "1-0"]\n\n1. e4 e5 1-0',
+      plyCount: 2,
+    };
+    const res = makeResult('rep_g1');
+
+    vi.spyOn(storageService, 'getAllGames').mockResolvedValue([g]);
+    vi.spyOn(storageService, 'getAnalysisResult').mockResolvedValue(res);
+
+    render(
+      <MemoryRouter initialEntries={['/report?gameId=rep_g1']}>
+        <GameReportPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Single-Game Intelligence Metrics (White vs Black)')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Single-Game Skill Profile Radar')).toBeInTheDocument();
+  });
+
+  it('updates live directory counts and renders summary-only ComparePage cohorts without zero-count regression', async () => {
+    const existingIdentity: PlayerIdentity = {
+      playerId: 'chesscom:id_1',
+      canonicalKey: 'chesscom:id_1',
+      platform: 'chesscom',
+      username: 'HariAcharyaKhatri',
+      usernameHistory: [],
+      firstRecordedAt: '2026-01-01T00:00:00Z',
+      followed: false,
+      bookmarked: false,
+      linkedPlayerIds: [],
+      importedGameCount: 1,
+      analysedGameCount: 0,
+      currentRatings: {},
+    };
+    const g1: GameMetadata = {
+      id: 'sum_c1',
+      platform: 'chesscom',
+      white: 'HariAcharyaKhatri',
+      black: 'Opp1',
+      result: '1-0',
+      date: '2026.12.01',
+      timeClass: 'blitz',
+      pgn: '1. e4 e5 1-0',
+      plyCount: 2,
+      endTime: 1796000000,
+    };
+    const g2: GameMetadata = {
+      ...g1,
+      id: 'sum_c2',
+      black: 'Opp2',
+      date: '2026.12.10',
+      endTime: 1797000000,
+    };
+    const s1 = PlayerSummaryService.buildSummary(g1, makeResult('sum_c1'));
+    const s2 = PlayerSummaryService.buildSummary(g2, makeResult('sum_c2'));
+
+    vi.spyOn(storageService, 'getAllPlayerIdentities').mockResolvedValue([existingIdentity]);
+    const discovered = await PlayerIdentityService.discoverLocalProfiles([g1, g2], [s1, s2]);
+    const hari = discovered.find((p) => p.playerId === 'chesscom:id_1');
+    expect(hari?.importedGameCount).toBe(2);
+    expect(hari?.analysedGameCount).toBe(2);
+
+    // Simulate summary-only storage (raw games empty, summaries preserved)
+    vi.spyOn(storageService, 'migrateExistingResultsToSummaries').mockResolvedValue({ migratedCount: 0 });
+    vi.spyOn(storageService, 'getAllGames').mockResolvedValue([]);
+    vi.spyOn(storageService, 'getAllAnalysisResults').mockResolvedValue([]);
+    vi.spyOn(storageService, 'getAllGameSummaries').mockResolvedValue([s1, s2]);
+    vi.spyOn(storageService, 'getAllProfileSnapshots').mockResolvedValue([]);
+
+    render(
+      <MemoryRouter initialEntries={['/compare']}>
+        <ComparePage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Oldest 1 Games')).toBeInTheDocument();
+      expect(screen.getByText('Recent 1 Games')).toBeInTheDocument();
+    });
   });
 });
