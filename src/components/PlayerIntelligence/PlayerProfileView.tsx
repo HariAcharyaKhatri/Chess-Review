@@ -781,86 +781,106 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
           )}
 
           {/* Core Career KPI Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Win Rate</span>
-              <div className="text-2xl font-extrabold text-ink font-mono">
-                {careerAggregate.winRate !== null ? `${careerAggregate.winRate}%` : 'Unavailable'}
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            {[
+              {
+                label: 'Win Rate',
+                isNumeric: careerAggregate.winRate !== null,
+                value: careerAggregate.winRate !== null ? `${careerAggregate.winRate}%` : 'Unavailable',
+                valueTone: 'text-ink',
+                sub:
+                  completedGames > 0
+                    ? `${careerAggregate.wins}W • ${careerAggregate.losses}L • ${careerAggregate.draws}D`
+                    : ongoingGames > 0
+                    ? `${ongoingGames} ongoing`
+                    : 'No completed games',
+                subMono: false,
+              },
+              {
+                label: 'Accuracy',
+                isNumeric: careerAggregate.analysedGames > 0 && careerAggregate.averageAccuracy !== null,
+                value:
+                  careerAggregate.analysedGames > 0 && careerAggregate.averageAccuracy !== null
+                    ? `${careerAggregate.averageAccuracy}%`
+                    : 'Not analysed',
+                valueTone: 'text-accent',
+                sub:
+                  careerAggregate.analysedGames > 0
+                    ? `W: ${careerAggregate.whiteRecord.avgAccuracy ?? 'N/A'}% • B: ${
+                        careerAggregate.blackRecord.avgAccuracy ?? 'N/A'
+                      }%`
+                    : 'Pending analysis',
+                subMono: true,
+              },
+              {
+                label: 'Avg ACPL',
+                isNumeric: careerAggregate.analysedGames > 0 && careerAggregate.averageAcpl !== null,
+                value:
+                  careerAggregate.analysedGames > 0 && careerAggregate.averageAcpl !== null
+                    ? `${careerAggregate.averageAcpl}`
+                    : 'Unavailable',
+                valueTone: 'text-ink',
+                sub: `${careerAggregate.totalEvaluatedDecisions} moves (${careerAggregate.analysedGames} games)`,
+                subMono: false,
+              },
+              {
+                label: 'Blunders / Game',
+                isNumeric: careerAggregate.analysedGames > 0 && careerAggregate.blundersPerGame !== null,
+                value:
+                  careerAggregate.analysedGames > 0 && careerAggregate.blundersPerGame !== null
+                    ? careerAggregate.blundersPerGame
+                    : 'Unavailable',
+                valueTone: 'text-rose-400',
+                sub:
+                  careerAggregate.analysedGames > 0 &&
+                  careerAggregate.mistakesPerGame !== undefined &&
+                  careerAggregate.mistakesPerGame !== null
+                    ? `Mistakes: ${careerAggregate.mistakesPerGame} / game`
+                    : 'Analysis unavailable',
+                subMono: false,
+              },
+              {
+                label: 'Brilliant Moves',
+                isNumeric: careerAggregate.analysedGames > 0,
+                value:
+                  careerAggregate.analysedGames > 0
+                    ? careerAggregate.classifications.brilliant
+                    : 'Unavailable',
+                valueTone: 'text-cyan-400',
+                sub:
+                  careerAggregate.brilliantPer100Decisions !== null &&
+                  careerAggregate.brilliantPer100Decisions !== undefined
+                    ? `${careerAggregate.brilliantPer100Decisions} per 100 moves`
+                    : 'Requires analysis',
+                subMono: false,
+              },
+              {
+                label: 'Est. Perf (Experimental)',
+                isNumeric: Boolean(estPerf.sufficientData && estPerf.rating),
+                value: estPerf.sufficientData && estPerf.rating ? `~${estPerf.rating}` : 'Unavailable',
+                valueTone: 'text-ink',
+                sub: estPerf.sufficientData ? `${estPerf.confidence} confidence` : 'Insufficient sample',
+                subMono: false,
+              },
+            ].map((card) => (
+              <div key={card.label} className="bg-surface border border-edge rounded-2xl p-4 min-w-0">
+                <span className="text-xs text-ink-secondary block mb-1 truncate" title={card.label}>
+                  {card.label}
+                </span>
+                <div
+                  className={
+                    card.isNumeric
+                      ? `text-xl 2xl:text-2xl font-extrabold font-mono leading-tight ${card.valueTone}`
+                      : 'text-sm sm:text-base font-bold font-sans text-ink-secondary leading-snug break-words'
+                  }
+                >
+                  {card.value}
+                </div>
+                <div className={`text-xs text-ink-muted mt-1 ${card.subMono ? 'font-mono' : ''}`}>
+                  {card.sub}
+                </div>
               </div>
-              <div className="text-xs text-ink-muted mt-1">
-                {completedGames > 0
-                  ? `${careerAggregate.wins}W • ${careerAggregate.losses}L • ${careerAggregate.draws}D`
-                  : ongoingGames > 0
-                  ? `${ongoingGames} ongoing`
-                  : 'No completed games'}
-              </div>
-            </div>
-
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Accuracy</span>
-              <div className="text-2xl font-extrabold text-accent font-mono">
-                {careerAggregate.analysedGames > 0 && careerAggregate.averageAccuracy !== null
-                  ? `${careerAggregate.averageAccuracy}%`
-                  : 'Not analysed'}
-              </div>
-              <div className="text-xs text-ink-muted mt-1 font-mono">
-                {careerAggregate.analysedGames > 0
-                  ? `W: ${careerAggregate.whiteRecord.avgAccuracy ?? 'N/A'}% • B: ${
-                      careerAggregate.blackRecord.avgAccuracy ?? 'N/A'
-                    }%`
-                  : 'Pending analysis'}
-              </div>
-            </div>
-
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Avg ACPL</span>
-              <div className="text-2xl font-extrabold text-ink font-mono">
-                {careerAggregate.analysedGames > 0 && careerAggregate.averageAcpl !== null
-                  ? `${careerAggregate.averageAcpl}`
-                  : 'Unavailable'}
-              </div>
-              <div className="text-xs text-ink-muted mt-1">
-                {careerAggregate.totalEvaluatedDecisions} moves ({careerAggregate.analysedGames} games)
-              </div>
-            </div>
-
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Blunders / Game</span>
-              <div className="text-2xl font-extrabold text-rose-400 font-mono">
-                {careerAggregate.analysedGames > 0 && careerAggregate.blundersPerGame !== null
-                  ? careerAggregate.blundersPerGame
-                  : 'Unavailable'}
-              </div>
-              <div className="text-xs text-ink-muted mt-1">
-                {careerAggregate.analysedGames > 0 &&
-                careerAggregate.mistakesPerGame !== undefined &&
-                careerAggregate.mistakesPerGame !== null
-                  ? `Mistakes: ${careerAggregate.mistakesPerGame} / game`
-                  : 'Analysis unavailable'}
-              </div>
-            </div>
-
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Brilliant Moves</span>
-              <div className="text-2xl font-extrabold text-cyan-400 font-mono">
-                {careerAggregate.analysedGames > 0 ? careerAggregate.classifications.brilliant : 'Unavailable'}
-              </div>
-              <div className="text-xs text-ink-muted mt-1">
-                {careerAggregate.brilliantPer100Decisions !== null && careerAggregate.brilliantPer100Decisions !== undefined
-                  ? `${careerAggregate.brilliantPer100Decisions} per 100 moves`
-                  : 'Requires analysis'}
-              </div>
-            </div>
-
-            <div className="bg-surface border border-edge rounded-2xl p-4">
-              <span className="text-xs text-ink-secondary block mb-1">Est. Perf (Experimental)</span>
-              <div className="text-2xl font-extrabold text-ink font-mono">
-                {estPerf.sufficientData && estPerf.rating ? `~${estPerf.rating}` : 'Unavailable'}
-              </div>
-              <div className="text-xs text-ink-muted mt-1">
-                {estPerf.sufficientData ? estPerf.confidence + ' confidence' : 'Insufficient sample'}
-              </div>
-            </div>
+            ))}
           </div>
 
           {/* Outcome Ratio Strip */}
