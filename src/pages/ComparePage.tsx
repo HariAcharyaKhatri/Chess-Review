@@ -8,6 +8,7 @@ import { PlayerCareerService } from '../services/playerCareerService';
 import { PlayerIdentityService } from '../services/playerIdentityService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
+import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../components/RadarChart/radarGeometry';
 import {
   Scale,
   AlertCircle,
@@ -53,9 +54,11 @@ export const ComparePage: React.FC = () => {
   const [snapAId, setSnapAId] = useState('');
   const [snapBId, setSnapBId] = useState('');
 
-  // Mode 3: Player A vs Player B
+  // Mode 3: Player vs Player (supports up to 5 overlay series)
   const [playerA, setPlayerA] = useState('');
   const [playerB, setPlayerB] = useState('');
+  const [extraPlayers, setExtraPlayers] = useState<string[]>([]);
+  const [pendingExtraPlayer, setPendingExtraPlayer] = useState('');
 
   useEffect(() => {
     loadData();
@@ -675,7 +678,7 @@ export const ComparePage: React.FC = () => {
                   title="Cohort Before vs After Skill Overlay"
                   scopeLabel="Career Profile Scope"
                   primaryName={comparison.oldestSample.label}
-                  primaryColor="#94a3b8"
+                  primaryColor="#8b5cf6"
                   primaryMetrics={oldestRecentRadars.oldRadar}
                   secondaryName={comparison.recentSample.label}
                   secondaryColor="#10b981"
@@ -821,7 +824,7 @@ export const ComparePage: React.FC = () => {
                   title={`Snapshot Comparison: ${snapA.label} vs ${snapB.label}`}
                   scopeLabel="Saved Profile Snapshots"
                   primaryName={`${snapA.label} (${snapA.analysedCount}g)`}
-                  primaryColor="#94a3b8"
+                  primaryColor="#8b5cf6"
                   primaryMetrics={snapA.radarMetrics}
                   secondaryName={`${snapB.label} (${snapB.analysedCount}g)`}
                   secondaryColor="#10b981"
@@ -835,7 +838,7 @@ export const ComparePage: React.FC = () => {
                 title={`${username} — ${periodComparison.fA}..${periodComparison.tA} vs ${periodComparison.fB}..${periodComparison.tB}`}
                 scopeLabel="Time Period Comparison"
                 primaryName={`Before (${periodComparison.aggA.analysedGames} analysed)`}
-                primaryColor="#94a3b8"
+                primaryColor="#8b5cf6"
                 primaryMetrics={periodComparison.radarA}
                 secondaryName={`After (${periodComparison.aggB.analysedGames} analysed)`}
                 secondaryColor="#10b981"
@@ -921,15 +924,102 @@ export const ComparePage: React.FC = () => {
               </div>
 
               <RadarChart
-                title={`${playerA} vs ${playerB} — Skill Comparison Radar`}
+                title={`${[playerA, playerB, ...extraPlayers].filter(Boolean).join(' vs ')} — Multi-Player Skill Comparison Radar`}
                 scopeLabel="Player-vs-Player Career Profile"
                 primaryName={`${playerA} (${playerVsPlayer.aggA.analysedGames}g)`}
-                primaryColor="#10b981"
+                primaryColor={RADAR_SERIES_PALETTE[0]}
                 primaryMetrics={playerVsPlayer.radarA}
                 secondaryName={`${playerB} (${playerVsPlayer.aggB.analysedGames}g)`}
-                secondaryColor="#38bdf8"
+                secondaryColor={RADAR_SERIES_PALETTE[1]}
                 secondaryMetrics={playerVsPlayer.radarB}
+                series={(() => {
+                  const base: RadarSeriesInput[] = [
+                    {
+                      id: `p_${playerA}`,
+                      name: `${playerA} (${playerVsPlayer.aggA.analysedGames}g)`,
+                      color: RADAR_SERIES_PALETTE[0],
+                      metrics: playerVsPlayer.radarA,
+                    },
+                    {
+                      id: `p_${playerB}`,
+                      name: `${playerB} (${playerVsPlayer.aggB.analysedGames}g)`,
+                      color: RADAR_SERIES_PALETTE[1],
+                      metrics: playerVsPlayer.radarB,
+                    },
+                  ];
+                  extraPlayers.slice(0, 3).forEach((name, idx) => {
+                    const aggE = PlayerCareerService.computeCareerAggregate(name, summaries, games);
+                    const radE = RadarMetricsService.computeCareerRadar(summaries, aggE, [name]);
+                    base.push({
+                      id: `p_extra_${idx}_${name}`,
+                      name: `${name} (${aggE.analysedGames}g)`,
+                      color: RADAR_SERIES_PALETTE[(idx + 2) % RADAR_SERIES_PALETTE.length],
+                      metrics: radE,
+                    });
+                  });
+                  return base;
+                })()}
               />
+
+              {/* Multi-player overlay additions (up to 5 total series) */}
+              {detectedPlayers.length > 2 && (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-400 font-semibold">Overlay Players (max 5):</span>
+                    {extraPlayers.map((ep) => (
+                      <button
+                        key={ep}
+                        type="button"
+                        onClick={() => setExtraPlayers((prev) => prev.filter((x) => x !== ep))}
+                        className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200 hover:text-rose-300 cursor-pointer"
+                        title="Remove from comparison"
+                      >
+                        {ep} ×
+                      </button>
+                    ))}
+                  </div>
+                  {extraPlayers.length < 3 && (
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={pendingExtraPlayer}
+                        onChange={(e) => setPendingExtraPlayer(e.target.value)}
+                        aria-label="Add player to radar comparison"
+                        className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
+                      >
+                        <option value="">Add player overlay...</option>
+                        {detectedPlayers
+                          .filter(
+                            (p) =>
+                              p.name !== playerA &&
+                              p.name !== playerB &&
+                              !extraPlayers.includes(p.name)
+                          )
+                          .map((p) => (
+                            <option key={p.name} value={p.name}>
+                              {p.name} ({p.count} games)
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!pendingExtraPlayer) return;
+                          setExtraPlayers((prev) =>
+                            prev.length >= 3 || prev.includes(pendingExtraPlayer)
+                              ? prev
+                              : [...prev, pendingExtraPlayer]
+                          );
+                          setPendingExtraPlayer('');
+                        }}
+                        disabled={!pendingExtraPlayer}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold cursor-pointer"
+                      >
+                        + Add Series
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>

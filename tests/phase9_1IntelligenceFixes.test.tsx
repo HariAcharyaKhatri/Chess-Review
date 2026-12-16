@@ -164,13 +164,14 @@ describe('Phase 9.1: Responsive Nav, 12-Axis Radar, Unified Player Stats, Duplic
     );
 
     // Sparse game (< 3 valid dimensions) must show explanatory unavailable notice instead of fabricating a polygon
-    expect(screen.getByText(/Insufficient evaluated moves across at least 3 axes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Insufficient evaluated dimensions/i)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: /Controls/i }));
     fireEvent.click(screen.getByRole('button', { name: '6-Axis' }));
-    expect(screen.getByText(/Axis Layout \(6 axes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Axis Layout \(Requested: 6/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '12-Axis' }));
-    expect(screen.getByText(/Axis Layout \(12 axes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Axis Layout \(Requested: 12/i)).toBeInTheDocument();
   });
 
   it('unifies PlayerPage summary-only statistics without null mistakes or zero win-rate bugs and auto-refreshes on DB change', async () => {

@@ -2598,7 +2598,7 @@ export const ReviewPage: React.FC = () => {
                               ? `${activeGame.black} (Black)`
                               : `${activeGame.white} (White)`
                           }
-                          primaryColor={reviewRadarView === 'black' ? '#38bdf8' : '#10b981'}
+                          primaryColor={reviewRadarView === 'black' ? '#3b82f6' : '#10b981'}
                           primaryMetrics={
                             reviewRadarView === 'black'
                               ? singleGameIntelligence.blackRadar
@@ -2607,7 +2607,7 @@ export const ReviewPage: React.FC = () => {
                           secondaryName={
                             reviewRadarView === 'both' ? `${activeGame.black} (Black)` : undefined
                           }
-                          secondaryColor="#38bdf8"
+                          secondaryColor="#3b82f6"
                           secondaryMetrics={
                             reviewRadarView === 'both' ? singleGameIntelligence.blackRadar : undefined
                           }

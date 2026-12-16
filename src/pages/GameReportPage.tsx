@@ -785,12 +785,12 @@ export const GameReportPage: React.FC = () => {
                     primaryName={
                       radarView === 'black' ? `${activeGame.black} (Black)` : `${activeGame.white} (White)`
                     }
-                    primaryColor={radarView === 'black' ? '#38bdf8' : '#10b981'}
+                    primaryColor={radarView === 'black' ? '#3b82f6' : '#10b981'}
                     primaryMetrics={
                       radarView === 'black' ? gameIntelligence.blackRadar : gameIntelligence.whiteRadar
                     }
                     secondaryName={radarView === 'both' ? `${activeGame.black} (Black)` : undefined}
-                    secondaryColor="#38bdf8"
+                    secondaryColor="#3b82f6"
                     secondaryMetrics={radarView === 'both' ? gameIntelligence.blackRadar : undefined}
                   />
                 </div>

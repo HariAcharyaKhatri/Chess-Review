@@ -15,6 +15,7 @@ import { PlayerSummaryService } from '../../services/playerSummaryService';
 import { PlayerCareerService } from '../../services/playerCareerService';
 import { RadarMetricsService } from '../../services/radarMetricsService';
 import { RadarChart } from '../RadarChart/RadarChart';
+import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../RadarChart/radarGeometry';
 import { buildPlayerRoute, buildReportRoute, buildReviewRoute } from '../../utils/routes';
 
 export type BatchAggregationMode =
@@ -273,29 +274,40 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
     const sums = completedEntries.map((e) => e.summary);
     if (sums.length === 0) return null;
 
-    if ((aggMode === 'head_to_head' || isHeadToHeadMatch) && participants.length >= 2) {
-      const pA = participants[0].name;
-      const pB = participants[1].name;
-      const aggA = PlayerCareerService.computeCareerAggregate(pA, sums, []);
-      const aggB = PlayerCareerService.computeCareerAggregate(pB, sums, []);
+    if (aggMode !== 'named_player' && participants.length >= 2) {
+      const topList = participants.slice(0, 5);
+      const series: RadarSeriesInput[] = topList.map((p, idx) => {
+        const agg = PlayerCareerService.computeCareerAggregate(p.name, sums, []);
+        return {
+          id: `batch_p_${idx}_${p.name}`,
+          name: `${p.name} (${p.games}g)`,
+          color: RADAR_SERIES_PALETTE[idx % RADAR_SERIES_PALETTE.length],
+          metrics: RadarMetricsService.computeCareerRadar(sums, agg, [p.name], undefined, 'batch_profile'),
+        };
+      });
       return {
         isOverlay: true,
-        primaryName: pA,
-        primaryMetrics: RadarMetricsService.computeCareerRadar(sums, aggA, [pA], undefined, 'batch_profile'),
-        secondaryName: pB,
-        secondaryMetrics: RadarMetricsService.computeCareerRadar(sums, aggB, [pB], undefined, 'batch_profile'),
+        isHeadToHead: isHeadToHeadMatch || topList.length === 2,
+        primaryName: series[0].name,
+        primaryMetrics: series[0].metrics,
+        secondaryName: series[1]?.name,
+        secondaryMetrics: series[1]?.metrics,
+        series,
       };
     }
 
     const target = aggMode === 'named_player' ? activePlayerName : activeRadarName;
     if (!target) return null;
     const agg = PlayerCareerService.computeCareerAggregate(target, sums, []);
+    const metrics = RadarMetricsService.computeCareerRadar(sums, agg, [target], undefined, 'batch_profile');
     return {
       isOverlay: false,
+      isHeadToHead: false,
       primaryName: target,
-      primaryMetrics: RadarMetricsService.computeCareerRadar(sums, agg, [target], undefined, 'batch_profile'),
+      primaryMetrics: metrics,
       secondaryName: undefined,
       secondaryMetrics: undefined,
+      series: [{ id: `batch_single_${target}`, name: target, color: RADAR_SERIES_PALETTE[0], metrics }],
     };
   }, [completedEntries, aggMode, isHeadToHeadMatch, participants, activePlayerName, activeRadarName]);
 
@@ -514,19 +526,22 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
           )}
           <RadarChart
             title={
-              batchRadarData.isOverlay
-                ? `${batchRadarData.primaryName} vs ${batchRadarData.secondaryName} — Batch Match Skill Radar`
+              batchRadarData.isHeadToHead
+                ? `${participants[0].name} vs ${participants[1].name} — Batch Match Skill Radar`
+                : batchRadarData.isOverlay
+                ? `Tournament Batch Overlay (${batchRadarData.series.length} players)`
                 : `${batchRadarData.primaryName} — Batch Ability Radar`
             }
             scopeLabel={`Batch Scope (${completedEntries.length} games)`}
             methodologyLabel={batchOverview.methodology?.formulaLabel}
             versionLabel={`Depth ${session.settings.depth}`}
             primaryName={batchRadarData.primaryName}
-            primaryColor="#10b981"
+            primaryColor={RADAR_SERIES_PALETTE[0]}
             primaryMetrics={batchRadarData.primaryMetrics}
             secondaryName={batchRadarData.secondaryName}
-            secondaryColor="#38bdf8"
+            secondaryColor={RADAR_SERIES_PALETTE[1]}
             secondaryMetrics={batchRadarData.secondaryMetrics}
+            series={batchRadarData.series}
           />
         </div>
       )}
