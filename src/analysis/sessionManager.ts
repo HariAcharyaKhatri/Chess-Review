@@ -50,7 +50,12 @@ export class SessionManager {
     if (!session) return;
     const set = this.listeners.get(sessionId);
     if (set) {
-      const cloned = { ...session };
+      const cloned: AnalysisSession = {
+        ...session,
+        completedGameIds: [...session.completedGameIds],
+        completedResults: { ...session.completedResults },
+        gameAccuracies: { ...session.gameAccuracies },
+      };
       set.forEach((l) => l(cloned));
     }
   }
@@ -318,9 +323,12 @@ export class SessionManager {
 
   private recordGameCompletion(session: AnalysisSession, game: GameMetadata, result: GameAnalysisResult) {
     if (!session.completedGameIds.includes(game.id)) {
-      session.completedGameIds.push(game.id);
+      session.completedGameIds = [...session.completedGameIds, game.id];
     }
-    session.completedResults[game.id] = result;
+    session.completedResults = {
+      ...session.completedResults,
+      [game.id]: result,
+    };
 
     // Calculate game accuracy (respecting player role if specified, otherwise mean of available sides)
     const meanAvailable = (w: number | null, b: number | null): number | null => {

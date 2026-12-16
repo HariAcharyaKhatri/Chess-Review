@@ -376,4 +376,62 @@ describe('Phase 9.1: Responsive Nav, 12-Axis Radar, Unified Player Stats, Duplic
       screen.getByRole('img', { name: /Gukesh, Dommaraju vs Sindarov, Javokhir — Batch Match Skill Radar radar chart/i })
     ).toBeInTheDocument();
   });
+
+  it('recomputes BatchReportDashboard counts immediately when SessionManager completes games 1 and 2 sequentially', async () => {
+    const games: GameMetadata[] = [
+      {
+        id: 'seq_1',
+        platform: 'pgn_upload',
+        white: 'Alpha',
+        black: 'Beta',
+        result: '1/2-1/2',
+        date: '2026.12.15',
+        timeClass: 'classical',
+        pgn: '1. e4 e5 1/2-1/2',
+        plyCount: 2,
+      },
+      {
+        id: 'seq_2',
+        platform: 'pgn_upload',
+        white: 'Beta',
+        black: 'Alpha',
+        result: '1-0',
+        date: '2026.12.16',
+        timeClass: 'classical',
+        pgn: '1. d4 d5 1-0',
+        plyCount: 2,
+      },
+    ];
+
+    vi.spyOn(storageService, 'saveSession').mockResolvedValue();
+    const mgr = new SessionManager();
+    const session = await mgr.createSession(games, DEFAULT_SETTINGS, 'Sequential Batch');
+
+    let latestSnapshot = { ...session };
+    const unsub = mgr.subscribe(session.id, (s) => {
+      latestSnapshot = s;
+    });
+
+    (mgr as any).recordGameCompletion(session, games[0], makeAnalyzedResult('seq_1', 90, 91));
+    (mgr as any).notify(session.id);
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <BatchReportDashboard session={latestSnapshot} />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('1/2 Completed')).toBeInTheDocument();
+
+    (mgr as any).recordGameCompletion(session, games[1], makeAnalyzedResult('seq_2', 95, 96));
+    (mgr as any).notify(session.id);
+
+    rerender(
+      <MemoryRouter>
+        <BatchReportDashboard session={latestSnapshot} />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('2/2 Completed')).toBeInTheDocument();
+    expect(screen.getByText('2 / 2 Analysed')).toBeInTheDocument();
+    unsub();
+  });
 });

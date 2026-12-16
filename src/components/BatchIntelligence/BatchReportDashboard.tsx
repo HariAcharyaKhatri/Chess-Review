@@ -54,7 +54,7 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
         return { index, game, result, summary, whitePerfEst, blackPerfEst };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [session.games, session.completedResults]);
+  }, [session.games, session.completedResults, session.completedGameIds.length, session.updatedAt, session.status]);
 
   const participants = useMemo(() => {
     const map = new Map<
