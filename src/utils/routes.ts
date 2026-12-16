@@ -27,10 +27,24 @@ export interface LiveRouteOptions {
   tab?: 'games' | 'tournaments' | 'upcoming' | 'completed' | 'followed' | 'saved' | 'import';
 }
 
+export type PlayerRouteTab =
+  | 'overview'
+  | 'games'
+  | 'ratings'
+  | 'abilities'
+  | 'progress'
+  | 'openings'
+  | 'endgames'
+  | 'training'
+  | 'management'
+  | 'career'
+  | 'progression'
+  | 'skills';
+
 export interface PlayerRouteOptions {
   playerId?: string;
   username?: string;
-  tab?: 'overview' | 'career' | 'progression' | 'openings' | 'skills';
+  tab?: PlayerRouteTab;
   sessionId?: string;
 }
 
@@ -92,10 +106,20 @@ export function buildSessionRoute(sessionId: string): string {
 
 export function buildPlayerRoute(options?: PlayerRouteOptions): string {
   const params = new URLSearchParams();
-  if (options?.playerId) params.set('playerId', options.playerId);
-  if (options?.username) params.set('username', options.username);
   if (options?.tab) params.set('tab', options.tab);
   if (options?.sessionId) params.set('sessionId', options.sessionId);
+
+  if (options?.playerId) {
+    const qs = params.toString();
+    const base = `/player/${encodeURIComponent(options.playerId)}`;
+    return qs ? `${base}?${qs}` : base;
+  }
+
+  if (options?.username) {
+    params.set('username', options.username);
+    return `/player?${params.toString()}`;
+  }
+
   const qs = params.toString();
   return qs ? `/player?${qs}` : '/player';
 }

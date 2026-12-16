@@ -316,7 +316,13 @@ export interface EngineSettings {
   threads: number;
   hashMb: number;
   sessionTimeLimitMinutes: number; // 0 = unlimited
-  boardTheme: 'green' | 'blue' | 'brown' | 'slate';
+  boardTheme: 'green' | 'blue' | 'brown' | 'slate' | 'tournament';
+  pieceStyle?: 'chessnut' | 'cburnett' | 'merida' | 'fantasy';
+  themeMode?: 'dark' | 'light' | 'system';
+  showCoordinates?: boolean;
+  animationSpeed?: 'fast' | 'normal' | 'none';
+  showLegalMoveMarkers?: boolean;
+  showLastMoveHighlight?: boolean;
   soundEnabled: boolean;
   engineVariant?: EngineVariant;
   accuracyMode?: AccuracyMode;

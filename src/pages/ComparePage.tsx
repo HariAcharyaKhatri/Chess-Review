@@ -9,6 +9,7 @@ import { PlayerIdentityService } from '../services/playerIdentityService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
 import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../components/RadarChart/radarGeometry';
+import { buildPlayerRoute } from '../utils/routes';
 import {
   Scale,
   AlertCircle,
@@ -896,8 +897,18 @@ export const ComparePage: React.FC = () => {
                   { name: playerA, agg: playerVsPlayer.aggA, id: playerVsPlayer.idA, accent: 'text-emerald-400' },
                   { name: playerB, agg: playerVsPlayer.aggB, id: playerVsPlayer.idB, accent: 'text-sky-400' },
                 ].map((side) => (
-                  <div key={side.name} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
-                    <h3 className={`text-base font-bold ${side.accent}`}>{side.name}</h3>
+                  <div key={side.name} className="p-4 rounded-2xl bg-surface border border-edge space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className={`text-base font-bold ${side.accent}`}>{side.name}</h3>
+                      <Link
+                        to={buildPlayerRoute(
+                          side.id ? { playerId: side.id.playerId } : { username: side.name }
+                        )}
+                        className="text-xs font-semibold text-accent hover:underline shrink-0"
+                      >
+                        Open Profile →
+                      </Link>
+                    </div>
                     <div className="font-mono text-slate-300 space-y-1">
                       <div>Coverage: {side.agg.analysedGames} analysed / {side.agg.totalImportedGames} games</div>
                       <div>Record: {side.agg.wins}W / {side.agg.draws}D / {side.agg.losses}L ({side.agg.winRate ?? 'N/A'}%)</div>

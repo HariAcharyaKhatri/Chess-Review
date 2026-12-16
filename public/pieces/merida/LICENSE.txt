@@ -1,0 +1,6 @@
+Merida Chess Pieces SVG Set
+Author: Armando Hernandez Marroquin
+License: GNU General Public License version 2 or later (GPLv2+)
+Canonical License Text: https://www.gnu.org/licenses/gpl-2.0.txt
+Source: https://github.com/lichess-org/lila/tree/53953fcd5d9881193286eec0be9c98bd02413464/public/piece/merida
+Verification: https://github.com/lichess-org/lila/blob/53953fcd5d9881193286eec0be9c98bd02413464/COPYING.md

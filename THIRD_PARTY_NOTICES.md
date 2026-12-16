@@ -88,3 +88,38 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **License:** MIT
 - **Copyright:** (c) Tailwind Labs, Inc.
 - **Repository:** [https://github.com/tailwindlabs/tailwindcss](https://github.com/tailwindlabs/tailwindcss)
+
+
+---
+
+## 8. Chessnut Chess Pieces (`public/pieces/chessnut/`)
+
+- **Author:** Alexis Luengas
+- **License:** Apache License 2.0 (`public/pieces/chessnut/LICENSE.txt`)
+- **Upstream Repository:** [https://github.com/LexLuengas/chessnut-pieces](https://github.com/LexLuengas/chessnut-pieces)
+- **Pinned Lichess Source Revision:** `53953fcd5d9881193286eec0be9c98bd02413464`
+
+---
+
+## 9. Cburnett Classic Chess Pieces (`public/pieces/cburnett/`)
+
+- **Author:** Colin M.L. Burnett
+- **License:** GNU General Public License v2.0 or later (`GPLv2+`, `public/pieces/cburnett/LICENSE.txt`)
+- **Pinned Lichess Source Revision:** `53953fcd5d9881193286eec0be9c98bd02413464`
+
+---
+
+## 10. Merida Tournament Chess Pieces (`public/pieces/merida/`)
+
+- **Author:** Armando Hernandez Marroquin
+- **License:** GNU General Public License v2.0 or later (`GPLv2+`, `public/pieces/merida/LICENSE.txt`)
+- **Pinned Lichess Source Revision:** `53953fcd5d9881193286eec0be9c98bd02413464`
+
+---
+
+## 11. Fantasy Chess Pieces (`public/pieces/fantasy/`)
+
+- **Author:** Maurizio Monge
+- **License:** MIT License (`public/pieces/fantasy/LICENSE`)
+- **Upstream Repository:** [https://github.com/maurimo/chess-art](https://github.com/maurimo/chess-art)
+- **Pinned Lichess Source Revision:** `53953fcd5d9881193286eec0be9c98bd02413464`

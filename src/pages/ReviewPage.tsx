@@ -16,6 +16,8 @@ import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb
 import { ReviewPipeline } from '../analysis/reviewPipeline';
 import { PgnParser } from '../chess/pgnParser';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
+import { ChessPiece, PieceType } from '../components/ChessBoard/ChessPieces';
+import { BoardThemeId, saveAppearancePreferences } from '../utils/appearancePreferences';
 import { EvaluationBar } from '../components/EvaluationBar/EvaluationBar';
 import { WdlBar } from '../components/WdlBar/WdlBar';
 import { HumanPredictionPanel } from '../components/HumanPrediction/HumanPredictionPanel';
@@ -104,14 +106,6 @@ interface VariationMove {
   isAnalyzing: boolean;
 }
 
-const CAPTURED_UNICODE: Record<string, string> = {
-  q: '♛',
-  r: '♜',
-  b: '♝',
-  n: '♞',
-  p: '♟',
-};
-
 export const ReviewPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -122,12 +116,13 @@ export const ReviewPage: React.FC = () => {
   const [analysisResult, setAnalysisResult] = useState<GameAnalysisResult | null>(null);
   const [currentPly, setCurrentPly] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
   const [showArrows, setShowArrows] = useState(true);
   const [showErrorArrow, setShowErrorArrow] = useState(true);
   const [showTheoryArrow, setShowTheoryArrow] = useState(true);
   const [showHumanArrow, setShowHumanArrow] = useState(true);
   const [showWdlBar, setShowWdlBar] = useState(true);
+  const [boardToolsOpen, setBoardToolsOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isFenCopied, setIsFenCopied] = useState(false);
   const [isPgnCopied, setIsPgnCopied] = useState(false);
@@ -1318,11 +1313,17 @@ export const ReviewPage: React.FC = () => {
           <span className="font-bold text-slate-100 truncate">{name}</span>
           {elo && <span className="text-[11px] font-mono text-slate-400 shrink-0">({elo})</span>}
           {captured.length > 0 && (
-            <span className="hidden sm:inline-flex items-center text-[11px] text-slate-400 tracking-tighter truncate">
+            <span className="hidden sm:inline-flex items-center gap-0.5 text-xs text-ink-secondary truncate">
               {captured.slice(0, 8).map((p, idx) => (
-                <span key={idx}>{CAPTURED_UNICODE[p]}</span>
+                <ChessPiece
+                  key={idx}
+                  color={isWhite ? 'b' : 'w'}
+                  type={p as PieceType}
+                  size={15}
+                  className="shrink-0"
+                />
               ))}
-              {adv > 0 && <span className="ml-1 font-mono font-bold text-emerald-400">+{adv}</span>}
+              {adv > 0 && <span className="ml-1 font-mono font-bold text-accent">+{adv}</span>}
             </span>
           )}
         </div>
@@ -1487,9 +1488,9 @@ export const ReviewPage: React.FC = () => {
 
       {/* Main 12-Column Responsive Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch flex-1 min-h-0">
-        {/* LEFT COLUMN: Chessboard Studio (Responsive Square sizing with ZERO overlap!) */}
+        {/* LEFT COLUMN: Dominant Chessboard Studio */}
         <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center justify-start min-h-0 min-w-0">
-          <div className="flex flex-col items-center gap-1.5 w-full max-w-[540px]">
+          <div className="flex flex-col items-center gap-1.5 w-full max-w-[580px]">
             {/* Mobile Horizontal Eval Bar */}
             <div className="w-full sm:hidden">
               <EvaluationBar score={currentScoreForBar} orientation={orientation} horizontal={true} />
@@ -1504,7 +1505,7 @@ export const ReviewPage: React.FC = () => {
                 <EvaluationBar score={currentScoreForBar} orientation={orientation} />
               </div>
 
-              <div className="w-[min(86vw,440px)] sm:w-[min(78vw,460px)] lg:w-[min(100%,460px,calc(100vh-360px))] aspect-square shrink-0">
+              <div className="w-[min(88vw,460px)] sm:w-[min(78vw,490px)] lg:w-[min(100%,520px,calc(100vh-270px))] aspect-square shrink-0">
                 <ChessBoard
                   fen={currentFen}
                   orientation={orientation}
@@ -1545,193 +1546,220 @@ export const ReviewPage: React.FC = () => {
             {/* Bottom Player Bar */}
             {renderPlayerBar(bottomColor)}
 
-            {/* Compact Board Utility + Navigation Strip */}
+            {/* Compact Board Utility + Collapsible Secondary Tools */}
             <div className="w-full space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-2 py-1 bg-slate-900/90 border border-slate-800 rounded-xl">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-2.5 py-1.5 bg-surface border border-edge rounded-xl">
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={() => setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))}
-                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Flip Board"
+                    className="px-2.5 py-1 rounded-lg bg-surface-subtle hover:bg-surface-hover text-ink-secondary hover:text-ink transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Flip Board (F)"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    <span className="text-[11px] hidden sm:inline">Flip</span>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Flip</span>
                   </button>
 
                   <button
-                    onClick={() => setShowArrows((v) => !v)}
-                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
-                      showArrows
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-slate-950 text-slate-500'
-                    }`}
-                    title="Toggle Best Move Arrows"
-                  >
-                    {showArrows ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                    <span className="text-[11px] hidden sm:inline">Arrows</span>
-                  </button>
-
-                  {showArrows && (
-                    <>
-                      <button
-                        onClick={() => setShowErrorArrow((v) => !v)}
-                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
-                          showErrorArrow
-                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                            : 'bg-slate-950 text-slate-500 border-slate-800'
-                        }`}
-                        title="Toggle Played Mistake Arrows"
-                      >
-                        Err
-                      </button>
-                      <button
-                        onClick={() => setShowTheoryArrow((v) => !v)}
-                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
-                          showTheoryArrow
-                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
-                            : 'bg-slate-950 text-slate-500 border-slate-800'
-                        }`}
-                        title="Toggle Opening Theory Arrows"
-                      >
-                        Book
-                      </button>
-                      <button
-                        onClick={() => {
-                          const next = !showHumanArrow;
-                          setShowHumanArrow(next);
-                          if (next && !humanEnabled) setHumanEnabled(true);
-                        }}
-                        className={`hidden md:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
-                          showHumanArrow && humanEnabled
-                            ? 'bg-purple-500/20 text-purple-300 border-purple-500/35'
-                            : 'bg-slate-950 text-slate-500 border-slate-800'
-                        }`}
-                        title="Toggle Most Human Move Arrow (Maia-3)"
-                      >
-                        Hum
-                      </button>
-                    </>
-                  )}
-
-                  <button
+                    type="button"
                     onClick={() => setLiveEngineEnabled((v) => !v)}
                     disabled={isRunningFullReview}
-                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                    className={`px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
                       liveEngineEnabled || isExploring
-                        ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40'
-                        : 'bg-slate-950 text-slate-400 hover:text-white'
+                        ? 'bg-surface-selected text-accent border border-accent/40 font-semibold'
+                        : 'bg-surface-subtle text-ink-secondary hover:text-ink'
                     }`}
                     title="Toggle Live Multi-Line Stockfish Engine"
                   >
-                    <Cpu className={`h-3 w-3 ${isLiveSearching ? 'animate-pulse text-emerald-400' : ''}`} />
-                    <span className="text-[11px] font-semibold">Engine</span>
+                    <Cpu className={`h-3.5 w-3.5 ${isLiveSearching ? 'animate-pulse text-accent' : ''}`} />
+                    <span>Engine</span>
                   </button>
 
                   <button
+                    type="button"
+                    onClick={() => setShowArrows((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
+                      showArrows
+                        ? 'bg-surface-selected text-accent border border-accent/30 font-semibold'
+                        : 'bg-surface-subtle text-ink-muted hover:text-ink'
+                    }`}
+                    title="Toggle Move Arrows"
+                  >
+                    {showArrows ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    <span className="hidden sm:inline">Arrows</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       const next = !soundEnabled;
                       setSoundEnabled(next);
                       soundService.setEnabled(next);
                     }}
                     className={`p-1.5 rounded-lg transition-colors flex items-center cursor-pointer ${
-                      soundEnabled ? 'bg-slate-950 text-emerald-400' : 'bg-slate-950 text-slate-500'
+                      soundEnabled ? 'bg-surface-subtle text-accent' : 'bg-surface-subtle text-ink-muted'
                     }`}
                     title={soundEnabled ? 'Mute' : 'Unmute'}
                   >
-                    {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+                    {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                   </button>
+                </div>
 
+                <div className="flex items-center gap-1.5">
                   <select
                     value={boardTheme}
-                    onChange={(e) => setBoardTheme(e.target.value as any)}
-                    className="bg-slate-950 border border-slate-800 rounded-lg px-1.5 py-0.5 text-[11px] text-slate-300 cursor-pointer"
+                    onChange={(e) => {
+                      const next = e.target.value as BoardThemeId;
+                      setBoardTheme(next);
+                      saveAppearancePreferences({ boardTheme: next });
+                    }}
+                    className="bg-surface-subtle border border-edge rounded-lg px-2 py-1 text-xs text-ink cursor-pointer"
                     title="Board Theme"
+                    aria-label="Board Theme"
                   >
                     <option value="green">Green</option>
-                    <option value="blue">Blue</option>
                     <option value="brown">Brown</option>
-                    <option value="slate">Slate</option>
+                    <option value="blue">Blue</option>
+                    <option value="slate">Gray</option>
+                    <option value="tournament">Tournament</option>
                   </select>
-                </div>
 
-                <div className="flex items-center gap-1">
-                  {/* Mobile / Quick Manual Annotate Mode */}
                   <button
-                    onClick={() => setAnnotationMode((v) => !v)}
-                    className={`px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
-                      annotationMode
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                        : 'bg-slate-950 text-slate-400 hover:text-white'
+                    type="button"
+                    onClick={() => setBoardToolsOpen((v) => !v)}
+                    aria-expanded={boardToolsOpen}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      boardToolsOpen
+                        ? 'bg-surface-selected border-accent text-ink'
+                        : 'bg-surface-subtle border-edge text-ink-secondary hover:text-ink'
                     }`}
-                    title="Annotate Mode (or right-click drag on desktop)"
                   >
-                    <Pencil className="h-3 w-3" />
-                    <span className="text-[11px] hidden md:inline">Draw</span>
+                    {boardToolsOpen ? 'Tools ▴' : 'Tools ▾'}
                   </button>
-
-                  {annotationMode && (
-                    <div className="flex items-center gap-0.5 bg-slate-950 border border-slate-800 rounded-lg px-1 py-0.5">
-                      {(['green', 'red', 'blue', 'yellow'] as AnnotationColor[]).map((c) => (
-                        <button
-                          key={c}
-                          onClick={() => setAnnotationColor(c)}
-                          className={`w-3 h-3 rounded-full cursor-pointer border ${
-                            annotationColor === c ? 'border-white scale-110' : 'border-transparent opacity-60'
-                          } ${
-                            c === 'green'
-                              ? 'bg-emerald-500'
-                              : c === 'red'
-                              ? 'bg-rose-500'
-                              : c === 'blue'
-                              ? 'bg-sky-500'
-                              : 'bg-amber-400'
-                          }`}
-                          title={`Draw ${c} arrows`}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {(currentPosAnnotations.arrows.length > 0 || currentPosAnnotations.highlights.length > 0) && (
-                    <button
-                      onClick={handleClearAnnotations}
-                      className="p-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-rose-400 transition-colors cursor-pointer"
-                      title="Clear manual arrows & highlights"
-                    >
-                      <Eraser className="h-3 w-3" />
-                    </button>
-                  )}
-
-                  <button
-                    onClick={handleCopyFen}
-                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Copy FEN"
-                  >
-                    {isFenCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    <span className="text-[11px]">{isFenCopied ? 'Copied' : 'FEN'}</span>
-                  </button>
-
-                  <button
-                    onClick={handleCopyPgn}
-                    className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Copy PGN"
-                  >
-                    {isPgnCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    <span className="text-[11px] hidden sm:inline">{isPgnCopied ? 'PGN!' : 'PGN'}</span>
-                  </button>
-
-                  {analysisResult && (
-                    <button
-                      onClick={handleExportAnnotatedPgn}
-                      className="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-400 transition-colors flex items-center gap-1 cursor-pointer"
-                      title="Export Annotated PGN"
-                    >
-                      <FileCode className="h-3 w-3" />
-                      <span className="text-[11px] hidden sm:inline">PGN+</span>
-                    </button>
-                  )}
                 </div>
               </div>
+
+              {boardToolsOpen && (
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs px-2.5 py-1.5 bg-surface-subtle border border-edge rounded-xl">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {showArrows && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowErrorArrow((v) => !v)}
+                          className={`px-2 py-0.5 rounded font-semibold cursor-pointer border ${
+                            showErrorArrow
+                              ? 'bg-rose-500/20 text-rose-400 border-rose-500/35'
+                              : 'bg-surface text-ink-muted border-edge'
+                          }`}
+                        >
+                          Error Arrow
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowTheoryArrow((v) => !v)}
+                          className={`px-2 py-0.5 rounded font-semibold cursor-pointer border ${
+                            showTheoryArrow
+                              ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/35'
+                              : 'bg-surface text-ink-muted border-edge'
+                          }`}
+                        >
+                          Book Arrow
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !showHumanArrow;
+                            setShowHumanArrow(next);
+                            if (next && !humanEnabled) setHumanEnabled(true);
+                          }}
+                          className={`px-2 py-0.5 rounded font-semibold cursor-pointer border ${
+                            showHumanArrow && humanEnabled
+                              ? 'bg-purple-500/20 text-purple-400 border-purple-500/35'
+                              : 'bg-surface text-ink-muted border-edge'
+                          }`}
+                        >
+                          Human Arrow
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAnnotationMode((v) => !v)}
+                      className={`px-2 py-0.5 rounded font-semibold cursor-pointer border inline-flex items-center gap-1 ${
+                        annotationMode
+                          ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                          : 'bg-surface text-ink-secondary border-edge'
+                      }`}
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Draw</span>
+                    </button>
+                    {annotationMode && (
+                      <div className="inline-flex items-center gap-1 px-1">
+                        {(['green', 'red', 'blue', 'yellow'] as AnnotationColor[]).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setAnnotationColor(c)}
+                            className={`w-3.5 h-3.5 rounded-full cursor-pointer border ${
+                              annotationColor === c ? 'border-white scale-110' : 'border-transparent opacity-60'
+                            } ${
+                              c === 'green'
+                                ? 'bg-emerald-500'
+                                : c === 'red'
+                                ? 'bg-rose-500'
+                                : c === 'blue'
+                                ? 'bg-sky-500'
+                                : 'bg-amber-400'
+                            }`}
+                            title={`Draw ${c} arrows`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {(currentPosAnnotations.arrows.length > 0 || currentPosAnnotations.highlights.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={handleClearAnnotations}
+                        className="p-1 rounded bg-surface text-rose-400 border border-edge cursor-pointer"
+                        title="Clear manual arrows & highlights"
+                      >
+                        <Eraser className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleCopyFen}
+                      className="px-2 py-0.5 rounded bg-surface border border-edge text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {isFenCopied ? <Check className="h-3 w-3 text-accent" /> : <Copy className="h-3 w-3" />}
+                      <span>{isFenCopied ? 'Copied' : 'FEN'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyPgn}
+                      className="px-2 py-0.5 rounded bg-surface border border-edge text-ink-secondary hover:text-ink inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {isPgnCopied ? <Check className="h-3 w-3 text-accent" /> : <Copy className="h-3 w-3" />}
+                      <span>{isPgnCopied ? 'Copied!' : 'PGN'}</span>
+                    </button>
+                    {analysisResult && (
+                      <button
+                        type="button"
+                        onClick={handleExportAnnotatedPgn}
+                        className="px-2 py-0.5 rounded bg-surface border border-edge text-accent inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <FileCode className="h-3 w-3" />
+                        <span>PGN+</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <AnalysisControls
                 currentPly={displayedCurrentPly}
@@ -1753,8 +1781,8 @@ export const ReviewPage: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Chess.com / Chessis / Lichess Analysis Inspector */}
-        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl min-h-[420px] min-w-0 lg:h-[calc(100vh-10.5rem)]">
+        {/* RIGHT COLUMN: Analysis Inspector */}
+        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-surface border border-edge rounded-2xl overflow-hidden shadow-md min-h-[420px] min-w-0 lg:h-[calc(100vh-8.5rem)]">
           {/* Stockfish 19 WASM Download / Initialization Banner */}
           {(engineProgress.stage === 'checking_cache' ||
             engineProgress.stage === 'downloading_wasm' ||
@@ -2332,12 +2360,12 @@ export const ReviewPage: React.FC = () => {
                   const story = CriticalMomentsService.analyzeGame(activeGame, activeAnalysisResult);
                   if (story.criticalMoments.length === 0) return null;
                   return (
-                    <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2 text-xs" data-testid="critical-moments-panel">
-                      <div className="flex items-center justify-between">
-                        <strong className="text-slate-200">Critical Moments</strong>
-                        <span className="text-[10px] text-slate-400">{story.headline}</span>
+                    <div className="bg-surface-subtle border border-edge rounded-xl p-3 space-y-2 text-xs" data-testid="critical-moments-panel">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-ink">Critical Moments</strong>
+                        <span className="text-xs text-ink-secondary">{story.headline}</span>
                       </div>
-                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
                         {story.criticalMoments.map((cm) => (
                           <button
                             key={cm.id}
@@ -2346,14 +2374,14 @@ export const ReviewPage: React.FC = () => {
                               clearVariation();
                               setCurrentPly(cm.ply);
                             }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                            className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer ${
                               currentPly === cm.ply
-                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-                                : 'bg-slate-900/70 border-slate-800 hover:bg-slate-800 text-slate-300'
+                                ? 'bg-surface-selected border-accent text-ink font-semibold'
+                                : 'bg-surface border-edge hover:bg-surface-hover text-ink'
                             }`}
                           >
-                            <div className="font-semibold text-[11px]">{cm.title}</div>
-                            <div className="text-[10px] text-slate-400 truncate">{cm.summary}</div>
+                            <div className="font-semibold text-xs text-ink">{cm.title}</div>
+                            <div className="text-xs text-ink-secondary truncate">{cm.summary}</div>
                           </button>
                         ))}
                       </div>

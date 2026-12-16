@@ -116,7 +116,11 @@ export const RadarChart: React.FC<RadarChartProps> = ({
     syncTheme();
     const obs = new MutationObserver(syncTheme);
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    return () => obs.disconnect();
+    window.addEventListener('chess-theme-change', syncTheme);
+    return () => {
+      obs.disconnect();
+      window.removeEventListener('chess-theme-change', syncTheme);
+    };
   }, []);
 
   useEffect(() => {
@@ -318,7 +322,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
         canvas.height = 1040;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.fillStyle = isDarkTheme ? '#0f172a' : '#ffffff';
+          ctx.fillStyle = isDarkTheme ? '#302E2B' : '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const pngUrl = canvas.toDataURL('image/png');
@@ -341,17 +345,17 @@ export const RadarChart: React.FC<RadarChartProps> = ({
     }
   };
 
-  const gridStroke = isDarkTheme ? '#475569' : '#cbd5e1';
-  const ringStrokeOuter = isDarkTheme ? '#64748b' : '#94a3b8';
-  const spokeStroke = isDarkTheme ? '#334155' : '#cbd5e1';
-  const labelFill = isDarkTheme ? '#e2e8f0' : '#0f172a';
-  const mutedLabelFill = isDarkTheme ? '#94a3b8' : '#64748b';
-  const scaleLabelFill = isDarkTheme ? '#cbd5e1' : '#334155';
-  const scaleBadgeBg = isDarkTheme ? '#0f172a' : '#f8fafc';
+  const gridStroke = isDarkTheme ? '#4A4842' : '#D5D4CE';
+  const ringStrokeOuter = isDarkTheme ? '#6B6860' : '#A8A69E';
+  const spokeStroke = isDarkTheme ? '#3F3D38' : '#D5D4CE';
+  const labelFill = isDarkTheme ? '#F5F5F4' : '#292824';
+  const mutedLabelFill = isDarkTheme ? '#9A9790' : '#706E68';
+  const scaleLabelFill = isDarkTheme ? '#C8C6C2' : '#45433E';
+  const scaleBadgeBg = isDarkTheme ? '#302E2B' : '#FFFFFF';
 
   const outerWrapperClass = isFullscreen
-    ? 'fixed inset-0 z-50 bg-slate-950 p-4 sm:p-8 overflow-y-auto flex flex-col gap-4'
-    : 'bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl';
+    ? 'fixed inset-0 z-50 bg-app p-4 sm:p-8 overflow-y-auto flex flex-col gap-4'
+    : 'bg-surface border border-edge rounded-2xl p-4 sm:p-5 space-y-4 shadow-md';
 
   return (
     <div className={outerWrapperClass} data-testid="radar-chart-card">

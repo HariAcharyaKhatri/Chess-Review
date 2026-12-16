@@ -2,118 +2,270 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+html.dark {
+  --app-background: #262522;
+  --nav-background: #211F1C;
+  --surface: #302E2B;
+  --surface-raised: #3A3935;
+  --surface-subtle: #2A2825;
+  --surface-hover: #45433E;
+  --surface-selected: #384630;
+  --text-primary: #F5F5F4;
+  --text-secondary: #C8C6C2;
+  --text-muted: #9A9790;
+  --border-subtle: #42403B;
+  --border-strong: #57544D;
+  --accent: #81B64C;
+  --accent-hover: #95C662;
+  --accent-foreground: #FFFFFF;
+  --success: #81B64C;
+  --warning: #F59E0B;
+  --danger: #EF4444;
+  --info: #38BDF8;
+  --focus-ring: #81B64C;
+  --chart-grid: #47453F;
+  --chart-label: #BAB9B6;
+  --overlay-background: rgba(24, 23, 21, 0.86);
+}
+
+html:not(.dark) {
+  --app-background: #F1F0EC;
+  --nav-background: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-raised: #F7F7F4;
+  --surface-subtle: #EEEDE8;
+  --surface-hover: #E6E5DF;
+  --surface-selected: #E5F0DC;
+  --text-primary: #292824;
+  --text-secondary: #585651;
+  --text-muted: #706E68;
+  --border-subtle: #DAD9D3;
+  --border-strong: #BEBDB6;
+  --accent: #527F2C;
+  --accent-hover: #436A23;
+  --accent-foreground: #FFFFFF;
+  --success: #3F7A29;
+  --warning: #B45309;
+  --danger: #DC2626;
+  --info: #0284C7;
+  --focus-ring: #527F2C;
+  --chart-grid: #D5D4CE;
+  --chart-label: #45433E;
+  --overlay-background: rgba(41, 40, 36, 0.55);
+}
+
 @layer base {
   html,
   body {
     overflow-x: clip;
     max-width: 100%;
+    background-color: var(--app-background);
+    color: var(--text-primary);
   }
 
   body {
-    @apply bg-slate-950 text-slate-100 min-h-screen antialiased transition-colors duration-200;
+    @apply min-h-screen antialiased transition-colors duration-200;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
 }
 
-/* Crisp Light Theme Overrides when html does not have .dark */
+/* Charcoal dark theme normalization for components transitioning to semantic tokens */
+html.dark .bg-slate-950,
+html.dark .bg-slate-950\/95,
+html.dark .bg-slate-950\/90,
+html.dark .bg-slate-950\/85,
+html.dark .bg-slate-950\/80,
+html.dark .bg-slate-950\/75,
+html.dark .bg-slate-950\/70,
+html.dark .bg-slate-950\/60,
+html.dark .bg-slate-950\/50,
+html.dark .bg-slate-950\/40 {
+  background-color: var(--surface-subtle);
+}
+
+html.dark .bg-slate-900,
+html.dark .bg-slate-900\/95,
+html.dark .bg-slate-900\/90,
+html.dark .bg-slate-900\/80,
+html.dark .bg-slate-900\/60,
+html.dark .bg-slate-900\/50 {
+  background-color: var(--surface);
+}
+
+html.dark .bg-slate-800,
+html.dark .bg-slate-800\/90,
+html.dark .bg-slate-800\/80,
+html.dark .bg-slate-800\/60,
+html.dark .bg-slate-800\/50,
+html.dark .bg-slate-800\/40 {
+  background-color: var(--surface-raised);
+}
+
+html.dark .border-slate-800,
+html.dark .border-slate-800\/90,
+html.dark .border-slate-800\/80,
+html.dark .border-slate-700,
+html.dark .border-slate-700\/80 {
+  border-color: var(--border-subtle);
+}
+
+/* Light Theme Compatibility Layer (covers legacy slate utility classes cleanly) */
 html:not(.dark) body {
-  background-color: #f1f5f9 !important;
-  color: #0f172a !important;
+  background-color: var(--app-background);
+  color: var(--text-primary);
 }
 
 html:not(.dark) .bg-slate-950,
+html:not(.dark) .bg-slate-950\/95,
 html:not(.dark) .bg-slate-950\/90,
 html:not(.dark) .bg-slate-950\/85,
 html:not(.dark) .bg-slate-950\/80,
+html:not(.dark) .bg-slate-950\/75,
 html:not(.dark) .bg-slate-950\/70,
-html:not(.dark) .bg-slate-950\/60 {
-  background-color: #f8fafc !important;
+html:not(.dark) .bg-slate-950\/60,
+html:not(.dark) .bg-slate-950\/50,
+html:not(.dark) .bg-slate-950\/40,
+html:not(.dark) .bg-slate-950\/30,
+html:not(.dark) .bg-slate-950\/20 {
+  background-color: var(--surface-subtle) !important;
 }
 
 html:not(.dark) .bg-slate-900,
 html:not(.dark) .bg-slate-900\/95,
 html:not(.dark) .bg-slate-900\/90,
-html:not(.dark) .bg-slate-900\/80 {
-  background-color: #ffffff !important;
+html:not(.dark) .bg-slate-900\/80,
+html:not(.dark) .bg-slate-900\/70,
+html:not(.dark) .bg-slate-900\/60,
+html:not(.dark) .bg-slate-900\/50,
+html:not(.dark) .bg-slate-900\/40,
+html:not(.dark) .bg-slate-900\/30 {
+  background-color: var(--surface) !important;
 }
 
 html:not(.dark) .bg-slate-800,
+html:not(.dark) .bg-slate-800\/90,
 html:not(.dark) .bg-slate-800\/80,
-html:not(.dark) .bg-slate-800\/60 {
-  background-color: #e2e8f0 !important;
+html:not(.dark) .bg-slate-800\/60,
+html:not(.dark) .bg-slate-800\/50,
+html:not(.dark) .bg-slate-800\/40,
+html:not(.dark) .bg-slate-800\/30 {
+  background-color: var(--surface-raised) !important;
+}
+
+html:not(.dark) .hover\:bg-slate-800:hover,
+html:not(.dark) .hover\:bg-slate-700:hover,
+html:not(.dark) .hover\:bg-slate-800\/60:hover,
+html:not(.dark) .hover\:bg-slate-800\/50:hover {
+  background-color: var(--surface-hover) !important;
 }
 
 html:not(.dark) .border-slate-800,
 html:not(.dark) .border-slate-800\/90,
 html:not(.dark) .border-slate-800\/80,
-html:not(.dark) .border-slate-700 {
-  border-color: #cbd5e1 !important;
+html:not(.dark) .border-slate-700,
+html:not(.dark) .border-slate-700\/80 {
+  border-color: var(--border-subtle) !important;
 }
 
-html:not(.dark) .text-white,
+html:not(.dark) .text-white:not(.bg-accent *):not(.bg-emerald-600 *):not(.bg-indigo-600 *):not(.bg-rose-600 *):not(.bg-cyan-600 *):not(.bg-red-600 *):not(.bg-orange-500 *):not(.bg-blue-500 *),
 html:not(.dark) .text-slate-100,
 html:not(.dark) .text-slate-200 {
-  color: #0f172a !important;
+  color: var(--text-primary) !important;
 }
 
 html:not(.dark) .text-slate-300 {
-  color: #334155 !important;
+  color: var(--text-secondary) !important;
 }
 
 html:not(.dark) .text-slate-400,
 html:not(.dark) .text-slate-500 {
-  color: #475569 !important;
+  color: var(--text-muted) !important;
 }
 
-html:not(.dark) .bg-emerald-600 .text-white,
+/* Preserve white text on solid accent/status fills in light mode */
+html:not(.dark) .bg-accent,
+html:not(.dark) .bg-accent *,
 html:not(.dark) .bg-emerald-600,
-html:not(.dark) .bg-rose-600,
+html:not(.dark) .bg-emerald-600 *,
 html:not(.dark) .bg-indigo-600,
-html:not(.dark) .bg-cyan-600 {
+html:not(.dark) .bg-indigo-600 *,
+html:not(.dark) .bg-rose-600,
+html:not(.dark) .bg-rose-600 *,
+html:not(.dark) .bg-cyan-600,
+html:not(.dark) .bg-cyan-600 *,
+html:not(.dark) .bg-red-600,
+html:not(.dark) .bg-blue-500 {
   color: #ffffff !important;
 }
 
-/* Custom Scrollbars */
+/* Improve bright status text legibility on light backgrounds */
+html:not(.dark) .text-emerald-400,
+html:not(.dark) .text-emerald-300 {
+  color: #2f6b1e !important;
+}
+
+html:not(.dark) .text-teal-400,
+html:not(.dark) .text-teal-300 {
+  color: #0f766e !important;
+}
+
+html:not(.dark) .text-sky-400,
+html:not(.dark) .text-sky-300 {
+  color: #0369a1 !important;
+}
+
+html:not(.dark) .text-indigo-400,
+html:not(.dark) .text-indigo-300 {
+  color: #4338ca !important;
+}
+
+html:not(.dark) .text-cyan-400,
+html:not(.dark) .text-cyan-300 {
+  color: #0e7490 !important;
+}
+
+html:not(.dark) .text-amber-400,
+html:not(.dark) .text-amber-300 {
+  color: #b45309 !important;
+}
+
+html:not(.dark) .text-rose-400,
+html:not(.dark) .text-rose-300 {
+  color: #be123c !important;
+}
+
+/* Semantic Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: var(--app-background);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--border-strong);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--text-muted);
 }
 
-/* Print Styles for Printable Reports */
+/* Print Styles */
 @media print {
-  header, nav, button, .no-print {
+  header, aside, nav, button, .no-print {
     display: none !important;
   }
 
   body {
     background: white !important;
     color: black !important;
-  }
-
-  .bg-slate-900, .bg-slate-950 {
-    background: white !important;
-    border-color: #cbd5e1 !important;
-    color: black !important;
-    box-shadow: none !important;
-  }
-
-  .text-white, .text-slate-100, .text-slate-200, .text-slate-300 {
-    color: black !important;
-  }
-
-  .text-emerald-400 {
-    color: #059669 !important;
   }
 }

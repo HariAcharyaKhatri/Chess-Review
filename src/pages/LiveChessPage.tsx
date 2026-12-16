@@ -45,6 +45,7 @@ import {
   PlayerIdentity,
 } from '../types/playerIntelligence';
 import { ChessBoard, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
+import { BoardThemeId } from '../utils/appearancePreferences';
 import { EvaluationBar } from '../components/EvaluationBar/EvaluationBar';
 import { WdlBar } from '../components/WdlBar/WdlBar';
 import {
@@ -58,7 +59,7 @@ import { ChessComImporter } from '../services/chessComImporter';
 import { storageService } from '../storage/indexedDb';
 import { AccuracyService } from '../chess/accuracy';
 import { maiaHumanService } from '../human/maiaService';
-import { buildReportRoute, buildReviewRoute } from '../utils/routes';
+import { buildPlayerRoute, buildReportRoute, buildReviewRoute } from '../utils/routes';
 
 type LiveTab = 'games' | 'tournaments' | 'upcoming' | 'completed' | 'followed' | 'saved' | 'import';
 
@@ -111,7 +112,7 @@ export const LiveChessPage: React.FC = () => {
   const [viewedPly, setViewedPly] = useState(0);
   const [pendingNewMovesCount, setPendingNewMovesCount] = useState(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
 
   // Variation exploration & manual annotations
   const [exploreFens, setExploreFens] = useState<string[] | null>(null);
@@ -1443,17 +1444,25 @@ export const LiveChessPage: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {followedPlayers.map((p) => (
-                <button
+                <div
                   key={p.playerId}
-                  type="button"
-                  onClick={() => {
-                    setSearchInput(p.username);
-                  }}
-                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-left space-y-1 cursor-pointer hover:border-emerald-500/40"
+                  className="p-3 rounded-xl bg-surface-subtle border border-edge flex items-center justify-between gap-2"
                 >
-                  <div className="font-bold text-white">{p.username}</div>
-                  <div className="text-[10px] font-mono text-slate-400 uppercase">{p.platform}</div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput(p.username)}
+                    className="text-left min-w-0 flex-1 cursor-pointer"
+                  >
+                    <div className="font-bold text-ink truncate">{p.username}</div>
+                    <div className="text-[11px] font-mono text-ink-muted uppercase">{p.platform}</div>
+                  </button>
+                  <Link
+                    to={buildPlayerRoute({ playerId: p.playerId })}
+                    className="px-2.5 py-1 rounded-lg bg-surface border border-edge text-accent font-semibold hover:bg-surface-hover shrink-0"
+                  >
+                    Profile
+                  </Link>
+                </div>
               ))}
             </div>
           )}

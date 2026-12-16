@@ -15,6 +15,12 @@ import { PgnParser } from '../chess/pgnParser';
 import { PuzzleGenerationService } from '../services/puzzleGenerationService';
 import { RepertoireService } from '../services/repertoireService';
 import { PlayerSummaryService } from '../services/playerSummaryService';
+import {
+  isValidBoardTheme,
+  isValidPieceStyle,
+  syncAppearanceFromSettings,
+} from '../utils/appearancePreferences';
+import { applyThemeMode } from '../utils/themeManager';
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -24,6 +30,12 @@ export const DEFAULT_SETTINGS: EngineSettings = {
   hashMb: 32,
   sessionTimeLimitMinutes: 10,
   boardTheme: 'green',
+  pieceStyle: 'chessnut',
+  themeMode: 'dark',
+  showCoordinates: true,
+  animationSpeed: 'normal',
+  showLegalMoveMarkers: true,
+  showLastMoveHighlight: true,
   soundEnabled: true,
   engineVariant: 'auto',
   accuracyMode: 'standard',
@@ -716,7 +728,12 @@ class StorageService {
   async saveSettings(settings: Partial<EngineSettings>): Promise<void> {
     const db = await this.getDB();
     const current = await this.getSettings();
-    await db.put('settings', { ...current, ...settings }, 'engine_settings');
+    const merged = { ...current, ...settings };
+    await db.put('settings', merged, 'engine_settings');
+    syncAppearanceFromSettings(merged);
+    if (merged.themeMode === 'dark' || merged.themeMode === 'light' || merged.themeMode === 'system') {
+      applyThemeMode(merged.themeMode);
+    }
     this.emitChange('settings_updated');
   }
 
@@ -1066,8 +1083,26 @@ class StorageService {
       if (typeof data.settings.sessionTimeLimitMinutes === 'number') {
         sanitizedSettings.sessionTimeLimitMinutes = data.settings.sessionTimeLimitMinutes;
       }
-      if (['green', 'blue', 'brown', 'slate'].includes(data.settings.boardTheme)) {
+      if (isValidBoardTheme(data.settings.boardTheme)) {
         sanitizedSettings.boardTheme = data.settings.boardTheme;
+      }
+      if (isValidPieceStyle(data.settings.pieceStyle)) {
+        sanitizedSettings.pieceStyle = data.settings.pieceStyle;
+      }
+      if (['dark', 'light', 'system'].includes(data.settings.themeMode)) {
+        sanitizedSettings.themeMode = data.settings.themeMode;
+      }
+      if (typeof data.settings.showCoordinates === 'boolean') {
+        sanitizedSettings.showCoordinates = data.settings.showCoordinates;
+      }
+      if (['fast', 'normal', 'none'].includes(data.settings.animationSpeed)) {
+        sanitizedSettings.animationSpeed = data.settings.animationSpeed;
+      }
+      if (typeof data.settings.showLegalMoveMarkers === 'boolean') {
+        sanitizedSettings.showLegalMoveMarkers = data.settings.showLegalMoveMarkers;
+      }
+      if (typeof data.settings.showLastMoveHighlight === 'boolean') {
+        sanitizedSettings.showLastMoveHighlight = data.settings.showLastMoveHighlight;
       }
       if (typeof data.settings.soundEnabled === 'boolean') {
         sanitizedSettings.soundEnabled = data.settings.soundEnabled;

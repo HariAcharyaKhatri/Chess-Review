@@ -4,6 +4,7 @@ import { Chess, Square } from 'chess.js';
 import { GameMetadata } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
+import { BoardThemeId } from '../utils/appearancePreferences';
 import { soundService } from '../services/soundService';
 import { engineClient } from '../engine/engineClient';
 import { AccuracyService } from '../chess/accuracy';
@@ -84,7 +85,7 @@ export const DrillsPage: React.FC = () => {
 
   const [streak, setStreak] = useState(0);
   const [maxStreak, setMaxStreak] = useState(0);
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
 
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const opponentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

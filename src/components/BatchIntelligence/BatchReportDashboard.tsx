@@ -342,6 +342,11 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
               {batchOverview.methodology?.nnueNetwork ? ` (${batchOverview.methodology.nnueNetwork})` : ''} • Depth{' '}
               <strong className="text-emerald-400 font-mono">{session.settings.depth}</strong> • Formula:{' '}
               <strong className="text-slate-200">{batchOverview.methodology?.formulaLabel || session.settings.accuracyMode}</strong>
+              {participants.length >= 2 && (
+                <Link to="/compare" className="ml-2 text-accent hover:underline font-semibold">
+                  Compare Players →
+                </Link>
+              )}
             </p>
           </div>
 

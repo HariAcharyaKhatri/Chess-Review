@@ -37,19 +37,18 @@ export const WdlBar: React.FC<WdlBarProps> = ({
   if (!activeWdl || activeWdl.source === 'unavailable') {
     return (
       <div
-        className={`w-full rounded-lg bg-slate-900/90 border border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-400 flex items-center justify-between ${className}`}
+        className={`w-full rounded-lg bg-surface border border-edge px-3 py-1.5 text-xs text-ink-secondary flex items-center justify-between gap-2 ${className}`}
       >
         <span>Win / Draw / Loss</span>
-        <span className="text-slate-500">
+        <span className="text-ink-muted truncate">
           {isLegacyAnalysis
-            ? 'Unavailable in Stockfish 10 legacy — reanalyse for Stockfish 19 WDL'
+            ? 'Unavailable in legacy analysis — reanalyse for Stockfish 19 WDL'
             : 'Run analysis or enable Engine for WDL'}
         </span>
       </div>
     );
   }
 
-  // Ensure displayed segments add to 100% smoothly
   const wPct = Math.max(0, Math.min(100, activeWdl.white));
   const dPct = Math.max(0, Math.min(100, activeWdl.draw));
   const bPct = Math.max(0, Math.min(100, activeWdl.black));
@@ -58,88 +57,80 @@ export const WdlBar: React.FC<WdlBarProps> = ({
 
   return (
     <div
-      className={`w-full rounded-lg bg-slate-900/95 border border-slate-800 px-2.5 ${
+      className={`w-full rounded-lg bg-surface border border-edge px-3 ${
         compact ? 'py-1.5 space-y-1' : 'py-2.5 space-y-1.5'
       } ${className}`}
       data-testid="wdl-bar"
     >
-      <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px]">
-        <div className="flex items-center gap-2 font-mono">
-          <span className="inline-flex items-center gap-1 text-slate-100 font-bold">
-            <span className="w-2 h-2 rounded-xs bg-slate-100 border border-slate-400 inline-block" />
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2.5 font-mono">
+          <span className="inline-flex items-center gap-1 text-ink font-bold">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#f5f5f4] border border-edge-strong inline-block" />
             W {formatNum(wPct)}
           </span>
-          <span className="inline-flex items-center gap-1 text-slate-300 font-semibold">
-            <span className="w-2 h-2 rounded-xs bg-slate-500 inline-block" />
+          <span className="inline-flex items-center gap-1 text-ink-secondary font-semibold">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#78716c] inline-block" />
             D {formatNum(dPct)}
           </span>
-          <span className="inline-flex items-center gap-1 text-slate-300 font-bold">
-            <span className="w-2 h-2 rounded-xs bg-slate-950 border border-slate-600 inline-block" />
+          <span className="inline-flex items-center gap-1 text-ink font-bold">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#292724] border border-edge-strong inline-block" />
             B {formatNum(bPct)}
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {depth && effectiveMode === 'engine' && (
+            <span className="text-[11px] font-mono text-ink-muted hidden sm:inline">d{depth}</span>
+          )}
           {hasEngine && hasHuman ? (
-            <div className="inline-flex rounded-md bg-slate-950 p-0.5 border border-slate-800">
+            <div className="inline-flex rounded bg-surface-subtle p-0.5 border border-edge">
               <button
                 type="button"
                 onClick={() => setSourceMode('engine')}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
-                  effectiveMode === 'engine'
-                    ? 'bg-emerald-600/30 text-emerald-300'
-                    : 'text-slate-400 hover:text-white'
+                className={`px-1.5 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
+                  effectiveMode === 'engine' ? 'bg-surface-selected text-accent' : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                Engine{depth ? ` d${depth}` : ''}
+                Engine
               </button>
               <button
                 type="button"
                 onClick={() => setSourceMode('human')}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
-                  effectiveMode === 'human'
-                    ? 'bg-purple-600/30 text-purple-300'
-                    : 'text-slate-400 hover:text-white'
+                className={`px-1.5 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
+                  effectiveMode === 'human' ? 'bg-surface-selected text-purple-400' : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 Human
               </button>
             </div>
           ) : (
-            <span className="text-[10px] font-mono text-slate-400">
-              {activeWdl.source === 'terminal'
-                ? 'Terminal'
-                : effectiveMode === 'human'
-                ? 'Maia-3 Forecast'
-                : `SF19 WDL${depth ? ` • d${depth}` : ''}`}
+            <span className="text-[11px] text-ink-muted font-mono">
+              {effectiveMode === 'human' ? 'Maia-3' : 'SF19 WDL'}
             </span>
           )}
         </div>
       </div>
 
-      {/* Fixed White (left) / Draw (center) / Black (right) proportional bar */}
-      <div className="w-full h-2.5 rounded-full overflow-hidden flex bg-slate-950 border border-slate-800">
-        {wPct > 0 && (
-          <div
-            style={{ width: `${wPct}%` }}
-            className="h-full bg-slate-100 transition-all duration-300"
-            title={`White Win: ${formatNum(wPct)}`}
-          />
-        )}
-        {dPct > 0 && (
-          <div
-            style={{ width: `${dPct}%` }}
-            className="h-full bg-slate-500 transition-all duration-300"
-            title={`Draw: ${formatNum(dPct)}`}
-          />
-        )}
-        {bPct > 0 && (
-          <div
-            style={{ width: `${bPct}%` }}
-            className="h-full bg-slate-900 border-l border-slate-700 transition-all duration-300"
-            title={`Black Win: ${formatNum(bPct)}`}
-          />
-        )}
+      <div
+        className="w-full h-2.5 rounded-full overflow-hidden flex border border-edge-strong"
+        role="img"
+        aria-label={`Win Draw Loss: White ${formatNum(wPct)}, Draw ${formatNum(dPct)}, Black ${formatNum(bPct)}`}
+      >
+        <div
+          style={{ width: `${wPct}%` }}
+          className="h-full bg-[#f5f5f4] transition-all duration-300"
+          title={`White win: ${formatNum(wPct)}`}
+        />
+        <div
+          style={{ width: `${dPct}%` }}
+          className="h-full bg-[#78716c] transition-all duration-300"
+          title={`Draw: ${formatNum(dPct)}`}
+        />
+        <div
+          style={{ width: `${bPct}%` }}
+          className="h-full bg-[#292724] transition-all duration-300"
+          title={`Black win: ${formatNum(bPct)}`}
+        />
       </div>
     </div>
   );

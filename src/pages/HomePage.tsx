@@ -134,24 +134,24 @@ export const HomePage: React.FC = () => {
       {/* Hero Section */}
       <section className="relative overflow-hidden pt-8 sm:pt-16 text-center">
         <div className="mx-auto max-w-4xl px-4 sm:px-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold mb-4 sm:mb-6">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-edge text-accent text-xs font-semibold mb-4 sm:mb-5">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Local Stockfish WASM • 100% Free &amp; Private • No Page Scrolling</span>
+            <span>Stockfish 19 NNUE + Maia-3 WASM • 100% Free &amp; Private</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight">
+          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-ink leading-tight">
             Review Your Chess Games with{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-200">
+            <span className="text-accent">
               True Engine Power
             </span>
           </h1>
 
-          <p className="mt-4 sm:mt-5 text-sm sm:text-base lg:text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
-            Import games from Chess.com or Lichess. Run high-depth Stockfish analysis directly in your browser. Get move classifications, tactical explanations, and track your career progression across PC, tablet, and mobile.
+          <p className="mt-4 text-sm sm:text-base lg:text-lg text-ink-secondary max-w-2xl mx-auto leading-relaxed">
+            Import games from Chess.com, Lichess, or PGN files. Run high-depth Stockfish 19 NNUE analysis directly in your browser with tactical explanations, opening theory, and dedicated player profiles.
           </p>
 
           {/* Quick Import Box */}
-          <div className="mt-8 max-w-xl mx-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-2xl backdrop-blur-md">
+          <div className="mt-7 max-w-xl mx-auto bg-surface border border-edge rounded-2xl p-4 sm:p-6 shadow-md">
             {/* Platform Selector */}
             <div className="flex rounded-xl bg-slate-950 p-1 mb-4 border border-slate-800 text-xs font-semibold">
               <button
@@ -244,12 +244,12 @@ export const HomePage: React.FC = () => {
 
       {/* Dedicated Functional Pages Quick-Access Grid */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-8">
-          <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+        <div className="text-center mb-7">
+          <h2 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">
             Explore Dedicated Specialized Hubs
           </h2>
-          <p className="mt-1 text-xs sm:text-sm text-slate-400">
-            Dedicated pages designed for fast navigation without endless scrolling.
+          <p className="mt-1 text-sm text-ink-secondary">
+            Jump directly to Game Review, Tactical Drills, Opening Academy, Live Chess, or Player Profiles.
           </p>
         </div>
 

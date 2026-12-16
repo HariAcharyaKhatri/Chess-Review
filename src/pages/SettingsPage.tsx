@@ -1,10 +1,27 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { EngineDiagnostics, EngineSettings } from '../types/chess';
 import { StorageUsageSummary } from '../types/playerIntelligence';
 import { storageService, DEFAULT_SETTINGS, localStorageRepository } from '../storage/indexedDb';
 import { soundService } from '../services/soundService';
 import { engineClient } from '../engine/engineClient';
-import { maiaHumanService, MAIA_RATING_SCALE_NOTE } from '../human/maiaService';
+import { HUMAN_SKILL_PRESETS, maiaHumanService, MAIA_RATING_SCALE_NOTE } from '../human/maiaService';
+import {
+  applyThemeMode,
+  getStoredThemeMode,
+  subscribeThemeChange,
+  ThemeMode,
+} from '../utils/themeManager';
+import {
+  AnimationSpeed,
+  BOARD_THEMES,
+  BoardThemeId,
+  PIECE_SET_CATALOG,
+  PieceStyleId,
+  preloadPieceSet,
+  saveAppearancePreferences,
+} from '../utils/appearancePreferences';
+import { ChessPiece, PieceType } from '../components/ChessBoard/ChessPieces';
 import {
   Settings as SettingsIcon,
   HardDrive,
@@ -16,10 +33,23 @@ import {
   AlertTriangle,
   Cpu,
   Brain,
+  Palette,
+  Volume2,
+  Sliders,
+  Sun,
+  Moon,
+  Monitor,
+  ExternalLink,
 } from 'lucide-react';
+
+type SettingsSectionId = 'appearance' | 'engine' | 'human' | 'training' | 'storage' | 'advanced';
+
+const PREVIEW_TYPES: PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
 
 export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<EngineSettings>(DEFAULT_SETTINGS);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredThemeMode());
+  const [activeSection, setActiveSection] = useState<'all' | SettingsSectionId>('all');
   const [gamesCount, setGamesCount] = useState(0);
   const [resultsCount, setResultsCount] = useState(0);
   const [storageSummary, setStorageSummary] = useState<StorageUsageSummary | null>(null);
@@ -30,36 +60,67 @@ export const SettingsPage: React.FC = () => {
   const [maiaStatusMsg, setMaiaStatusMsg] = useState<string>(maiaHumanService.getProgress().message);
 
   useEffect(() => {
-    loadSettingsAndStats();
+    void loadSettingsAndStats();
     const unsubMaia = maiaHumanService.onProgress((p) => setMaiaStatusMsg(p.message));
+    const unsubTheme = subscribeThemeChange(({ mode }) => setThemeMode(mode));
     return () => {
       unsubMaia();
+      unsubTheme();
     };
   }, []);
 
   const loadSettingsAndStats = async () => {
     const s = await storageService.getSettings();
     setSettings(s);
-    const games = await storageService.getAllGames();
+    if (s.themeMode) setThemeMode(s.themeMode);
+    const [games, results, usage] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+      storageService.getStorageUsageSummary(),
+    ]);
     setGamesCount(games.length);
-    const results = await storageService.getAllAnalysisResults();
     setResultsCount(results.length);
-    const usage = await storageService.getStorageUsageSummary();
     setStorageSummary(usage);
   };
 
-  const handleMigrateSummaries = async () => {
-    const res = await storageService.migrateExistingResultsToSummaries();
-    const usage = await storageService.getStorageUsageSummary();
-    setStorageSummary(usage);
-    setMigrationMsg(`Migrated ${res.migratedCount} game analysis record(s) into permanent player summaries.`);
+  const applyThemeImmediate = (mode: ThemeMode) => {
+    setThemeMode(mode);
+    applyThemeMode(mode, true);
+    const next = { ...settings, themeMode: mode };
+    setSettings(next);
+    void storageService.saveSettings({ themeMode: mode });
+  };
+
+  const updateAppearanceField = <K extends keyof EngineSettings>(key: K, value: EngineSettings[K]) => {
+    const next = { ...settings, [key]: value };
+    setSettings(next);
+    if (key === 'pieceStyle' && typeof value === 'string') {
+      preloadPieceSet(value as PieceStyleId);
+      saveAppearancePreferences({ pieceStyle: value as PieceStyleId });
+    } else if (key === 'boardTheme' && typeof value === 'string') {
+      saveAppearancePreferences({ boardTheme: value as BoardThemeId });
+    } else if (key === 'showCoordinates') {
+      saveAppearancePreferences({ showCoordinates: Boolean(value) });
+    } else if (key === 'animationSpeed') {
+      saveAppearancePreferences({ animationSpeed: value as AnimationSpeed });
+    } else if (key === 'showLegalMoveMarkers') {
+      saveAppearancePreferences({ showLegalMoveMarkers: Boolean(value) });
+    } else if (key === 'showLastMoveHighlight') {
+      saveAppearancePreferences({ showLastMoveHighlight: Boolean(value) });
+    }
+    void storageService.saveSettings({ [key]: value });
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await storageService.saveSettings(settings);
-    await engineClient.configureVariant(settings.engineVariant || 'auto', {
-      targetDepth: settings.depth,
+    const toSave: EngineSettings = {
+      ...settings,
+      themeMode,
+    };
+    await storageService.saveSettings(toSave);
+    soundService.setEnabled(toSave.soundEnabled !== false);
+    await engineClient.configureVariant(toSave.engineVariant || 'auto', {
+      targetDepth: toSave.depth,
     });
     setDiagnostics(engineClient.getDiagnostics());
     setSaveSuccess(true);
@@ -83,6 +144,13 @@ export const SettingsPage: React.FC = () => {
   const handleUnloadMaia = async () => {
     await maiaHumanService.clearCacheAndUnload();
     setMaiaStatusMsg('Maia-3 session unloaded from browser memory.');
+  };
+
+  const handleMigrateSummaries = async () => {
+    const res = await storageService.migrateExistingResultsToSummaries();
+    const usage = await storageService.getStorageUsageSummary();
+    setStorageSummary(usage);
+    setMigrationMsg(`Migrated ${res.migratedCount} game analysis record(s) into permanent player summaries.`);
   };
 
   const handleExportBackup = async () => {
@@ -114,10 +182,13 @@ export const SettingsPage: React.FC = () => {
         const loaded = await storageService.getSettings();
         soundService.setEnabled(loaded.soundEnabled !== false);
         setSettings(loaded);
+        if (loaded.themeMode) {
+          applyThemeMode(loaded.themeMode, true);
+        }
         await loadSettingsAndStats();
         alert(
           `Backup restored (${replaceExisting ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
-            res.settingsRestored ? ', and engine/app settings restored' : ''
+            res.settingsRestored ? ', and settings restored' : ''
           }.`
         );
       } catch (err: any) {
@@ -133,543 +204,790 @@ export const SettingsPage: React.FC = () => {
     await loadSettingsAndStats();
   };
 
+  const showSection = (id: SettingsSectionId) => activeSection === 'all' || activeSection === id;
+
+  const activePieceStyle: PieceStyleId = settings.pieceStyle || 'chessnut';
+  const activeBoardTheme: BoardThemeId = settings.boardTheme || 'green';
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Title */}
-      <div className="border-b border-slate-800 pb-5">
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-          <SettingsIcon className="h-7 w-7 text-emerald-400" />
-          <span>Application &amp; Engine Settings</span>
-        </h1>
-        <p className="text-sm text-slate-400 mt-1">
-          Tune the local Stockfish engine budget, personalize board aesthetics, and manage IndexedDB storage.
-        </p>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Header */}
+      <div className="border-b border-edge pb-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight flex items-center gap-2.5">
+              <SettingsIcon className="h-7 w-7 text-accent shrink-0" />
+              <span>Settings</span>
+            </h1>
+            <p className="text-sm text-ink-secondary mt-1">
+              Customize themes, board &amp; piece artwork, engine depth, Maia-3 forecasts, and local storage.
+            </p>
+          </div>
+          {saveSuccess && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-selected border border-accent text-accent text-xs font-bold">
+              <CheckCircle className="h-4 w-4" />
+              Settings saved
+            </span>
+          )}
+        </div>
+
+        {/* Category Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {(
+            [
+              ['all', 'All Categories'],
+              ['appearance', 'Appearance'],
+              ['engine', 'Analysis Engine'],
+              ['human', 'Human Analysis'],
+              ['training', 'Training & Sound'],
+              ['storage', 'Data & Storage'],
+              ['advanced', 'Advanced'],
+            ] as Array<['all' | SettingsSectionId, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveSection(id)}
+              className={`px-3 py-1.5 rounded-xl border font-semibold transition-colors cursor-pointer ${
+                activeSection === id
+                  ? 'bg-accent border-accent text-accent-fg'
+                  : 'bg-surface border-edge text-ink-secondary hover:bg-surface-hover hover:text-ink'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
-        {/* Engine Settings Box */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-5">
-          <h2 className="text-base font-bold text-white border-b border-slate-800 pb-3">
-            Engine Analysis Configuration
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            {/* Engine Variant */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Stockfish 19 NNUE Variant
-              </label>
-              <select
-                value={settings.engineVariant || 'auto'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    engineVariant: e.target.value as any,
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
-              >
-                <option value="auto">Auto (Lite for speed/batch, Full when heavy)</option>
-                <option value="lite">Stockfish 19 Lite (~1.85 MB NNUE — Fast)</option>
-                <option value="full">Stockfish 19 Full (~94.6 MB Large NNUE — Strongest)</option>
-              </select>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Full engine matches native Stockfish 19 (100% parity); Lite loads ~50x faster.
-              </span>
-            </div>
-
-            {/* Accuracy Mode */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Accuracy Aggregation Formula
-              </label>
-              <select
-                value={settings.accuracyMode || 'standard'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    accuracyMode: e.target.value as any,
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
-              >
-                <option value="standard">Standard (Win% Decay + Lost Guard)</option>
-                <option value="balanced">Balanced (Phase 5 Conversion-Calibrated)</option>
-                <option value="lichess">Lichess-Inspired (Volatility-Weighted + Harmonic Mean)</option>
-              </select>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Lichess mode weights sharp positions more heavily and penalizes major blunders.
-              </span>
-            </div>
-
-            {/* Search Depth */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Default Target Depth (plies)
-              </label>
-              <input
-                type="number"
-                min={6}
-                max={22}
-                value={settings.depth}
-                onChange={(e) =>
-                  setSettings({ ...settings, depth: parseInt(e.target.value, 10) || 12 })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono text-sm focus:outline-none focus:border-emerald-500"
-              />
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Recommended: 10 (Fast), 12 (Balanced), 15 (Deep).
-              </span>
-            </div>
-
-            {/* Move Time Budget */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Move Search Time Cap (ms)
-              </label>
-              <input
-                type="number"
-                min={200}
-                max={10000}
-                step={100}
-                value={settings.movetimeMs || 1500}
-                onChange={(e) =>
-                  setSettings({ ...settings, movetimeMs: parseInt(e.target.value, 10) || 1500 })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono text-sm focus:outline-none focus:border-emerald-500"
-              />
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Maximum milliseconds allowed per move search.
-              </span>
-            </div>
-
-            {/* Session Time Limit */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Session Time Limit
-              </label>
-              <select
-                value={settings.sessionTimeLimitMinutes}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    sessionTimeLimitMinutes: parseInt(e.target.value, 10),
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
-              >
-                <option value={3}>3 Minutes</option>
-                <option value={5}>5 Minutes</option>
-                <option value={10}>10 Minutes</option>
-                <option value={15}>15 Minutes</option>
-                <option value={0}>Unlimited</option>
-              </select>
-            </div>
-
-            {/* Board Theme */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Board Theme
-              </label>
-              <select
-                value={settings.boardTheme}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    boardTheme: e.target.value as any,
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
-              >
-                <option value="green">Classic Forest Green</option>
-                <option value="blue">Tournament Blue</option>
-                <option value="brown">Walnut Wood</option>
-                <option value="slate">Midnight Slate</option>
-              </select>
-            </div>
-
-            {/* Engine Threads */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Engine CPU Threads
-              </label>
-              <select
-                value={typeof SharedArrayBuffer !== 'undefined' ? (settings.threads || 1) : 1}
-                disabled={typeof SharedArrayBuffer === 'undefined'}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    threads: parseInt(e.target.value, 10),
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500 disabled:opacity-60"
-              >
-                <option value={1}>1 Thread (Single-Threaded WASM)</option>
-                {typeof SharedArrayBuffer !== 'undefined' && (
-                  <>
-                    <option value={2}>2 Threads</option>
-                    <option value={4}>4 Threads</option>
-                  </>
-                )}
-              </select>
-              {typeof SharedArrayBuffer === 'undefined' && (
-                <span className="text-[11px] text-slate-500 mt-1 block">
-                  Static hosting runs single-threaded Stockfish WASM (1 thread).
-                </span>
-              )}
-            </div>
-
-            {/* Hash Size */}
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1.5">
-                Hash Table Memory (MB)
-              </label>
-              <select
-                value={Math.min(64, settings.hashMb || 32)}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    hashMb: parseInt(e.target.value, 10),
-                  })
-                }
-                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:outline-none focus:border-emerald-500"
-              >
-                <option value={16}>16 MB (Low Memory)</option>
-                <option value={32}>32 MB (Standard WASM)</option>
-                <option value={64}>64 MB (Extended)</option>
-              </select>
-            </div>
-
-            {/* Sound Toggle */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800 sm:col-span-2">
+        {/* 1. APPEARANCE SECTION */}
+        {showSection('appearance') && (
+          <section
+            aria-labelledby="settings-appearance-heading"
+            className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-6"
+          >
+            <div className="flex items-center gap-2.5 border-b border-edge pb-3">
+              <Palette className="h-5 w-5 text-accent" />
               <div>
-                <span className="text-slate-200 font-semibold block">Synthesized Web Audio Effects</span>
-                <span className="text-[11px] text-slate-500">Play real-time acoustic feedback for piece moves, captures, and tactical mistakes.</span>
+                <h2 id="settings-appearance-heading" className="text-lg font-bold text-ink">
+                  Appearance &amp; Chessboard
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  Theme mode applies immediately without affecting board square contrast or saved data.
+                </p>
+              </div>
+            </div>
+
+            {/* Application Theme: Dark / Light / System */}
+            <div className="space-y-2">
+              <label className="text-sm font-bold text-ink block">Application Theme</label>
+              <div className="grid grid-cols-3 gap-2.5">
+                {(
+                  [
+                    { id: 'dark', label: 'Dark Charcoal', desc: 'Restful #262522 charcoal canvas', icon: Moon },
+                    { id: 'light', label: 'Light Day', desc: 'Clean #F1F0EC high-contrast surface', icon: Sun },
+                    { id: 'system', label: 'System Auto', desc: 'Matches OS appearance preference', icon: Monitor },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const active = themeMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => applyThemeImmediate(item.id)}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-surface-selected border-accent text-ink'
+                          : 'bg-surface-subtle border-edge text-ink-secondary hover:bg-surface-hover hover:text-ink'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <Icon className={`h-4 w-4 ${active ? 'text-accent' : ''}`} />
+                        <span>{item.label}</span>
+                      </div>
+                      <span className="text-xs text-ink-muted block mt-1">{item.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Board Theme Swatches */}
+            <div className="space-y-2">
+              <label className="text-sm font-bold text-ink block">Board Style</label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {Object.values(BOARD_THEMES).map((b) => {
+                  const active = activeBoardTheme === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => updateAppearanceField('boardTheme', b.id)}
+                      className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-surface-selected border-accent ring-1 ring-accent'
+                          : 'bg-surface-subtle border-edge hover:bg-surface-hover'
+                      }`}
+                    >
+                      <div className="grid grid-cols-2 w-full h-10 rounded-lg overflow-hidden border border-edge mb-2">
+                        <span style={{ backgroundColor: b.lightHex }} />
+                        <span style={{ backgroundColor: b.darkHex }} />
+                        <span style={{ backgroundColor: b.darkHex }} />
+                        <span style={{ backgroundColor: b.lightHex }} />
+                      </div>
+                      <span className="text-xs font-bold text-ink block">{b.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Chess Piece Style Selector with Visual Previews */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-sm font-bold text-ink">Chess Piece Style (All 12 Pieces)</label>
+                <span className="text-xs text-ink-secondary">
+                  Bundled open-source SVG sets • Default: Chessnut
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {PIECE_SET_CATALOG.map((set) => {
+                  const active = activePieceStyle === set.id;
+                  const activeColors = BOARD_THEMES[activeBoardTheme];
+                  return (
+                    <button
+                      key={set.id}
+                      type="button"
+                      data-piece-option={set.id}
+                      onClick={() => updateAppearanceField('pieceStyle', set.id)}
+                      className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer space-y-2.5 ${
+                        active
+                          ? 'bg-surface-selected border-accent ring-1 ring-accent'
+                          : 'bg-surface-subtle border-edge hover:bg-surface-hover'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-sm font-bold text-ink">{set.name}</span>
+                          <span className="text-xs text-ink-muted block">
+                            {set.author} • {set.license}
+                          </span>
+                        </div>
+                        {active && (
+                          <span className="px-2 py-0.5 rounded-md bg-accent text-accent-fg text-xs font-bold">
+                            Active
+                          </span>
+                        )}
+                      </div>
+
+                      {/* 2-Row Preview Strip: White (light/dark alternating squares) + Black */}
+                      <div className="rounded-xl overflow-hidden border border-edge">
+                        <div className="grid grid-cols-6">
+                          {PREVIEW_TYPES.map((t, idx) => (
+                            <div
+                              key={`w-${t}`}
+                              style={{ backgroundColor: idx % 2 === 0 ? activeColors.lightHex : activeColors.darkHex }}
+                              className="h-9 flex items-center justify-center p-1"
+                            >
+                              <ChessPiece color="w" type={t} pieceSet={set.id} size={26} />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-6">
+                          {PREVIEW_TYPES.map((t, idx) => (
+                            <div
+                              key={`b-${t}`}
+                              style={{ backgroundColor: idx % 2 === 1 ? activeColors.lightHex : activeColors.darkHex }}
+                              className="h-9 flex items-center justify-center p-1"
+                            >
+                              <ChessPiece color="b" type={t} pieceSet={set.id} size={26} />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-ink-secondary">{set.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Board Toggles & Animation Speed */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-1">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge cursor-pointer">
+                <span className="font-semibold text-ink">Show Coordinates (a–h, 1–8)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showCoordinates !== false}
+                  onChange={(e) => updateAppearanceField('showCoordinates', e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge cursor-pointer">
+                <span className="font-semibold text-ink">Legal Move Markers</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showLegalMoveMarkers !== false}
+                  onChange={(e) => updateAppearanceField('showLegalMoveMarkers', e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge cursor-pointer">
+                <span className="font-semibold text-ink">Last Move Highlight</span>
+                <input
+                  type="checkbox"
+                  checked={settings.showLastMoveHighlight !== false}
+                  onChange={(e) => updateAppearanceField('showLastMoveHighlight', e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              <div className="p-2.5 rounded-xl bg-surface-subtle border border-edge flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Animation</span>
+                <select
+                  value={settings.animationSpeed || 'normal'}
+                  onChange={(e) => updateAppearanceField('animationSpeed', e.target.value as AnimationSpeed)}
+                  aria-label="Piece animation speed"
+                  className="px-2 py-1 rounded-lg bg-surface border border-edge text-ink"
+                >
+                  <option value="normal">Smooth (200ms)</option>
+                  <option value="fast">Fast (120ms)</option>
+                  <option value="none">Instant (Off)</option>
+                </select>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 2. ANALYSIS ENGINE SECTION */}
+        {showSection('engine') && (
+          <section
+            aria-labelledby="settings-engine-heading"
+            className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-center gap-2.5 border-b border-edge pb-3">
+              <Cpu className="h-5 w-5 text-accent" />
+              <div>
+                <h2 id="settings-engine-heading" className="text-lg font-bold text-ink">
+                  Analysis Engine (Stockfish 19 NNUE)
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  Balance evaluation precision against per-move computation speed.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Engine Build Variant</label>
+                <select
+                  value={settings.engineVariant || 'auto'}
+                  onChange={(e) => setSettings({ ...settings, engineVariant: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs"
+                >
+                  <option value="auto">Auto (Lite for batches, Full for deep inspection)</option>
+                  <option value="lite">Stockfish 19 Lite (~1.85 MB NNUE — Fast)</option>
+                  <option value="full">Stockfish 19 Full (~94.6 MB NNUE — Maximum strength)</option>
+                </select>
+                <span className="text-xs text-ink-muted mt-1 block">
+                  Lite initializes ~50x faster on mobile &amp; student laptops; Full matches native Stockfish 19.
+                </span>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Accuracy Formula</label>
+                <select
+                  value={settings.accuracyMode || 'standard'}
+                  onChange={(e) => setSettings({ ...settings, accuracyMode: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs"
+                >
+                  <option value="standard">Standard (Win% Decay + Lost-Position Guard)</option>
+                  <option value="balanced">Balanced (Experimental Conversion-Weighted)</option>
+                  <option value="lichess">Lichess-Inspired (Volatility + Harmonic Mean)</option>
+                </select>
+                <span className="text-xs text-ink-muted mt-1 block">
+                  Lichess-Inspired penalizes major blunders more sharply in sharp middlegames.
+                </span>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Target Depth (plies)</label>
+                <input
+                  type="number"
+                  min={6}
+                  max={22}
+                  value={settings.depth}
+                  onChange={(e) => setSettings({ ...settings, depth: parseInt(e.target.value, 10) || 12 })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink font-mono text-sm"
+                />
+                <span className="text-xs text-ink-muted mt-1 block">
+                  Recommended: 10 (Quick), 12 (Balanced), 15+ (Deep).
+                </span>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Search Time Cap per Move (ms)</label>
+                <input
+                  type="number"
+                  min={200}
+                  max={10000}
+                  step={100}
+                  value={settings.movetimeMs || 1500}
+                  onChange={(e) => setSettings({ ...settings, movetimeMs: parseInt(e.target.value, 10) || 1500 })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink font-mono text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Multi-PV Candidate Lines</label>
+                <select
+                  value={settings.multipv || 1}
+                  onChange={(e) => setSettings({ ...settings, multipv: parseInt(e.target.value, 10) || 1 })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs"
+                >
+                  <option value={1}>1 Line (Fastest)</option>
+                  <option value={2}>2 Candidate Lines</option>
+                  <option value={3}>3 Candidate Lines (Live Explorer)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Batch Session Time Limit</label>
+                <select
+                  value={settings.sessionTimeLimitMinutes}
+                  onChange={(e) => setSettings({ ...settings, sessionTimeLimitMinutes: parseInt(e.target.value, 10) })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs"
+                >
+                  <option value={3}>3 Minutes</option>
+                  <option value={5}>5 Minutes</option>
+                  <option value={10}>10 Minutes</option>
+                  <option value={15}>15 Minutes</option>
+                  <option value={0}>Unlimited</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Hash Table Memory</label>
+                <select
+                  value={Math.min(64, settings.hashMb || 32)}
+                  onChange={(e) => setSettings({ ...settings, hashMb: parseInt(e.target.value, 10) })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs"
+                >
+                  <option value={16}>16 MB (Low Memory Devices)</option>
+                  <option value={32}>32 MB (Standard WASM)</option>
+                  <option value={64}>64 MB (Extended Cache)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-ink font-semibold block mb-1.5 text-xs">Worker CPU Threads</label>
+                <select
+                  value={typeof SharedArrayBuffer !== 'undefined' ? settings.threads || 1 : 1}
+                  disabled={typeof SharedArrayBuffer === 'undefined'}
+                  onChange={(e) => setSettings({ ...settings, threads: parseInt(e.target.value, 10) })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink text-xs disabled:opacity-60"
+                >
+                  <option value={1}>1 Thread (Single-Threaded WASM)</option>
+                  {typeof SharedArrayBuffer !== 'undefined' && (
+                    <>
+                      <option value={2}>2 Threads</option>
+                      <option value={4}>4 Threads</option>
+                    </>
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-edge">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg font-bold text-sm cursor-pointer transition-colors"
+              >
+                <Save className="h-4 w-4" />
+                <span>Save Settings</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* 3. HUMAN ANALYSIS SECTION */}
+        {showSection('human') && (
+          <section
+            aria-labelledby="settings-human-heading"
+            className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-center gap-2.5 border-b border-edge pb-3">
+              <Brain className="h-5 w-5 text-purple-400" />
+              <div>
+                <h2 id="settings-human-heading" className="text-lg font-bold text-ink">
+                  Human Move Prediction &amp; WDL
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  Configure rating-conditioned Maia-3 intuition models and Stockfish WDL probability overlays.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge cursor-pointer">
+                <div>
+                  <span className="font-bold text-ink block">Enable Maia-3 Most Human Move</span>
+                  <span className="text-ink-muted">Lazy-loads local 22.6 MB ONNX model</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.humanPredictionEnabled !== false}
+                  onChange={(e) => setSettings({ ...settings, humanPredictionEnabled: e.target.checked })}
+                  className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge cursor-pointer">
+                <div>
+                  <span className="font-bold text-ink block">UCI_ShowWDL Bar</span>
+                  <span className="text-ink-muted">Show Stockfish Win / Draw / Loss bars</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.showWdl !== false}
+                  onChange={(e) => setSettings({ ...settings, showWdl: e.target.checked })}
+                  className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-ink font-semibold block mb-1">Skill Preset</label>
+                <select
+                  onChange={(e) => {
+                    const preset = HUMAN_SKILL_PRESETS[e.target.value as keyof typeof HUMAN_SKILL_PRESETS];
+                    if (preset) {
+                      setSettings({ ...settings, humanSelfElo: preset.elo, humanOppoElo: preset.elo });
+                    }
+                  }}
+                  defaultValue=""
+                  aria-label="Human rating preset"
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink"
+                >
+                  <option value="">Choose rating preset...</option>
+                  {Object.entries(HUMAN_SKILL_PRESETS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-ink font-semibold block mb-1">Self Rating (Lichess Elo)</label>
+                <input
+                  type="number"
+                  min={600}
+                  max={2600}
+                  step={50}
+                  value={settings.humanSelfElo ?? 1500}
+                  onChange={(e) => setSettings({ ...settings, humanSelfElo: parseInt(e.target.value, 10) || 1500 })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-ink font-semibold block mb-1">Opponent Rating (Lichess Elo)</label>
+                <input
+                  type="number"
+                  min={600}
+                  max={2600}
+                  step={50}
+                  value={settings.humanOppoElo ?? 1500}
+                  onChange={(e) => setSettings({ ...settings, humanOppoElo: parseInt(e.target.value, 10) || 1500 })}
+                  className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+              <span>{MAIA_RATING_SCALE_NOTE}</span>
+              <button
+                type="button"
+                onClick={handleUnloadMaia}
+                className="px-3 py-1.5 rounded-lg bg-surface-raised hover:bg-surface-hover border border-edge text-ink font-semibold cursor-pointer"
+              >
+                Unload Model ({maiaStatusMsg.slice(0, 28)})
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* 4. TRAINING & SOUND SECTION */}
+        {showSection('training') && (
+          <section
+            aria-labelledby="settings-training-heading"
+            className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-center gap-2.5 border-b border-edge pb-3">
+              <Volume2 className="h-5 w-5 text-accent" />
+              <div>
+                <h2 id="settings-training-heading" className="text-lg font-bold text-ink">
+                  Training &amp; Audio Feedback
+                </h2>
+                <p className="text-xs text-ink-secondary">
+                  Control audio feedback and jump directly to drills or opening spaced repetition.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-subtle border border-edge">
+              <div>
+                <span className="font-bold text-ink text-sm block">Synthesized Web Audio Effects</span>
+                <span className="text-xs text-ink-secondary">
+                  Play crisp audio feedback for piece moves, captures, checks, and puzzle answers.
+                </span>
               </div>
               <input
                 type="checkbox"
                 checked={settings.soundEnabled !== false}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    soundEnabled: e.target.checked,
-                  })
-                }
-                className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
+                onChange={(e) => updateAppearanceField('soundEnabled', e.target.checked)}
+                aria-label="Enable Web Audio Effects"
+                className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
               />
             </div>
 
-            {/* WDL Toggle */}
-            <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800 sm:col-span-2">
-              <div>
-                <span className="text-slate-200 font-semibold block">UCI_ShowWDL (Win / Draw / Loss Bar)</span>
-                <span className="text-[11px] text-slate-500">Extract authentic three-outcome WDL probabilities from Stockfish 19 NNUE search.</span>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.showWdl !== false}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    showWdl: e.target.checked,
-                  })
-                }
-                className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-emerald-500 cursor-pointer"
-              />
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                to="/drills"
+                className="px-3.5 py-2 rounded-xl bg-surface-subtle hover:bg-surface-hover border border-edge text-ink font-semibold inline-flex items-center gap-1.5"
+              >
+                <span>Open Personal Puzzle Drills</span>
+                <ExternalLink className="h-3.5 w-3.5 text-accent" />
+              </Link>
+              <Link
+                to="/openings"
+                className="px-3.5 py-2 rounded-xl bg-surface-subtle hover:bg-surface-hover border border-edge text-ink font-semibold inline-flex items-center gap-1.5"
+              >
+                <span>Open Opening Spaced Repetition</span>
+                <ExternalLink className="h-3.5 w-3.5 text-accent" />
+              </Link>
             </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            <button
-              type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-md transition-colors"
-            >
-              <Save className="h-4 w-4" />
-              <span>Save Settings</span>
-            </button>
-            {saveSuccess && (
-              <span className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-                <CheckCircle className="h-4 w-4" />
-                Settings saved!
-              </span>
-            )}
-          </div>
-        </div>
+          </section>
+        )}
       </form>
 
-      {/* Human Move Prediction (Maia-3 ONNX) & Engine Diagnostics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-4 text-xs">
-          <h2 className="text-base font-bold text-white border-b border-slate-800 pb-3 flex items-center gap-2">
-            <Brain className="h-5 w-5 text-purple-400" />
-            <span>Human Move Prediction (Maia-3 5M ONNX)</span>
-          </h2>
-
-          <div className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-slate-800">
+      {/* 5. DATA & STORAGE SECTION */}
+      {showSection('storage') && (
+        <section
+          aria-labelledby="settings-storage-heading"
+          className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex items-center gap-2.5 border-b border-edge pb-3">
+            <HardDrive className="h-5 w-5 text-accent" />
             <div>
-              <span className="text-slate-200 font-semibold block">Enable Most Human Move Forecast</span>
-              <span className="text-[11px] text-slate-500">Lazy-loads 22.6 MB ONNX model locally via onnxruntime-web.</span>
-            </div>
-            <input
-              type="checkbox"
-              checked={settings.humanPredictionEnabled !== false}
-              onChange={(e) => setSettings({ ...settings, humanPredictionEnabled: e.target.checked })}
-              className="h-4 w-4 rounded bg-slate-900 border-slate-700 text-purple-500 cursor-pointer"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1">Default Self Elo</label>
-              <input
-                type="number"
-                min={600}
-                max={2600}
-                step={50}
-                value={settings.humanSelfElo ?? 1500}
-                onChange={(e) =>
-                  setSettings({ ...settings, humanSelfElo: parseInt(e.target.value, 10) || 1500 })
-                }
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono"
-              />
-            </div>
-            <div>
-              <label className="text-slate-300 font-semibold block mb-1">Default Opponent Elo</label>
-              <input
-                type="number"
-                min={600}
-                max={2600}
-                step={50}
-                value={settings.humanOppoElo ?? 1500}
-                onChange={(e) =>
-                  setSettings({ ...settings, humanOppoElo: parseInt(e.target.value, 10) || 1500 })
-                }
-                className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100 font-mono"
-              />
+              <h2 id="settings-storage-heading" className="text-lg font-bold text-ink">
+                Data &amp; Local Storage
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                All data remains stored locally inside IndexedDB ({localStorageRepository.kind}). Export JSON backups
+                to transfer between devices.
+              </p>
             </div>
           </div>
 
-          <p className="text-[11px] text-slate-400">{MAIA_RATING_SCALE_NOTE}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-surface-subtle p-4 rounded-xl border border-edge">
+            <div>
+              <label className="text-ink font-semibold block mb-1.5">Default Retention Mode</label>
+              <select
+                value={settings.retentionMode || 'full'}
+                onChange={(e) => {
+                  const next = { ...settings, retentionMode: e.target.value as any };
+                  setSettings(next);
+                  void storageService.saveSettings({ retentionMode: next.retentionMode });
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-surface border border-edge text-ink"
+              >
+                <option value="full">Full Game (PGNs + Move Tree + Career Summaries)</option>
+                <option value="summary_only">Summary Only (Compact Career Stats Only)</option>
+                <option value="temporary">Temporary Session Only</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-ink font-semibold block mb-1.5">Fair Play Participant Guard (Live Chess)</label>
+              <input
+                type="text"
+                placeholder="Your Chess.com / Lichess username"
+                value={settings.fairPlayUsername || ''}
+                onChange={(e) => {
+                  const next = { ...settings, fairPlayUsername: e.target.value };
+                  setSettings(next);
+                  void storageService.saveSettings({ fairPlayUsername: e.target.value });
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-surface border border-edge text-ink"
+              />
+            </div>
+          </div>
 
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-[11px] text-slate-400 truncate">{maiaStatusMsg}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="bg-surface-subtle p-3 rounded-xl border border-edge">
+              <span className="text-ink-muted block mb-1">Stored Games</span>
+              <span className="text-xl font-bold font-mono text-ink">{gamesCount}</span>
+            </div>
+            <div className="bg-surface-subtle p-3 rounded-xl border border-edge">
+              <span className="text-ink-muted block mb-1">Detailed Analyses</span>
+              <span className="text-xl font-bold font-mono text-accent">{resultsCount}</span>
+            </div>
+            <div className="bg-surface-subtle p-3 rounded-xl border border-edge">
+              <span className="text-ink-muted block mb-1">Permanent Summaries</span>
+              <span className="text-xl font-bold font-mono text-ink">
+                {storageSummary?.gameSummariesCount ?? 0}
+              </span>
+            </div>
+            <div className="bg-surface-subtle p-3 rounded-xl border border-edge">
+              <span className="text-ink-muted block mb-1">Players / Snapshots</span>
+              <span className="text-xl font-bold font-mono text-ink">
+                {storageSummary?.playerIdentitiesCount ?? 0} / {storageSummary?.profileSnapshotsCount ?? 0}
+              </span>
+            </div>
+          </div>
+
+          {storageSummary?.estimatedUsageBytes !== undefined && (
+            <div className="text-xs font-mono text-ink-muted">
+              Browser Storage Used: {(storageSummary.estimatedUsageBytes / (1024 * 1024)).toFixed(2)} MB
+              {storageSummary.estimatedQuotaBytes
+                ? ` of ${(storageSummary.estimatedQuotaBytes / (1024 * 1024 * 1024)).toFixed(2)} GB quota`
+                : ''}
+            </div>
+          )}
+
+          {migrationMsg && (
+            <div className="text-xs text-ink bg-surface-selected border border-accent/40 rounded-xl px-3 py-2">
+              {migrationMsg}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <button
               type="button"
-              onClick={handleUnloadMaia}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold shrink-0 cursor-pointer"
+              onClick={handleMigrateSummaries}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-selected border border-accent/40 text-ink font-semibold cursor-pointer hover:bg-surface-hover"
             >
-              Unload Model
+              <span>Backfill Permanent Summaries</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-raised hover:bg-surface-hover border border-edge text-ink font-semibold cursor-pointer"
+            >
+              <Download className="h-4 w-4 text-accent" />
+              <span>Export Database JSON</span>
+            </button>
+
+            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-raised hover:bg-surface-hover border border-edge text-ink font-semibold">
+              <Upload className="h-4 w-4 text-accent" />
+              <span>Restore Backup JSON</span>
+              <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setConfirmClearOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-semibold cursor-pointer"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>Clear Local Storage</span>
             </button>
           </div>
-        </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-4 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Cpu className="h-5 w-5 text-emerald-400" />
-              <span>Engine Diagnostics</span>
-            </h2>
+          {confirmClearOpen && (
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-xs space-y-3">
+              <div className="flex items-center gap-2 text-rose-400 font-bold">
+                <AlertTriangle className="h-4 w-4" />
+                <span>Permanently clear all local games and analyses?</span>
+              </div>
+              <p className="text-ink-secondary">
+                Removes {gamesCount} game(s) and {resultsCount} analysis record(s) from IndexedDB. Export a backup
+                first if needed.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                >
+                  Yes, Clear Everything
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOpen(false)}
+                  className="px-3.5 py-1.5 rounded-lg bg-surface-raised border border-edge text-ink font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 6. ADVANCED & DIAGNOSTICS */}
+      {showSection('advanced') && (
+        <section
+          aria-labelledby="settings-advanced-heading"
+          className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge pb-3">
+            <div className="flex items-center gap-2">
+              <Sliders className="h-5 w-5 text-accent" />
+              <h2 id="settings-advanced-heading" className="text-lg font-bold text-ink">
+                Advanced Engine Diagnostics &amp; Methodology
+              </h2>
+            </div>
             <button
               type="button"
               onClick={handleProbeEngine}
-              className="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-semibold cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg font-bold cursor-pointer"
             >
               Probe Active Engine
             </button>
           </div>
 
-          <div className="bg-slate-950 rounded-xl border border-slate-800 p-3.5 space-y-2 font-mono text-[11px]">
+          <div className="bg-surface-subtle rounded-xl border border-edge p-3.5 space-y-2 font-mono text-xs">
             <div className="flex justify-between">
-              <span className="text-slate-400">Active Build:</span>
-              <span className="text-emerald-400 font-bold">{diagnostics.engineBuild}</span>
+              <span className="text-ink-secondary">Active Engine Build:</span>
+              <span className="text-accent font-bold">{diagnostics.engineBuild}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Runtime Variant ID:</span>
-              <span className="text-slate-200">{diagnostics.engineId || 'Pending init'}</span>
+              <span className="text-ink-secondary">Runtime Variant ID:</span>
+              <span className="text-ink">{diagnostics.engineId || 'Pending init'}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">NNUE Network:</span>
-              <span className="text-teal-300">{diagnostics.nnueNetwork}</span>
+              <span className="text-ink-secondary">NNUE Network:</span>
+              <span className="text-ink">{diagnostics.nnueNetwork}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">UCI_ShowWDL:</span>
-              <span className={diagnostics.supportsWdl ? 'text-emerald-400' : 'text-amber-300'}>
-                {diagnostics.supportsWdl ? 'Active' : 'Verify on init'}
-              </span>
+              <span className="text-ink-secondary">UCI_ShowWDL:</span>
+              <span className="text-ink">{diagnostics.supportsWdl ? 'Active' : 'Verify on init'}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">WASM / COOP+COEP:</span>
-              <span className="text-slate-200">
+              <span className="text-ink-secondary">WASM / Cross-Origin Isolation:</span>
+              <span className="text-ink">
                 {diagnostics.wasmSupported ? 'WASM OK' : 'ASM Fallback'} •{' '}
                 {diagnostics.crossOriginIsolated ? 'Isolated' : 'Single-thread host'}
               </span>
             </div>
-            {diagnostics.fallbackReason && (
-              <div className="text-amber-300 pt-1">{diagnostics.fallbackReason}</div>
-            )}
+            {diagnostics.fallbackReason && <div className="text-amber-400">{diagnostics.fallbackReason}</div>}
           </div>
-        </div>
-      </div>
 
-      {/* Storage and Backups */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md space-y-5">
-        <h2 className="text-base font-bold text-white border-b border-slate-800 pb-3 flex items-center gap-2">
-          <HardDrive className="h-5 w-5 text-emerald-400" />
-          <span>Local Storage &amp; Data Recovery</span>
-        </h2>
-
-        <p className="text-xs text-slate-400 leading-relaxed">
-          Repository Mode: <strong className="text-slate-200">{localStorageRepository.kind}</strong> •{' '}
-          Cross-Device Cloud Sync: <strong className="text-amber-300">Local Browser Only (Disabled — export JSON backups to transfer across devices)</strong>.
-        </p>
-
-        {/* Retention & Fair Play Defaults */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-slate-950/70 p-4 rounded-xl border border-slate-800">
-          <div>
-            <label className="text-slate-300 font-semibold block mb-1.5">Default Analysis Retention Mode</label>
-            <select
-              value={settings.retentionMode || 'full'}
-              onChange={(e) => {
-                const next = { ...settings, retentionMode: e.target.value as any };
-                setSettings(next);
-                storageService.saveSettings({ retentionMode: next.retentionMode });
-              }}
-              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
-            >
-              <option value="full">Full Game (Retain PGN + Move Tree + Career Summary)</option>
-              <option value="summary_only">Summary Only (Free Raw PGN Storage, Retain Career Stats)</option>
-              <option value="temporary">Temporary Session Analysis (Do Not Save Permanently)</option>
-            </select>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-ink-secondary">
+            <span>All chess piece sets include full open-source licensing and upstream attribution.</span>
+            <Link to="/about" className="text-accent font-semibold hover:underline">
+              View Accuracy Methodology &amp; Licenses →
+            </Link>
           </div>
-          <div>
-            <label className="text-slate-300 font-semibold block mb-1.5">
-              Fair Play Participant Guard (Live Center)
-            </label>
-            <input
-              type="text"
-              placeholder="Your Chess.com / Lichess username"
-              value={settings.fairPlayUsername || ''}
-              onChange={(e) => {
-                const next = { ...settings, fairPlayUsername: e.target.value };
-                setSettings(next);
-                storageService.saveSettings({ fairPlayUsername: e.target.value });
-              }}
-              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-200"
-            />
-            <span className="text-[10px] text-slate-500 mt-1 block">
-              Disables actionable live engine move hints if you are playing an ongoing game (*).
-            </span>
-          </div>
-        </div>
-
-        {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-medium">
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block mb-1">Stored Games</span>
-            <span className="text-xl font-bold font-mono text-white">{gamesCount}</span>
-          </div>
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block mb-1">Detailed Analyses</span>
-            <span className="text-xl font-bold font-mono text-emerald-400">{resultsCount}</span>
-          </div>
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block mb-1">Permanent Summaries</span>
-            <span className="text-xl font-bold font-mono text-teal-400">
-              {storageSummary?.gameSummariesCount ?? 0}
-              {storageSummary && storageSummary.summaryOnlyCount > 0 ? ` (${storageSummary.summaryOnlyCount} summary-only)` : ''}
-            </span>
-          </div>
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block mb-1">Players / Snapshots</span>
-            <span className="text-xl font-bold font-mono text-sky-400">
-              {storageSummary?.playerIdentitiesCount ?? 0} / {storageSummary?.profileSnapshotsCount ?? 0}
-            </span>
-          </div>
-        </div>
-
-        {storageSummary?.estimatedUsageBytes !== undefined && (
-          <div className="text-[11px] font-mono text-slate-400">
-            Browser Storage Used: {(storageSummary.estimatedUsageBytes / (1024 * 1024)).toFixed(2)} MB
-            {storageSummary.estimatedQuotaBytes
-              ? ` of ${(storageSummary.estimatedQuotaBytes / (1024 * 1024 * 1024)).toFixed(2)} GB quota`
-              : ''}
-          </div>
-        )}
-
-        {migrationMsg && (
-          <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">
-            {migrationMsg}
-          </div>
-        )}
-
-        {/* Actions */}
-        <div className="flex flex-wrap items-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleMigrateSummaries}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <span>Backfill Permanent Summaries</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportBackup}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
-          >
-            <Download className="h-4 w-4 text-emerald-400" />
-            <span>Export Database JSON</span>
-          </button>
-
-          <label className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors">
-            <Upload className="h-4 w-4 text-emerald-400" />
-            <span>Restore Backup JSON</span>
-            <input
-              type="file"
-              accept=".json"
-              onChange={handleImportBackup}
-              className="hidden"
-            />
-          </label>
-
-          <button
-            type="button"
-            onClick={() => setConfirmClearOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-semibold transition-colors"
-          >
-            <Trash2 className="h-4 w-4" />
-            <span>Clear Local Storage</span>
-          </button>
-        </div>
-
-        {/* Clear Confirmation Modal */}
-        {confirmClearOpen && (
-          <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-xs space-y-3">
-            <div className="flex items-center gap-2 text-rose-300 font-bold">
-              <AlertTriangle className="h-4 w-4" />
-              <span>Are you absolutely sure you want to clear all data?</span>
-            </div>
-            <p className="text-rose-200/80">
-              This will permanently delete all {gamesCount} games and {resultsCount} analysis records stored in IndexedDB.
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleClearAll}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
-              >
-                Yes, Clear Everything
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmClearOpen(false)}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 };

@@ -10,6 +10,7 @@ import {
   normalizeOpeningFenKey,
 } from '../chess/openings';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
+import { BoardThemeId } from '../utils/appearancePreferences';
 import { WdlBar } from '../components/WdlBar/WdlBar';
 import { storageService } from '../storage/indexedDb';
 import { engineClient } from '../engine/engineClient';
@@ -79,7 +80,7 @@ export const OpeningsPage: React.FC = () => {
   // Shared Library & Settings
   const [games, setGames] = useState<GameMetadata[]>([]);
   const [results, setResults] = useState<GameAnalysisResult[]>([]);
-  const [boardTheme, setBoardTheme] = useState<'green' | 'blue' | 'brown' | 'slate'>('green');
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
 
   // Persistent Main Board State (Tree / Path based)

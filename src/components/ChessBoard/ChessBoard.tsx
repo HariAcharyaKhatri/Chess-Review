@@ -3,6 +3,14 @@ import { ChessPiece } from './ChessPieces';
 import { PositionService, BoardSquare } from '../../chess/positionService';
 import { MoveClassification } from '../../types/chess';
 import { Square, Move } from 'chess.js';
+import {
+  AnimationSpeed,
+  BOARD_THEMES,
+  BoardThemeId,
+  loadAppearancePreferences,
+  PieceStyleId,
+  subscribeAppearanceChange,
+} from '../../utils/appearancePreferences';
 
 export type AnnotationColor = 'green' | 'red' | 'blue' | 'yellow';
 
@@ -38,7 +46,12 @@ export interface ChessBoardProps {
   annotationColor?: AnnotationColor;
   onToggleManualArrow?: (arrow: ManualArrow) => void;
   onToggleManualHighlight?: (highlight: ManualHighlight) => void;
-  theme?: 'green' | 'blue' | 'brown' | 'slate';
+  theme?: BoardThemeId;
+  pieceSet?: PieceStyleId;
+  showCoordinates?: boolean;
+  animationSpeed?: AnimationSpeed;
+  showLegalMoveMarkers?: boolean;
+  showLastMoveHighlight?: boolean;
   interactive?: boolean;
   wrongMove?: { from: string; to: string } | null;
   correctMove?: { from: string; to: string } | null;
@@ -70,12 +83,12 @@ const BADGE_STYLES: Record<
   excellent: { symbol: '✓', bg: 'bg-teal-500 text-slate-950 border-teal-200', label: 'Excellent' },
   good: { symbol: '✓', bg: 'bg-blue-500 text-white border-blue-200', label: 'Good' },
   book: { symbol: '📖', bg: 'bg-amber-600 text-white border-amber-200', label: 'Book' },
-  forced: { symbol: '→', bg: 'bg-slate-500 text-white border-slate-200', label: 'Forced' },
+  forced: { symbol: '→', bg: 'bg-stone-500 text-white border-stone-200', label: 'Forced' },
   inaccuracy: { symbol: '?!', bg: 'bg-yellow-400 text-slate-950 border-yellow-100', label: 'Inaccuracy' },
   mistake: { symbol: '?', bg: 'bg-orange-500 text-white border-orange-200', label: 'Mistake' },
   missed_win: { symbol: '✖', bg: 'bg-rose-500 text-white border-rose-200', label: 'Missed Win' },
   blunder: { symbol: '??', bg: 'bg-red-600 text-white border-red-200', label: 'Blunder' },
-  unevaluated: { symbol: '?', bg: 'bg-slate-600 text-slate-200 border-slate-400', label: 'Unevaluated' },
+  unevaluated: { symbol: '?', bg: 'bg-stone-600 text-stone-200 border-stone-400', label: 'Unevaluated' },
 };
 
 export const ChessBoard: React.FC<ChessBoardProps> = ({
@@ -99,13 +112,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   annotationColor = 'green',
   onToggleManualArrow,
   onToggleManualHighlight,
-  theme = 'green',
+  theme,
+  pieceSet,
+  showCoordinates,
+  animationSpeed,
+  showLegalMoveMarkers,
+  showLastMoveHighlight,
   interactive = false,
   wrongMove = null,
   correctMove = null,
   onMove,
   className = '',
 }) => {
+  const [globalAppearance, setGlobalAppearance] = useState(() => loadAppearancePreferences());
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [legalMoves, setLegalMoves] = useState<Move[]>([]);
   const [dragSourceSquare, setDragSourceSquare] = useState<Square | null>(null);
@@ -124,6 +143,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const animTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    return subscribeAppearanceChange(setGlobalAppearance);
+  }, []);
+
+  const effectiveTheme: BoardThemeId = theme || globalAppearance.boardTheme || 'green';
+  const effectivePieceSet: PieceStyleId = pieceSet || globalAppearance.pieceStyle || 'chessnut';
+  const effectiveCoords = showCoordinates ?? globalAppearance.showCoordinates;
+  const effectiveAnimSpeed = animationSpeed ?? globalAppearance.animationSpeed;
+  const effectiveLegalMarkers = showLegalMoveMarkers ?? globalAppearance.showLegalMoveMarkers;
+  const effectiveLastMove = showLastMoveHighlight ?? globalAppearance.showLastMoveHighlight;
+  const animDurationMs = effectiveAnimSpeed === 'none' ? 0 : effectiveAnimSpeed === 'fast' ? 120 : 200;
+
+  useEffect(() => {
     setSelectedSquare(null);
     setLegalMoves([]);
     setDragSourceSquare(null);
@@ -134,7 +165,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
     const prevFen = prevFenRef.current;
     prevFenRef.current = fen;
-    if (prevFen === fen) return;
+    if (prevFen === fen || animDurationMs === 0) return;
 
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -161,7 +192,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       }
 
       if (vacated.length > 0 && appeared.length > 0 && vacated.length <= 2 && appeared.length <= 2) {
-        // Prefer king during castling, otherwise matching piece/color
         const dest = appeared.find((a) => vacated.some((v) => v.color === a.color && v.piece === a.piece)) || appeared[0];
         const src = vacated.find((v) => v.color === dest.color && v.piece === dest.piece) || vacated[0];
         if (src && dest && src.square !== dest.square && dest.piece && dest.color) {
@@ -179,14 +209,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           animTimeoutRef.current = setTimeout(() => {
             setGlidingPiece(null);
             animTimeoutRef.current = null;
-          }, 210);
+          }, animDurationMs + 10);
           return () => cancelAnimationFrame(raf);
         }
       }
     } catch {
       // Ignore invalid FEN diff
     }
-  }, [fen]);
+  }, [fen, animDurationMs]);
 
   useEffect(() => {
     return () => {
@@ -202,13 +232,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const turn = fen.split(' ')[1] as 'w' | 'b';
   const kingSquare = isCheck ? PositionService.getKingSquare(fen, turn) : null;
 
-  // Board colors based on theme
-  const themeColors = {
-    green: { light: 'bg-[#ebecd0]', dark: 'bg-[#739552]', textLight: 'text-[#739552]', textDark: 'text-[#ebecd0]' },
-    blue: { light: 'bg-[#eae9d2]', dark: 'bg-[#4b7399]', textLight: 'text-[#4b7399]', textDark: 'text-[#eae9d2]' },
-    brown: { light: 'bg-[#f0d9b5]', dark: 'bg-[#b58863]', textLight: 'text-[#b58863]', textDark: 'text-[#f0d9b5]' },
-    slate: { light: 'bg-[#cbd5e1]', dark: 'bg-[#475569]', textLight: 'text-[#475569]', textDark: 'text-[#cbd5e1]' },
-  }[theme] || { light: 'bg-[#ebecd0]', dark: 'bg-[#739552]', textLight: 'text-[#739552]', textDark: 'text-[#ebecd0]' };
+  const themeColors = BOARD_THEMES[effectiveTheme] || BOARD_THEMES.green;
 
   const attemptMove = (from: Square, to: Square, candidateMoves: Move[]) => {
     const matching = candidateMoves.filter((m) => m.to === to);
@@ -231,7 +255,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const handleSquareClick = (squareData: BoardSquare) => {
     const sq = squareData.square;
 
-    // Dedicated mobile/touch annotation mode
     if (annotationMode) {
       if (!annotateSource) {
         setAnnotateSource(sq);
@@ -247,14 +270,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
     if (!interactive) return;
 
-    // If already clicked a piece and clicking a legal destination
     if (selectedSquare) {
       if (attemptMove(selectedSquare, sq, legalMoves)) {
         return;
       }
     }
 
-    // Select piece if it matches the side to move
     if (squareData.color === turn) {
       setSelectedSquare(sq);
       const moves = PositionService.getLegalMovesForSquare(fen, sq);
@@ -318,51 +339,49 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     }
   };
 
-  // Helper for arrow coordinates (percentage based 0-100%)
   const getSquareCenter = (square: string) => {
     if (square.length < 2) return { x: 50, y: 50 };
-    const file = square.charCodeAt(0) - 97; // 0-7 ('a'-'h')
-    const rank = parseInt(square[1], 10) - 1; // 0-7 (1-8)
-
+    const file = square.charCodeAt(0) - 97;
+    const rank = parseInt(square[1], 10) - 1;
     const col = isWhiteOrientation ? file : 7 - file;
     const row = isWhiteOrientation ? 7 - rank : rank;
-
     return {
       x: (col + 0.5) * 12.5,
       y: (row + 0.5) * 12.5,
     };
   };
 
-  const bestArrowCoords = bestMove && bestMove.length >= 4 ? {
-    from: getSquareCenter(bestMove.substring(0, 2)),
-    to: getSquareCenter(bestMove.substring(2, 4)),
-  } : null;
+  const bestArrowCoords =
+    bestMove && bestMove.length >= 4
+      ? { from: getSquareCenter(bestMove.substring(0, 2)), to: getSquareCenter(bestMove.substring(2, 4)) }
+      : null;
 
-  const errorMoveUci = typeof playedErrorMove === 'string'
-    ? playedErrorMove
-    : playedErrorMove
-    ? `${playedErrorMove.from}${playedErrorMove.to}`
-    : null;
+  const errorMoveUci =
+    typeof playedErrorMove === 'string'
+      ? playedErrorMove
+      : playedErrorMove
+      ? `${playedErrorMove.from}${playedErrorMove.to}`
+      : null;
 
-  const errorArrowCoords = errorMoveUci && errorMoveUci.length >= 4 && errorMoveUci !== bestMove ? {
-    from: getSquareCenter(errorMoveUci.substring(0, 2)),
-    to: getSquareCenter(errorMoveUci.substring(2, 4)),
-  } : null;
+  const errorArrowCoords =
+    errorMoveUci && errorMoveUci.length >= 4 && errorMoveUci !== bestMove
+      ? { from: getSquareCenter(errorMoveUci.substring(0, 2)), to: getSquareCenter(errorMoveUci.substring(2, 4)) }
+      : null;
 
-  const theoryArrowCoords = theoryMove && theoryMove.length >= 4 ? {
-    from: getSquareCenter(theoryMove.substring(0, 2)),
-    to: getSquareCenter(theoryMove.substring(2, 4)),
-  } : null;
+  const theoryArrowCoords =
+    theoryMove && theoryMove.length >= 4
+      ? { from: getSquareCenter(theoryMove.substring(0, 2)), to: getSquareCenter(theoryMove.substring(2, 4)) }
+      : null;
 
-  const threatArrowCoords = threatMove && threatMove.length >= 4 ? {
-    from: getSquareCenter(threatMove.substring(0, 2)),
-    to: getSquareCenter(threatMove.substring(2, 4)),
-  } : null;
+  const threatArrowCoords =
+    threatMove && threatMove.length >= 4
+      ? { from: getSquareCenter(threatMove.substring(0, 2)), to: getSquareCenter(threatMove.substring(2, 4)) }
+      : null;
 
-  const humanArrowCoords = humanMove && humanMove.length >= 4 ? {
-    from: getSquareCenter(humanMove.substring(0, 2)),
-    to: getSquareCenter(humanMove.substring(2, 4)),
-  } : null;
+  const humanArrowCoords =
+    humanMove && humanMove.length >= 4
+      ? { from: getSquareCenter(humanMove.substring(0, 2)), to: getSquareCenter(humanMove.substring(2, 4)) }
+      : null;
 
   const hasAnyArrows =
     (showBestMoveArrow && bestArrowCoords) ||
@@ -375,7 +394,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className={`relative aspect-square w-full h-full rounded-xl overflow-hidden shadow-2xl border-2 sm:border-4 border-slate-800 select-none ${className}`}
+      data-board-theme={effectiveTheme}
+      data-piece-set={effectivePieceSet}
+      className={`relative aspect-square w-full h-full rounded-xl overflow-hidden border border-edge-strong shadow-md select-none ${className}`}
     >
       {/* 8x8 Grid */}
       <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
@@ -384,11 +405,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             if (!sqData) return null;
             const isLight = (r + c) % 2 === 0;
             const isSelected = selectedSquare === sqData.square || annotateSource === sqData.square;
-            const isLastMove = lastMove && (lastMove.from === sqData.square || lastMove.to === sqData.square);
+            const isLastMove =
+              effectiveLastMove && lastMove && (lastMove.from === sqData.square || lastMove.to === sqData.square);
             const isWrongMove = wrongMove && (wrongMove.from === sqData.square || wrongMove.to === sqData.square);
             const isCorrectMove = correctMove && (correctMove.from === sqData.square || correctMove.to === sqData.square);
             const isCheckedKing = kingSquare === sqData.square;
-            const isLegalDestination = legalMoves.some((m) => m.to === sqData.square);
+            const isLegalDestination = effectiveLegalMarkers && legalMoves.some((m) => m.to === sqData.square);
             const isLegalCapture = isLegalDestination && sqData.piece !== null;
             const manualHighlight = manualHighlights.find((h) => h.square === sqData.square);
             const squareBadge =
@@ -428,62 +450,69 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 onDrop={(e) => handleDrop(e, sqData.square)}
                 className={`relative flex items-center justify-center touch-manipulation ${
                   interactive || annotationMode ? 'cursor-pointer' : ''
-                } transition-colors ${
-                  isLight ? themeColors.light : themeColors.dark
-                } ${
-                  isLastMove ? 'bg-amber-300/40' : ''
-                } ${
-                  isCorrectMove ? '!bg-emerald-500/55 ring-2 ring-inset ring-emerald-300' : ''
-                } ${
-                  isWrongMove ? '!bg-rose-500/60 ring-2 ring-inset ring-rose-300' : ''
-                } ${
-                  isSelected ? '!bg-amber-400/60' : ''
-                } ${
-                  isCheckedKing ? '!bg-rose-500/80 shadow-inner' : ''
-                }`}
+                } transition-colors ${isLight ? themeColors.lightBgClass : themeColors.darkBgClass}`}
               >
-                {/* Manual Square Highlight Overlay */}
+                {/* Last Move & State Highlights (composited overlay so square base color never shifts weirdly) */}
+                {isLastMove && !isSelected && (
+                  <div className="absolute inset-0 bg-amber-300/45 pointer-events-none" />
+                )}
+                {isSelected && <div className="absolute inset-0 bg-amber-400/60 pointer-events-none" />}
+                {isCorrectMove && (
+                  <div className="absolute inset-0 bg-emerald-500/45 ring-2 ring-inset ring-emerald-300 pointer-events-none" />
+                )}
+                {isWrongMove && (
+                  <div className="absolute inset-0 bg-rose-500/55 ring-2 ring-inset ring-rose-300 pointer-events-none" />
+                )}
+                {isCheckedKing && (
+                  <div
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      background: 'radial-gradient(circle, rgba(239,68,68,0.85) 0%, rgba(220,38,38,0.35) 68%, transparent 100%)',
+                    }}
+                  />
+                )}
                 {manualHighlight && (
                   <div className={`absolute inset-0 pointer-events-none z-0 ${MANUAL_BG[manualHighlight.color]}`} />
                 )}
+
                 {/* Coordinates */}
-                {c === 0 && (
+                {effectiveCoords && c === 0 && (
                   <span
-                    className={`absolute top-0.5 left-1 text-[10px] sm:text-xs font-semibold ${
-                      isLight ? themeColors.textLight : themeColors.textDark
+                    className={`absolute top-0.5 left-1 text-[10px] sm:text-[11px] font-bold leading-none pointer-events-none ${
+                      isLight ? themeColors.coordOnLightClass : themeColors.coordOnDarkClass
                     }`}
                   >
                     {sqData.rank}
                   </span>
                 )}
-                {r === 7 && (
+                {effectiveCoords && r === 7 && (
                   <span
-                    className={`absolute bottom-0.5 right-1 text-[10px] sm:text-xs font-semibold ${
-                      isLight ? themeColors.textLight : themeColors.textDark
+                    className={`absolute bottom-0.5 right-1 text-[10px] sm:text-[11px] font-bold leading-none pointer-events-none ${
+                      isLight ? themeColors.coordOnLightClass : themeColors.coordOnDarkClass
                     }`}
                   >
                     {sqData.file}
                   </span>
                 )}
 
-                {/* Chess.com Style Classification Badge on Destination Square */}
+                {/* Classification Badge */}
                 {squareBadge && (
                   <span
                     title={squareBadge.label}
-                    className={`absolute top-0.5 right-0.5 z-30 w-4 h-4 sm:w-5 sm:h-5 rounded-full border shadow-md flex items-center justify-center text-[9px] sm:text-[10px] font-black leading-none pointer-events-none ${squareBadge.bg}`}
+                    className={`absolute top-0.5 right-0.5 z-30 w-4 h-4 sm:w-5 sm:h-5 rounded-full border shadow flex items-center justify-center text-[9px] sm:text-[10px] font-black leading-none pointer-events-none ${squareBadge.bg}`}
                   >
                     {squareBadge.symbol}
                   </span>
                 )}
 
-                {/* Legal move destination dot */}
+                {/* Legal move dot */}
                 {isLegalDestination && !isLegalCapture && (
-                  <div className="absolute w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-slate-900/30 z-10 pointer-events-none" />
+                  <div className="absolute w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-black/20 z-10 pointer-events-none" />
                 )}
 
                 {/* Legal capture ring */}
                 {isLegalCapture && (
-                  <div className="absolute inset-1 rounded-full border-4 border-slate-900/30 z-10 pointer-events-none" />
+                  <div className="absolute inset-1 rounded-full border-4 border-black/20 z-10 pointer-events-none" />
                 )}
 
                 {/* Chess Piece */}
@@ -491,11 +520,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <div
                     draggable={interactive && sqData.color === turn}
                     onDragStart={(e) => handleDragStart(e, sqData)}
-                    className={`w-[85%] h-[85%] flex items-center justify-center drop-shadow-md z-0 ${
+                    className={`w-[86%] h-[86%] flex items-center justify-center z-0 ${
                       interactive && sqData.color === turn ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'
                     }`}
                   >
-                    <ChessPiece color={sqData.color} type={sqData.piece} />
+                    <ChessPiece color={sqData.color} type={sqData.piece} pieceSet={effectivePieceSet} />
                   </div>
                 )}
               </div>
@@ -523,12 +552,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               height: '12.5%',
               left: currentPos.left,
               top: currentPos.top,
-              transition: 'left 200ms cubic-bezier(0.22, 1, 0.36, 1), top 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              transition: `left ${animDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), top ${animDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
             }}
             className="absolute z-20 pointer-events-none flex items-center justify-center p-[6%]"
           >
-            <div className="w-[85%] h-[85%] flex items-center justify-center drop-shadow-lg">
-              <ChessPiece color={glidingPiece.color} type={glidingPiece.type} />
+            <div className="w-[86%] h-[86%] flex items-center justify-center">
+              <ChessPiece color={glidingPiece.color} type={glidingPiece.type} pieceSet={effectivePieceSet} />
             </div>
           </div>
         );
@@ -537,14 +566,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       {/* Promotion Selection Overlay */}
       {pendingPromotion && (
         <div
-          className="absolute inset-0 bg-slate-950/75 backdrop-blur-[2px] z-40 flex items-center justify-center p-4"
+          className="absolute inset-0 z-40 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'var(--overlay-background)' }}
           onClick={() => setPendingPromotion(null)}
         >
           <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl p-3 shadow-2xl space-y-2 text-center"
+            className="bg-surface border border-edge-strong rounded-2xl p-3 shadow-2xl space-y-2 text-center"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">
+            <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary block">
               Promote Pawn
             </span>
             <div className="flex items-center gap-2">
@@ -556,10 +586,10 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     onMove?.(pendingPromotion.from, pendingPromotion.to, promo);
                     setPendingPromotion(null);
                   }}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-800 hover:bg-emerald-600/30 border border-slate-700 hover:border-emerald-400 flex items-center justify-center p-1.5 transition-all cursor-pointer"
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-surface-raised hover:bg-surface-selected border border-edge hover:border-accent flex items-center justify-center p-1.5 transition-all cursor-pointer"
                   title={`Promote to ${promo.toUpperCase()}`}
                 >
-                  <ChessPiece color={pendingPromotion.color} type={promo} />
+                  <ChessPiece color={pendingPromotion.color} type={promo} pieceSet={effectivePieceSet} />
                 </button>
               ))}
             </div>
@@ -567,12 +597,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </div>
       )}
 
-      {/* SVG Arrow Overlay (Automatic + Manual Annotations) */}
+      {/* SVG Arrow Overlay */}
       {hasAnyArrows && (
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-20">
           <defs>
             <marker id="bestMoveArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#81B64C" />
             </marker>
             <marker id="errorMoveArrowHead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
@@ -593,7 +623,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             ))}
           </defs>
 
-          {/* Played Error Move Arrow (Red/Rose, Dashed) */}
           {showPlayedErrorArrow && errorArrowCoords && (
             <line
               x1={`${errorArrowCoords.from.x}%`}
@@ -602,14 +631,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               y2={`${errorArrowCoords.to.y}%`}
               stroke="#f43f5e"
               strokeWidth="4.5"
-              strokeOpacity="0.8"
+              strokeOpacity="0.82"
               strokeDasharray="6 4"
               strokeLinecap="round"
               markerEnd="url(#errorMoveArrowHead)"
             />
           )}
 
-          {/* Opponent Threat Arrow (Amber) */}
           {showThreatArrow && threatArrowCoords && (
             <line
               x1={`${threatArrowCoords.from.x}%`}
@@ -618,14 +646,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               y2={`${threatArrowCoords.to.y}%`}
               stroke="#f59e0b"
               strokeWidth="4"
-              strokeOpacity="0.8"
+              strokeOpacity="0.82"
               strokeDasharray="4 4"
               strokeLinecap="round"
               markerEnd="url(#threatArrowHead)"
             />
           )}
 
-          {/* Opening Recommendation Arrow (Cyan) */}
           {showTheoryArrow && theoryArrowCoords && (
             <line
               x1={`${theoryArrowCoords.from.x}%`}
@@ -640,22 +667,20 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             />
           )}
 
-          {/* Engine Best Move Arrow (Emerald Green, Solid) */}
           {showBestMoveArrow && bestArrowCoords && (
             <line
               x1={`${bestArrowCoords.from.x}%`}
               y1={`${bestArrowCoords.from.y}%`}
               x2={`${bestArrowCoords.to.x}%`}
               y2={`${bestArrowCoords.to.y}%`}
-              stroke="#10b981"
+              stroke="#81B64C"
               strokeWidth="5"
-              strokeOpacity="0.9"
+              strokeOpacity="0.92"
               strokeLinecap="round"
               markerEnd="url(#bestMoveArrowHead)"
             />
           )}
 
-          {/* Maia-3 Most Human Move Arrow (Violet, Distinct Dash/Width) */}
           {showHumanMoveArrow && humanArrowCoords && (
             <line
               x1={`${humanArrowCoords.from.x}%`}
@@ -671,7 +696,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             />
           )}
 
-          {/* Manual User-Drawn Arrows */}
           {manualArrows.map((arr, idx) => {
             const from = getSquareCenter(arr.from);
             const to = getSquareCenter(arr.to);

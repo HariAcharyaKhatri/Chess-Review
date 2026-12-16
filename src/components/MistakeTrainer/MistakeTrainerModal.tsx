@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Target, X, CheckCircle2, AlertTriangle, ArrowRight, RotateCcw, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { PracticePosition } from '../../services/improvementService';
 import { ChessBoard } from '../ChessBoard/ChessBoard';
+import { BoardThemeId } from '../../utils/appearancePreferences';
 import { Square } from 'chess.js';
 import { PositionService } from '../../chess/positionService';
 
@@ -9,7 +10,7 @@ interface MistakeTrainerModalProps {
   isOpen: boolean;
   onClose: () => void;
   positions: PracticePosition[];
-  theme?: 'green' | 'blue' | 'brown' | 'slate';
+  theme?: BoardThemeId;
 }
 
 export const MistakeTrainerModal: React.FC<MistakeTrainerModalProps> = ({
