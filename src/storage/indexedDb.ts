@@ -97,6 +97,39 @@ interface ChessAppDB extends DBSchema {
 const DB_NAME = 'chess_player_analytics_db';
 const DB_VERSION = 3;
 
+export type StorageChangeType =
+  | 'games_updated'
+  | 'game_deleted'
+  | 'analysis_saved'
+  | 'identity_updated'
+  | 'snapshot_saved'
+  | 'backup_restored'
+  | 'settings_updated'
+  | 'batch_completed'
+  | 'data_cleared';
+
+export interface StorageChangeEvent {
+  type: StorageChangeType;
+  gameId?: string;
+  playerId?: string;
+  timestamp: number;
+}
+
+export type StorageChangeListener = (event: StorageChangeEvent) => void;
+
+function buildFallbackPlayerId(
+  platform: GameMetadata['platform'] | 'fide' | 'local',
+  username: string,
+  platformAccountId?: string,
+  fideId?: string
+): string {
+  if (fideId && platform === 'fide') return `fide:${fideId.trim()}`;
+  if (platformAccountId && (platform === 'chesscom' || platform === 'lichess')) {
+    return `${platform}:id_${platformAccountId.trim().toLowerCase()}`;
+  }
+  return `${platform}:${username.trim().toLowerCase().replace(/\s+/g, '_')}`;
+}
+
 export function isLegacyOrOutdatedAnalysis(result: GameAnalysisResult | undefined): boolean {
   if (!result) return false;
   if (result.engineId === 'stockfish-10') return true;
@@ -109,6 +142,30 @@ export function isLegacyOrOutdatedAnalysis(result: GameAnalysisResult | undefine
 
 class StorageService {
   private dbPromise: Promise<IDBPDatabase<ChessAppDB>> | null = null;
+  private changeListeners = new Set<StorageChangeListener>();
+
+  subscribe(listener: StorageChangeListener): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  emitChange(type: StorageChangeType, details?: { gameId?: string; playerId?: string }): void {
+    const evt: StorageChangeEvent = {
+      type,
+      gameId: details?.gameId,
+      playerId: details?.playerId,
+      timestamp: Date.now(),
+    };
+    this.changeListeners.forEach((listener) => {
+      try {
+        listener(evt);
+      } catch {
+        // Ignore subscriber errors during notification
+      }
+    });
+  }
 
   private async getDB(): Promise<IDBPDatabase<ChessAppDB>> {
     if (!this.dbPromise) {
@@ -194,6 +251,7 @@ class StorageService {
   async saveGame(game: GameMetadata): Promise<void> {
     const db = await this.getDB();
     await db.put('games', game);
+    this.emitChange('games_updated', { gameId: game.id });
   }
 
   async saveGames(games: GameMetadata[]): Promise<void> {
@@ -201,6 +259,7 @@ class StorageService {
     const tx = db.transaction('games', 'readwrite');
     await Promise.all(games.map((g) => tx.store.put(g)));
     await tx.done;
+    if (games.length > 0) this.emitChange('games_updated');
   }
 
   /**
@@ -234,6 +293,7 @@ class StorageService {
       }
     }
     await tx.done;
+    if (savedCount > 0) this.emitChange('games_updated');
     return { savedCount, skippedDuplicates, savedGames };
   }
 
@@ -254,6 +314,7 @@ class StorageService {
     await tx.objectStore('analysisResults').delete(id);
     await tx.objectStore('gameSummaries').delete(id);
     await tx.done;
+    this.emitChange('game_deleted', { gameId: id });
   }
 
   /**
@@ -286,6 +347,7 @@ class StorageService {
     await tx.objectStore('games').delete(gameId);
     await tx.objectStore('analysisResults').delete(gameId);
     await tx.done;
+    this.emitChange('game_deleted', { gameId });
     return summary || null;
   }
 
@@ -303,24 +365,82 @@ class StorageService {
 
     const db = await this.getDB();
     const game = options?.gameOverride || (await db.get('games', result.gameId));
+    const existingIdentities = game ? await db.getAll('playerIdentities') : [];
+
+    const ensureIdentityForSide = async (
+      identitiesStore: any,
+      name: string,
+      platform: GameMetadata['platform'],
+      accountId?: string,
+      fideId?: string,
+      title?: string
+    ): Promise<string | undefined> => {
+      const clean = (name || '').trim();
+      if (!clean || clean === '?' || clean === 'White' || clean === 'Black') return undefined;
+      const effectivePlatform: GameMetadata['platform'] | 'fide' | 'local' = fideId ? 'fide' : platform;
+      const lower = clean.toLowerCase();
+      let found = existingIdentities.find(
+        (p) =>
+          p.platform === effectivePlatform &&
+          ((accountId && p.platformAccountId?.toLowerCase() === accountId.toLowerCase()) ||
+            (fideId && p.fideId === fideId) ||
+            p.username.toLowerCase() === lower ||
+            p.usernameHistory.some((h) => h.toLowerCase() === lower))
+      );
+      if (!found) {
+        const playerId = buildFallbackPlayerId(effectivePlatform, clean, accountId, fideId);
+        found = {
+          playerId,
+          canonicalKey: `${effectivePlatform}:${lower}`,
+          platform: effectivePlatform,
+          platformAccountId: accountId,
+          username: clean,
+          usernameHistory: [],
+          title,
+          fideId,
+          firstRecordedAt: new Date().toISOString(),
+          followed: false,
+          bookmarked: false,
+          linkedPlayerIds: [],
+          importedGameCount: 1,
+          analysedGameCount: 1,
+          currentRatings: {},
+        };
+        existingIdentities.push(found);
+        await identitiesStore.put(found);
+      }
+      return found.playerId;
+    };
 
     if (mode === 'summary_only') {
       if (game) {
         const summary = PlayerSummaryService.buildSummary(game, result, 'summary_only', false, false);
-        const tx = db.transaction(['games', 'analysisResults', 'gameSummaries'], 'readwrite');
+        const tx = db.transaction(['games', 'analysisResults', 'gameSummaries', 'playerIdentities'], 'readwrite');
+        const idStore = tx.objectStore('playerIdentities');
+        summary.whitePlayerId = await ensureIdentityForSide(idStore, game.white, game.platform, game.whiteUuid, game.whiteFideId, game.whiteTitle);
+        summary.blackPlayerId = await ensureIdentityForSide(idStore, game.black, game.platform, game.blackUuid, game.blackFideId, game.blackTitle);
         await tx.objectStore('gameSummaries').put(summary);
         await tx.objectStore('games').delete(result.gameId);
         await tx.objectStore('analysisResults').delete(result.gameId);
         await tx.done;
+        this.emitChange('analysis_saved', { gameId: result.gameId });
       }
       return;
     }
 
-    await db.put('analysisResults', result);
     if (game) {
       const summary = PlayerSummaryService.buildSummary(game, result, 'full', true, true);
-      await db.put('gameSummaries', summary);
+      const tx = db.transaction(['analysisResults', 'gameSummaries', 'playerIdentities'], 'readwrite');
+      const idStore = tx.objectStore('playerIdentities');
+      summary.whitePlayerId = await ensureIdentityForSide(idStore, game.white, game.platform, game.whiteUuid, game.whiteFideId, game.whiteTitle);
+      summary.blackPlayerId = await ensureIdentityForSide(idStore, game.black, game.platform, game.blackUuid, game.blackFideId, game.blackTitle);
+      await tx.objectStore('analysisResults').put(result);
+      await tx.objectStore('gameSummaries').put(summary);
+      await tx.done;
+    } else {
+      await db.put('analysisResults', result);
     }
+    this.emitChange('analysis_saved', { gameId: result.gameId });
   }
 
   async saveAnalysisResultWithHistory(
@@ -597,6 +717,7 @@ class StorageService {
     const db = await this.getDB();
     const current = await this.getSettings();
     await db.put('settings', { ...current, ...settings }, 'engine_settings');
+    this.emitChange('settings_updated');
   }
 
   // --- Permanent Player Intelligence, Summaries & Live CRUD (DB v3) ---
@@ -604,6 +725,7 @@ class StorageService {
   async savePlayerIdentity(player: PlayerIdentity): Promise<void> {
     const db = await this.getDB();
     await db.put('playerIdentities', player);
+    this.emitChange('identity_updated', { playerId: player.playerId });
   }
 
   async getPlayerIdentity(playerId: string): Promise<PlayerIdentity | undefined> {
@@ -624,6 +746,7 @@ class StorageService {
   async saveRatingSnapshot(snapshot: PlayerRatingSnapshot): Promise<void> {
     const db = await this.getDB();
     await db.put('ratingSnapshots', snapshot);
+    this.emitChange('snapshot_saved', { playerId: snapshot.playerId });
   }
 
   async getRatingSnapshotsByPlayer(playerId: string): Promise<PlayerRatingSnapshot[]> {
@@ -659,6 +782,7 @@ class StorageService {
   async saveProfileSnapshot(snapshot: ProfileSnapshot): Promise<void> {
     const db = await this.getDB();
     await db.put('profileSnapshots', snapshot);
+    this.emitChange('snapshot_saved', { playerId: snapshot.playerId });
   }
 
   async getProfileSnapshotsByPlayer(playerId: string): Promise<ProfileSnapshot[]> {
@@ -990,6 +1114,7 @@ class StorageService {
       }
     }
 
+    this.emitChange('backup_restored');
     return {
       gamesImported: incomingGames.length,
       resultsImported,
@@ -1014,6 +1139,7 @@ class StorageService {
       await tx.objectStore('games').clear();
       await tx.objectStore('analysisResults').clear();
       await tx.done;
+      this.emitChange('games_updated');
       return;
     }
 
@@ -1022,6 +1148,7 @@ class StorageService {
     await tx.objectStore('analysisResults').clear();
     await tx.objectStore('gameSummaries').clear();
     await tx.done;
+    this.emitChange('data_cleared');
   }
 
   async clearAllData(): Promise<void> {
@@ -1054,6 +1181,7 @@ class StorageService {
     await tx.objectStore('syncCheckpoints').clear();
     await tx.objectStore('liveBroadcasts').clear();
     await tx.done;
+    this.emitChange('data_cleared');
   }
 }
 

@@ -27,6 +27,13 @@ export interface LiveRouteOptions {
   tab?: 'games' | 'tournaments' | 'upcoming' | 'completed' | 'followed' | 'saved' | 'import';
 }
 
+export interface PlayerRouteOptions {
+  playerId?: string;
+  username?: string;
+  tab?: 'overview' | 'career' | 'progression' | 'openings' | 'skills';
+  sessionId?: string;
+}
+
 export function buildAnalysisRoute(options?: AnalysisRouteOptions): string {
   const params = new URLSearchParams();
   if (options?.gameIds && options.gameIds.length > 0) {
@@ -77,6 +84,20 @@ export function buildDrillsRoute(options?: DrillsRouteOptions): string {
 
 export function buildReportRoute(gameId: string): string {
   return `/report/${encodeURIComponent(gameId)}`;
+}
+
+export function buildSessionRoute(sessionId: string): string {
+  return `/analysis/session/${encodeURIComponent(sessionId)}`;
+}
+
+export function buildPlayerRoute(options?: PlayerRouteOptions): string {
+  const params = new URLSearchParams();
+  if (options?.playerId) params.set('playerId', options.playerId);
+  if (options?.username) params.set('username', options.username);
+  if (options?.tab) params.set('tab', options.tab);
+  if (options?.sessionId) params.set('sessionId', options.sessionId);
+  const qs = params.toString();
+  return qs ? `/player?${qs}` : '/player';
 }
 
 export function buildLiveRoute(options?: LiveRouteOptions): string {

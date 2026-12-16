@@ -8,6 +8,7 @@ import {
 import { ReviewPipeline } from './reviewPipeline';
 import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { engineClient } from '../engine/engineClient';
+import { PlayerIdentityService } from '../services/playerIdentityService';
 
 export type SessionListener = (session: AnalysisSession) => void;
 
@@ -65,9 +66,24 @@ export class SessionManager {
   ): Promise<AnalysisSession> {
     const id = `session_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const platform = games[0]?.platform || 'chesscom';
-    const inferredPlayer =
-      player ||
-      (games.length > 0 ? (games[0].white !== 'Unknown' ? games[0].white : undefined) : undefined);
+
+    // Only infer a single session owner automatically when EXACTLY ONE unique named player appears in EVERY game.
+    // Never blindly assume games[0].white owns a mixed batch or 2-player tournament match (e.g. World Championship).
+    let inferredPlayer: string | undefined = player?.trim() || undefined;
+    if (!inferredPlayer && games.length > 0) {
+      const firstSides = [games[0].white, games[0].black]
+        .map((n) => (n || '').trim())
+        .filter((n) => n && n !== 'Unknown' && n !== '?');
+      const commonEveryGame = firstSides.filter((candidate) => {
+        const lower = candidate.toLowerCase();
+        return games.every(
+          (g) => g.white.trim().toLowerCase() === lower || g.black.trim().toLowerCase() === lower
+        );
+      });
+      if (commonEveryGame.length === 1) {
+        inferredPlayer = commonEveryGame[0];
+      }
+    }
 
     const session: AnalysisSession = {
       id,
@@ -241,6 +257,43 @@ export class SessionManager {
         session.updatedAt = new Date().toISOString();
         await storageService.saveSession(session);
         this.notify(sessionId);
+        storageService.emitChange?.('batch_completed');
+
+        // Persist immutable profile checkpoints for top participants in completed batches
+        try {
+          const participantCounts = new Map<string, number>();
+          for (const g of session.games) {
+            for (const n of [g.white, g.black]) {
+              const clean = (n || '').trim();
+              if (!clean || clean === '?') continue;
+              participantCounts.set(clean, (participantCounts.get(clean) || 0) + 1);
+            }
+          }
+          const identities = await storageService.getAllPlayerIdentities?.();
+          if (identities && identities.length > 0) {
+            const topParticipants = Array.from(participantCounts.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 2);
+            for (const [name] of topParticipants) {
+              const lower = name.toLowerCase();
+              const match = identities.find(
+                (p) =>
+                  p.username.toLowerCase() === lower ||
+                  p.usernameHistory.some((h) => h.toLowerCase() === lower)
+              );
+              if (match) {
+                await PlayerIdentityService.createProfileSnapshot(
+                  match.playerId,
+                  `${session.title} (${session.completedGameIds.length}g)`,
+                  'analysis_session',
+                  [match.username, ...match.usernameHistory]
+                );
+              }
+            }
+          }
+        } catch {
+          // Non-fatal in minimal storage mocks
+        }
       }
     } catch (err: any) {
       session = this.activeSessions.get(sessionId)!;

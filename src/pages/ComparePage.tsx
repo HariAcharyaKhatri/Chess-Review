@@ -59,6 +59,17 @@ export const ComparePage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    let timer: number | null = null;
+    const unsub = storageService.subscribe(() => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void loadData();
+      }, 250);
+    });
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, []);
 
   const loadData = async () => {

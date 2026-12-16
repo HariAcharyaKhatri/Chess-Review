@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bookmark,
   CheckCircle2,
   Download,
+  GitMerge,
   Link2,
   Pause,
   Play,
@@ -60,9 +62,27 @@ export const PlayerDirectoryPanel: React.FC<PlayerDirectoryPanelProps> = ({
   const [pendingQueueGames, setPendingQueueGames] = useState<GameMetadata[]>([]);
   const [checkpoint, setCheckpoint] = useState<SynchronizationCheckpoint | null>(null);
 
-  // Account linking / alias UI
+  // Account linking / alias / duplicate merge preview UI
   const [linkTargetId, setLinkTargetId] = useState('');
   const [aliasInput, setAliasInput] = useState('');
+  const [dismissedPairs, setDismissedPairs] = useState<Set<string>>(new Set());
+  const [mergePreviewPair, setMergePreviewPair] = useState<{
+    primary: PlayerIdentity;
+    duplicate: PlayerIdentity;
+    reason: string;
+    combinedImportedCount: number;
+    combinedAnalysedCount: number;
+    aliasesToAdd: string[];
+    overlappingGameIds: string[];
+  } | null>(null);
+  const [mergeNotice, setMergeNotice] = useState('');
+
+  const duplicateSuggestions = useMemo(() => {
+    return PlayerIdentityService.suggestPossibleDuplicates(players).filter((s) => {
+      const key = [s.primary.playerId, s.duplicate.playerId].sort().join('|');
+      return !dismissedPairs.has(key);
+    });
+  }, [players, dismissedPairs]);
 
   const filteredPlayers = players.filter((p) => {
     if (filterFollowedOnly && !p.followed && !p.bookmarked) return false;
@@ -137,6 +157,30 @@ export const PlayerDirectoryPanel: React.FC<PlayerDirectoryPanelProps> = ({
     await PlayerIdentityService.recordUsernameRename(activeIdentity.playerId, aliasInput.trim());
     setAliasInput('');
     await onDirectoryChanged(activeIdentity.playerId);
+  };
+
+  const handleOpenMergePreview = async (primary: PlayerIdentity, duplicate: PlayerIdentity, reason: string) => {
+    const [games, summaries] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllGameSummaries(),
+    ]);
+    const prev = PlayerIdentityService.previewMergeIdentities(primary, duplicate, games, summaries);
+    setMergePreviewPair({ primary, duplicate, reason, ...prev });
+  };
+
+  const handleConfirmSafeMerge = async () => {
+    if (!mergePreviewPair) return;
+    const merged = await PlayerIdentityService.mergeIdentitiesSafely(
+      mergePreviewPair.primary.playerId,
+      mergePreviewPair.duplicate.playerId
+    );
+    if (merged) {
+      setMergeNotice(
+        `Safely merged "${mergePreviewPair.duplicate.username}" into "${merged.username}" (${merged.analysedGameCount}/${merged.importedGameCount} analysed).`
+      );
+      setMergePreviewPair(null);
+      await onDirectoryChanged(merged.playerId);
+    }
   };
 
   const handleQueueUnanalysed = async () => {
@@ -491,6 +535,102 @@ export const PlayerDirectoryPanel: React.FC<PlayerDirectoryPanelProps> = ({
                   Save Alias
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Suggested Possible Duplicate Profiles (Explicit Review — Never Auto-Merged) */}
+          {duplicateSuggestions.length > 0 && (
+            <div className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>Suggested Potential Duplicate Identities ({duplicateSuggestions.length})</span>
+              </div>
+              <div className="space-y-1.5">
+                {duplicateSuggestions.slice(0, 3).map((s) => {
+                  const pairKey = [s.primary.playerId, s.duplicate.playerId].sort().join('|');
+                  return (
+                    <div
+                      key={pairKey}
+                      className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="text-slate-200">
+                        <strong>{s.primary.username}</strong> ({s.primary.analysedGameCount}/{s.primary.importedGameCount}) ↔{' '}
+                        <strong>{s.duplicate.username}</strong> ({s.duplicate.analysedGameCount}/{s.duplicate.importedGameCount})
+                        <span className="text-slate-400 block text-[10px]">{s.reason}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenMergePreview(s.primary, s.duplicate, s.reason)}
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <GitMerge className="h-3 w-3" />
+                          <span>Merge Preview</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedPairs((prev) => new Set([...prev, pairKey]))
+                          }
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                        >
+                          Keep Separate
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {mergePreviewPair && (
+            <div className="p-3 rounded-xl bg-slate-900 border border-emerald-500/40 space-y-2 text-[11px]">
+              <div className="font-bold text-white flex items-center justify-between">
+                <span>Safe Merge Preview: Keep "{mergePreviewPair.primary.username}"</span>
+                <button
+                  type="button"
+                  onClick={() => setMergePreviewPair(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <p className="text-slate-300">
+                Reason: {mergePreviewPair.reason}. Combined unique total:{' '}
+                <strong className="text-emerald-300">
+                  {mergePreviewPair.combinedAnalysedCount}/{mergePreviewPair.combinedImportedCount} analysed games
+                </strong>
+                {mergePreviewPair.overlappingGameIds.length > 0
+                  ? ` (${mergePreviewPair.overlappingGameIds.length} overlapping IDs deduplicated)`
+                  : ''}
+                .
+                {mergePreviewPair.aliasesToAdd.length > 0
+                  ? ` Preserves aliases: ${mergePreviewPair.aliasesToAdd.join(', ')}.`
+                  : ''}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmSafeMerge}
+                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  Confirm Safe Merge
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMergePreviewPair(null)}
+                  className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {mergeNotice && (
+            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px]">
+              {mergeNotice}
             </div>
           )}
         </div>

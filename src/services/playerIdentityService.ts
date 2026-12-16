@@ -669,4 +669,210 @@ export class PlayerIdentityService {
     }
     return rows.join('\n');
   }
+
+  /**
+   * Suggests potential duplicate identities (never auto-merged) based on FIDE ID,
+   * reordered name tokens ("Gukesh, Dommaraju" vs "Dommaraju Gukesh"), or initial + surname match ("Gukesh D" vs "Gukesh, Dommaraju").
+   */
+  static suggestPossibleDuplicates(players: PlayerIdentity[]): Array<{
+    primary: PlayerIdentity;
+    duplicate: PlayerIdentity;
+    reason: string;
+    confidence: 'high' | 'review';
+  }> {
+    const tokenize = (raw: string): string[] =>
+      raw
+        .toLowerCase()
+        .replace(/[,._-]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+
+    const suggestions: Array<{
+      primary: PlayerIdentity;
+      duplicate: PlayerIdentity;
+      reason: string;
+      confidence: 'high' | 'review';
+    }> = [];
+
+    const seenPairs = new Set<string>();
+    const sorted = [...players].sort((a, b) => (b.importedGameCount || 0) - (a.importedGameCount || 0));
+
+    for (let i = 0; i < sorted.length; i++) {
+      for (let j = i + 1; j < sorted.length; j++) {
+        const a = sorted[i];
+        const b = sorted[j];
+        if ((a.linkedPlayerIds || []).includes(b.playerId)) continue;
+        const pairKey = [a.playerId, b.playerId].sort().join('|');
+        if (seenPairs.has(pairKey)) continue;
+
+        let reason = '';
+        let confidence: 'high' | 'review' = 'review';
+
+        if (a.fideId && b.fideId && a.fideId === b.fideId) {
+          reason = `Matching FIDE ID (${a.fideId})`;
+          confidence = 'high';
+        } else {
+          const tA = tokenize(a.username);
+          const tB = tokenize(b.username);
+          const sortedA = [...tA].sort().join(' ');
+          const sortedB = [...tB].sort().join(' ');
+          if (sortedA && sortedA === sortedB) {
+            reason = 'Identical reordered name tokens';
+            confidence = 'high';
+          } else if (tA.length >= 2 && tB.length >= 2) {
+            const common = tA.filter((t) => t.length >= 3 && tB.includes(t));
+            if (common.length > 0) {
+              const restA = tA.filter((t) => !common.includes(t));
+              const restB = tB.filter((t) => !common.includes(t));
+              const initialMatch = restA.some((ra) =>
+                restB.some((rb) => ra[0] === rb[0] && (ra.length === 1 || rb.length === 1))
+              );
+              if (initialMatch) {
+                reason = `Shared surname/token ("${common.join(' ')}") with matching initial`;
+                confidence = 'review';
+              }
+            }
+          }
+        }
+
+        if (reason) {
+          seenPairs.add(pairKey);
+          suggestions.push({ primary: a, duplicate: b, reason, confidence });
+        }
+      }
+    }
+
+    return suggestions;
+  }
+
+  /**
+   * Computes a safe dry-run preview before merging two verified duplicate PlayerIdentity records.
+   */
+  static previewMergeIdentities(
+    primary: PlayerIdentity,
+    duplicate: PlayerIdentity,
+    games: GameMetadata[],
+    summaries: GameAnalysisSummary[]
+  ): {
+    combinedImportedCount: number;
+    combinedAnalysedCount: number;
+    aliasesToAdd: string[];
+    overlappingGameIds: string[];
+  } {
+    const allNames = new Set(
+      [
+        primary.username,
+        ...primary.usernameHistory,
+        duplicate.username,
+        ...duplicate.usernameHistory,
+      ]
+        .filter(Boolean)
+        .map((n) => n.trim().toLowerCase())
+    );
+
+    const pNames = new Set([primary.username, ...primary.usernameHistory].map((n) => n.trim().toLowerCase()));
+    const dNames = new Set([duplicate.username, ...duplicate.usernameHistory].map((n) => n.trim().toLowerCase()));
+
+    const imported = new Set<string>();
+    const analysed = new Set<string>();
+    const pGames = new Set<string>();
+    const dGames = new Set<string>();
+
+    for (const g of games) {
+      const w = g.white.toLowerCase();
+      const b = g.black.toLowerCase();
+      if (allNames.has(w) || allNames.has(b)) imported.add(g.id);
+      if (pNames.has(w) || pNames.has(b)) pGames.add(g.id);
+      if (dNames.has(w) || dNames.has(b)) dGames.add(g.id);
+    }
+    for (const s of summaries) {
+      const w = s.white.toLowerCase();
+      const b = s.black.toLowerCase();
+      if (allNames.has(w) || allNames.has(b)) {
+        imported.add(s.gameId);
+        analysed.add(s.gameId);
+      }
+      if (pNames.has(w) || pNames.has(b)) pGames.add(s.gameId);
+      if (dNames.has(w) || dNames.has(b)) dGames.add(s.gameId);
+    }
+
+    const overlappingGameIds = Array.from(pGames).filter((id) => dGames.has(id));
+    const aliasesToAdd = [duplicate.username, ...duplicate.usernameHistory].filter(
+      (n) => !pNames.has(n.trim().toLowerCase())
+    );
+
+    return {
+      combinedImportedCount: imported.size,
+      combinedAnalysedCount: analysed.size,
+      aliasesToAdd,
+      overlappingGameIds,
+    };
+  }
+
+  /**
+   * Safely merges `duplicateId` into `primaryId`, preserving aliases, ratings, FIDE ID,
+   * snapshots, and permanent game summaries.
+   */
+  static async mergeIdentitiesSafely(primaryId: string, duplicateId: string): Promise<PlayerIdentity | null> {
+    if (primaryId === duplicateId) return null;
+    const [primary, duplicate, games, summaries, ratingSnaps, profileSnaps] = await Promise.all([
+      storageService.getPlayerIdentity(primaryId),
+      storageService.getPlayerIdentity(duplicateId),
+      storageService.getAllGames(),
+      storageService.getAllGameSummaries(),
+      storageService.getRatingSnapshotsByPlayer(duplicateId),
+      storageService.getProfileSnapshotsByPlayer(duplicateId),
+    ]);
+
+    if (!primary || !duplicate) return null;
+    const preview = this.previewMergeIdentities(primary, duplicate, games, summaries);
+    const updatedHistory = Array.from(
+      new Set([...primary.usernameHistory, duplicate.username, ...duplicate.usernameHistory].filter(
+        (n) => n.trim().toLowerCase() !== primary.username.trim().toLowerCase()
+      ))
+    );
+
+    const mergedPrimary: PlayerIdentity = {
+      ...primary,
+      usernameHistory: updatedHistory,
+      fideId: primary.fideId || duplicate.fideId,
+      title: primary.title || duplicate.title,
+      country: primary.country || duplicate.country,
+      federation: primary.federation || duplicate.federation,
+      displayName: primary.displayName || duplicate.displayName,
+      avatarUrl: primary.avatarUrl || duplicate.avatarUrl,
+      currentRatings: { ...duplicate.currentRatings, ...primary.currentRatings },
+      linkedPlayerIds: Array.from(
+        new Set([...(primary.linkedPlayerIds || []), ...(duplicate.linkedPlayerIds || [])].filter(
+          (id) => id !== primaryId && id !== duplicateId
+        ))
+      ),
+      importedGameCount: preview.combinedImportedCount,
+      analysedGameCount: preview.combinedAnalysedCount,
+    };
+
+    await storageService.savePlayerIdentity(mergedPrimary);
+
+    for (const s of summaries) {
+      if (s.whitePlayerId === duplicateId || s.blackPlayerId === duplicateId) {
+        await storageService.saveGameSummary({
+          ...s,
+          whitePlayerId: s.whitePlayerId === duplicateId ? primaryId : s.whitePlayerId,
+          blackPlayerId: s.blackPlayerId === duplicateId ? primaryId : s.blackPlayerId,
+        });
+      }
+    }
+
+    for (const rs of ratingSnaps) {
+      await storageService.saveRatingSnapshot({ ...rs, playerId: primaryId });
+    }
+    for (const ps of profileSnaps) {
+      await storageService.saveProfileSnapshot({ ...ps, playerId: primaryId });
+    }
+
+    await storageService.deletePlayerIdentity(duplicateId);
+    storageService.emitChange('identity_updated', { playerId: primaryId });
+    return mergedPrimary;
+  }
 }

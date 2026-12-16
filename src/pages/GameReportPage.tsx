@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, MoveClassification } from '../types/chess';
 import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { AccuracyService } from '../chess/accuracy';
@@ -10,6 +10,7 @@ import { PositionService } from '../chess/positionService';
 import { PlayerSummaryService } from '../services/playerSummaryService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
+import { buildPlayerRoute } from '../utils/routes';
 import {
   AreaChart,
   Area,
@@ -36,6 +37,7 @@ import {
 } from 'lucide-react';
 
 export const GameReportPage: React.FC = () => {
+  const { gameId: routeGameId } = useParams<{ gameId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -60,7 +62,7 @@ export const GameReportPage: React.FC = () => {
     const loadedGames = await storageService.getAllGames();
     setGames(loadedGames);
 
-    const paramGameId = searchParams.get('gameId');
+    const paramGameId = routeGameId || searchParams.get('gameId');
     let target = loadedGames.find((g) => g.id === paramGameId);
     if (!target && loadedGames.length > 0) {
       target = loadedGames[0];
@@ -739,29 +741,47 @@ export const GameReportPage: React.FC = () => {
               {/* Single-Game Skill Radar */}
               {gameIntelligence && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
-                    {([
-                      ['both', 'White vs Black Overlay'],
-                      ['white', 'White Only'],
-                      ['black', 'Black Only'],
-                    ] as const).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => setRadarView(mode)}
-                        className={`px-3 py-1 rounded-lg font-semibold cursor-pointer border ${
-                          radarView === mode
-                            ? 'bg-emerald-600 text-white border-emerald-500'
-                            : 'bg-slate-900 text-slate-300 border-slate-800'
-                        }`}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={buildPlayerRoute({ username: activeGame.white, tab: 'overview' })}
+                        className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold"
                       >
-                        {label}
-                      </button>
-                    ))}
+                        {activeGame.white} Ability Profile
+                      </Link>
+                      <Link
+                        to={buildPlayerRoute({ username: activeGame.black, tab: 'overview' })}
+                        className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-300 font-semibold"
+                      >
+                        {activeGame.black} Ability Profile
+                      </Link>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {([
+                        ['both', 'White vs Black Overlay'],
+                        ['white', 'White Only'],
+                        ['black', 'Black Only'],
+                      ] as const).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setRadarView(mode)}
+                          className={`px-3 py-1 rounded-lg font-semibold cursor-pointer border ${
+                            radarView === mode
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : 'bg-slate-900 text-slate-300 border-slate-800'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <RadarChart
                     title="Single-Game Skill Profile Radar"
                     scopeLabel="Single-Game Scope"
+                    methodologyLabel={gameIntelligence.summary.methodology.formulaLabel}
+                    versionLabel={`${gameIntelligence.summary.methodology.engineBuild} • Depth ${gameIntelligence.summary.methodology.targetDepth}`}
                     primaryName={
                       radarView === 'black' ? `${activeGame.black} (Black)` : `${activeGame.white} (White)`
                     }

@@ -2,6 +2,7 @@ import {
   CareerAggregate,
   GameAnalysisSummary,
   PlayerGamePerformance,
+  RadarDimensionKey,
   RadarDimensionScore,
 } from '../types/playerIntelligence';
 
@@ -9,9 +10,40 @@ function round1(val: number): number {
   return Math.max(0, Math.min(100, Math.round(val * 10) / 10));
 }
 
+export const RADAR_AXIS_PRESETS: Record<'6' | '8' | '10' | '12', RadarDimensionKey[]> = {
+  '6': ['opening', 'middlegame', 'endgame', 'tactical', 'defensive', 'consistency'],
+  '8': ['opening', 'middlegame', 'endgame', 'tactical', 'attacking', 'defensive', 'positional', 'consistency'],
+  '10': [
+    'opening',
+    'middlegame',
+    'endgame',
+    'tactical',
+    'attacking',
+    'defensive',
+    'positional',
+    'conversion',
+    'consistency',
+    'calculation',
+  ],
+  '12': [
+    'opening',
+    'middlegame',
+    'endgame',
+    'tactical',
+    'attacking',
+    'defensive',
+    'positional',
+    'conversion',
+    'consistency',
+    'calculation',
+    'time_management',
+    'mistake_avoidance',
+  ],
+};
+
 export class RadarMetricsService {
   /**
-   * Computes single-game 10-dimension skill radar metrics from a `GameAnalysisSummary`.
+   * Computes single-game 12-dimension skill radar metrics from a `GameAnalysisSummary`.
    * Unavailable dimensions explicitly return `score: null` and NEVER substitute 0.
    */
   static computeSingleGameRadar(
@@ -20,6 +52,7 @@ export class RadarMetricsService {
   ): RadarDimensionScore[] {
     const scope = 'single_game' as const;
     const minOpening = 2;
+    const minMiddlegame = 3;
     const minTactical = 2;
     const minAttack = 2;
     const minDefense = 2;
@@ -50,6 +83,16 @@ export class RadarMetricsService {
           )
         : null;
 
+    const blunderPenaltyWeighted =
+      perf.classifications.blunder * 3.5 +
+      perf.classifications.mistake * 1.8 +
+      perf.classifications.missed_win * 1.8 +
+      perf.classifications.inaccuracy * 0.6;
+    const mistakeAvoidanceScore =
+      perf.evaluatedMoveCount >= minDecisions
+        ? round1(Math.max(0, 100 - (blunderPenaltyWeighted / Math.max(1, perf.evaluatedMoveCount)) * 100))
+        : null;
+
     const timeMgmtScore =
       perf.hasClockData && perf.clockMovesCount >= minClockMoves
         ? round1(
@@ -72,6 +115,26 @@ export class RadarMetricsService {
         evidence: `${perf.openingEvaluatedCount} opening move(s) evaluated (${contextNote}).`,
         scope,
         unavailableReason: perf.openingEvaluatedCount < minOpening ? `Requires >= ${minOpening} evaluated opening moves.` : undefined,
+      },
+      {
+        key: 'middlegame',
+        label: 'Middlegame',
+        score: perf.middlegameEvaluatedCount >= minMiddlegame ? perf.middlegameAccuracy : null,
+        sampleSize: perf.middlegameEvaluatedCount,
+        formula: 'Mean non-forced move accuracy during middlegame plies.',
+        evidence: `${perf.middlegameEvaluatedCount} middlegame move(s) evaluated.`,
+        scope,
+        unavailableReason: perf.middlegameEvaluatedCount < minMiddlegame ? `Requires >= ${minMiddlegame} middlegame moves.` : undefined,
+      },
+      {
+        key: 'endgame',
+        label: 'Endgame Technique',
+        score: perf.endgameEvaluatedCount >= minEndgame ? perf.endgameAccuracy : null,
+        sampleSize: perf.endgameEvaluatedCount,
+        formula: 'Mean non-forced move accuracy during endgame plies.',
+        evidence: `${perf.endgameEvaluatedCount} endgame move(s) evaluated.`,
+        scope,
+        unavailableReason: perf.endgameEvaluatedCount < minEndgame ? `Requires >= ${minEndgame} endgame moves.` : undefined,
       },
       {
         key: 'tactical',
@@ -112,16 +175,6 @@ export class RadarMetricsService {
         evidence: `${posN} quiet middlegame move(s).`,
         scope,
         unavailableReason: posN < minPositional ? `Requires >= ${minPositional} quiet middlegame moves.` : undefined,
-      },
-      {
-        key: 'endgame',
-        label: 'Endgame Technique',
-        score: perf.endgameEvaluatedCount >= minEndgame ? perf.endgameAccuracy : null,
-        sampleSize: perf.endgameEvaluatedCount,
-        formula: 'Mean non-forced move accuracy during endgame plies.',
-        evidence: `${perf.endgameEvaluatedCount} endgame move(s) evaluated.`,
-        scope,
-        unavailableReason: perf.endgameEvaluatedCount < minEndgame ? `Requires >= ${minEndgame} endgame moves.` : undefined,
       },
       {
         key: 'conversion',
@@ -168,31 +221,46 @@ export class RadarMetricsService {
             ? `Requires PGN clock annotations on >= ${minClockMoves} moves.`
             : undefined,
       },
+      {
+        key: 'mistake_avoidance',
+        label: 'Mistake Avoidance',
+        score: mistakeAvoidanceScore,
+        sampleSize: perf.evaluatedMoveCount,
+        formula: '100 minus weighted density of blunders, mistakes, misses, and inaccuracies.',
+        evidence: `${perf.classifications.blunder} blunders, ${perf.classifications.mistake} mistakes, ${perf.classifications.missed_win} misses in ${perf.evaluatedMoveCount} moves.`,
+        scope,
+        unavailableReason: perf.evaluatedMoveCount < minDecisions ? `Requires >= ${minDecisions} evaluated moves.` : undefined,
+      },
     ];
   }
 
   /**
-   * Computes career-level 10-dimension radar metrics across `GameAnalysisSummary[]`.
-   * Single-game and career-profile scopes remain explicitly distinguished.
+   * Computes career or batch-scoped 12-dimension radar metrics across `GameAnalysisSummary[]`.
+   * Single-game, batch-scoped, and career-profile scopes remain explicitly distinguished.
    */
   static computeCareerRadar(
     summaries: GameAnalysisSummary[],
     aggregate: CareerAggregate,
     targetUsernames: string[],
-    playerId?: string
+    playerId?: string,
+    scope: 'career_profile' | 'batch_profile' = 'career_profile'
   ): RadarDimensionScore[] {
-    const scope = 'career_profile' as const;
     const names = new Set(targetUsernames.map((n) => n.trim().toLowerCase()).filter(Boolean));
     const perfs: PlayerGamePerformance[] = [];
 
     for (const s of summaries) {
       if (playerId && s.whitePlayerId === playerId) perfs.push(s.whitePerformance);
       else if (playerId && s.blackPlayerId === playerId) perfs.push(s.blackPerformance);
-      else if (names.has(s.white.trim().toLowerCase())) perfs.push(s.whitePerformance);
-      else if (names.has(s.black.trim().toLowerCase())) perfs.push(s.blackPerformance);
+      else if (names.size === 0) {
+        perfs.push(s.whitePerformance, s.blackPerformance);
+      } else {
+        if (names.has(s.white.trim().toLowerCase())) perfs.push(s.whitePerformance);
+        if (names.has(s.black.trim().toLowerCase())) perfs.push(s.blackPerformance);
+      }
     }
 
     let openSum = 0, openN = 0;
+    let midSum = 0, midN = 0;
     let tacSum = 0, tacN = 0;
     let atkSum = 0, atkN = 0;
     let defSum = 0, defN = 0;
@@ -204,6 +272,7 @@ export class RadarMetricsService {
 
     for (const p of perfs) {
       openSum += p.openingAccuracySum; openN += p.openingEvaluatedCount;
+      midSum += p.middlegameAccuracySum || 0; midN += p.middlegameEvaluatedCount || 0;
       tacSum += p.tacticalAccuracySum; tacN += p.tacticalOpportunityCount;
       atkSum += p.attackingAccuracySum ?? 0; atkN += p.attackingMoveCount ?? 0;
       defSum += p.defensivePositionAccuracySum; defN += p.defensivePositionMovesCount;
@@ -219,15 +288,27 @@ export class RadarMetricsService {
       }
     }
 
+    const minGamesForCareer = scope === 'batch_profile' ? 1 : 2;
+    const minDecisions = scope === 'batch_profile' ? 8 : 15;
     const totalEval = aggregate.totalEvaluatedDecisions;
     const blunderRate = totalEval > 0 ? (aggregate.classifications.blunder / totalEval) * 100 : 0;
     const consistencyScore =
-      aggregate.analysedGames >= 2 && totalEval >= 15 && aggregate.averageAccuracy !== null
+      aggregate.analysedGames >= minGamesForCareer && totalEval >= minDecisions && aggregate.averageAccuracy !== null
         ? round1(Math.max(0, aggregate.averageAccuracy - blunderRate * 1.8))
         : null;
 
+    const errWeighted =
+      aggregate.classifications.blunder * 3.5 +
+      aggregate.classifications.mistake * 1.8 +
+      aggregate.classifications.missed_win * 1.8 +
+      aggregate.classifications.inaccuracy * 0.6;
+    const mistakeAvoidanceScore =
+      aggregate.analysedGames >= minGamesForCareer && totalEval >= minDecisions
+        ? round1(Math.max(0, 100 - (errWeighted / Math.max(1, totalEval)) * 100))
+        : null;
+
     const timeMgmtScore =
-      clkGames >= 2 && clkMoves >= 10
+      clkGames >= minGamesForCareer && clkMoves >= 10
         ? round1(100 - (ttMoves > 0 ? (ttErrors / ttMoves) * 55 + 8 : 0))
         : null;
 
@@ -241,6 +322,26 @@ export class RadarMetricsService {
         evidence: `${openN} opening move(s) across ${perfs.length} analysed game(s).`,
         scope,
         unavailableReason: openN < 6 ? 'Requires >= 6 evaluated opening moves.' : undefined,
+      },
+      {
+        key: 'middlegame',
+        label: 'Middlegame',
+        score: midN >= 8 ? round1(midSum / midN) : null,
+        sampleSize: midN,
+        formula: 'Weighted mean accuracy across non-forced middlegame moves.',
+        evidence: `${midN} middlegame move(s) across ${perfs.length} analysed game(s).`,
+        scope,
+        unavailableReason: midN < 8 ? 'Requires >= 8 evaluated middlegame moves.' : undefined,
+      },
+      {
+        key: 'endgame',
+        label: 'Endgame Technique',
+        score: endN >= 8 ? round1(endSum / endN) : null,
+        sampleSize: endN,
+        formula: 'Weighted non-forced accuracy in endgame plies.',
+        evidence: `${endN} endgame move(s) evaluated.`,
+        scope,
+        unavailableReason: endN < 8 ? 'Requires >= 8 endgame moves.' : undefined,
       },
       {
         key: 'tactical',
@@ -283,16 +384,6 @@ export class RadarMetricsService {
         unavailableReason: posN < 10 ? 'Requires >= 10 quiet middlegame moves.' : undefined,
       },
       {
-        key: 'endgame',
-        label: 'Endgame Technique',
-        score: endN >= 8 ? round1(endSum / endN) : null,
-        sampleSize: endN,
-        formula: 'Weighted non-forced accuracy in endgame plies.',
-        evidence: `${endN} endgame move(s) evaluated.`,
-        scope,
-        unavailableReason: endN < 8 ? 'Requires >= 8 endgame moves.' : undefined,
-      },
-      {
         key: 'conversion',
         label: 'Advantage Conversion',
         score: convN >= 6 ? round1(convSum / convN) : null,
@@ -310,7 +401,10 @@ export class RadarMetricsService {
         formula: 'Overall move accuracy weighted against blunder frequency per 100 decisions.',
         evidence: `${totalEval} evaluated decisions across ${aggregate.analysedGames} game(s).`,
         scope,
-        unavailableReason: aggregate.analysedGames < 2 || totalEval < 15 ? 'Requires >= 2 analysed games and 15 evaluated moves.' : undefined,
+        unavailableReason:
+          aggregate.analysedGames < minGamesForCareer || totalEval < minDecisions
+            ? `Requires >= ${minGamesForCareer} analysed game(s) and ${minDecisions} evaluated moves.`
+            : undefined,
       },
       {
         key: 'calculation',
@@ -330,7 +424,20 @@ export class RadarMetricsService {
         formula: '100 minus low-clock (<= 30s) mistake penalty across clocked games.',
         evidence: clkGames > 0 ? `${clkGames} clocked game(s), ${clkMoves} moves.` : 'No clock timestamps stored.',
         scope,
-        unavailableReason: clkGames < 2 || clkMoves < 10 ? 'Requires >= 2 clocked games with PGN timestamps.' : undefined,
+        unavailableReason: clkGames < minGamesForCareer || clkMoves < 10 ? 'Requires clocked games with PGN timestamps.' : undefined,
+      },
+      {
+        key: 'mistake_avoidance',
+        label: 'Mistake Avoidance',
+        score: mistakeAvoidanceScore,
+        sampleSize: totalEval,
+        formula: '100 minus weighted density of blunders, mistakes, misses, and inaccuracies.',
+        evidence: `${aggregate.classifications.blunder} blunders, ${aggregate.classifications.mistake} mistakes across ${totalEval} moves.`,
+        scope,
+        unavailableReason:
+          aggregate.analysedGames < minGamesForCareer || totalEval < minDecisions
+            ? `Requires >= ${minGamesForCareer} analysed game(s) and ${minDecisions} evaluated moves.`
+            : undefined,
       },
     ];
   }

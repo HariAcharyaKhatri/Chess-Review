@@ -186,24 +186,28 @@ export interface PlayerIdentity {
   notes?: string;
 }
 
+export type RadarDimensionKey =
+  | 'opening'
+  | 'middlegame'
+  | 'endgame'
+  | 'tactical'
+  | 'attacking'
+  | 'defensive'
+  | 'positional'
+  | 'conversion'
+  | 'consistency'
+  | 'calculation'
+  | 'time_management'
+  | 'mistake_avoidance';
+
 export interface RadarDimensionScore {
-  key:
-    | 'opening'
-    | 'tactical'
-    | 'attacking'
-    | 'defensive'
-    | 'positional'
-    | 'endgame'
-    | 'conversion'
-    | 'consistency'
-    | 'calculation'
-    | 'time_management';
+  key: RadarDimensionKey;
   label: string;
   score: number | null; // 0-100 or null when unavailable
   sampleSize: number;
   formula: string;
   evidence: string;
-  scope: 'single_game' | 'career_profile';
+  scope: 'single_game' | 'career_profile' | 'batch_profile';
   unavailableReason?: string;
 }
 
@@ -243,6 +247,7 @@ export interface CareerAggregate {
   wins: number;
   draws: number;
   losses: number;
+  ongoingGames?: number;
   winRate: number | null;
   whiteRecord: { games: number; analysed: number; wins: number; draws: number; losses: number; winRate: number | null; avgAccuracy: number | null };
   blackRecord: { games: number; analysed: number; wins: number; draws: number; losses: number; winRate: number | null; avgAccuracy: number | null };
@@ -258,6 +263,8 @@ export interface CareerAggregate {
   classificationRatesPct: Record<keyof MoveClassificationTotals, number | null>;
   brilliantPer100Decisions: number | null;
   blundersPerGame: number | null;
+  mistakesPerGame?: number | null;
+  inaccuraciesPerGame?: number | null;
   blundersPer100Decisions: number | null;
   averageGameLengthPlies: number | null;
   longestGame: { gameId: string; title: string; plies: number; date: string } | null;
@@ -269,6 +276,7 @@ export interface CareerAggregate {
   lowestAccuracyGame: { gameId: string; title: string; accuracy: number; date: string } | null;
   strongestOpenings: CareerOpeningStat[];
   weakestOpenings: CareerOpeningStat[];
+  allOpenings?: CareerOpeningStat[];
   phasePerformance: {
     opening: number | null;
     middlegame: number | null;

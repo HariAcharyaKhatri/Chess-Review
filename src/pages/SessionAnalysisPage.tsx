@@ -4,6 +4,8 @@ import { sessionManager } from '../analysis/sessionManager';
 import { DeviceMonitor } from '../services/deviceMonitor';
 import { AnalysisSession, DeviceCapabilities } from '../types/chess';
 import { ChessBoard } from '../components/ChessBoard/ChessBoard';
+import { BatchReportDashboard } from '../components/BatchIntelligence/BatchReportDashboard';
+import { buildPlayerRoute } from '../utils/routes';
 import {
   Play,
   Pause,
@@ -213,12 +215,20 @@ export const SessionAnalysisPage: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {session.games.length === 1 && (
-              <Link
-                to={`/report?gameId=${encodeURIComponent(session.games[0].id)}`}
-                className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs transition-colors inline-flex items-center gap-2"
-              >
-                <span>Full Report</span>
-              </Link>
+              <>
+                <Link
+                  to={buildPlayerRoute({ username: session.games[0].white, tab: 'overview' })}
+                  className="shrink-0 px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 font-bold text-xs transition-colors inline-flex items-center gap-1.5"
+                >
+                  <span>Ability Profile</span>
+                </Link>
+                <Link
+                  to={`/report?gameId=${encodeURIComponent(session.games[0].id)}`}
+                  className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs transition-colors inline-flex items-center gap-2"
+                >
+                  <span>Full Report</span>
+                </Link>
+              </>
             )}
             <Link
               to={
@@ -234,6 +244,9 @@ export const SessionAnalysisPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Batch Intelligence & Tournament Match Dashboard (when >=1 game completed) */}
+      {completedCount > 0 && <BatchReportDashboard session={session} />}
 
       {/* Error Banner */}
       {session.status === 'error' && (
@@ -388,9 +401,13 @@ export const SessionAnalysisPage: React.FC = () => {
         <div className="lg:col-span-5 space-y-6">
           {/* Running Average Accuracy Card */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center justify-between">
-              <span>Running Session Accuracy</span>
-              <span className="text-[11px] text-slate-500 font-normal">Arithmetic Mean</span>
+            <h3 className="text-sm font-bold text-white flex items-center justify-between gap-2">
+              <span>
+                {session.player ? `${session.player} Running Accuracy` : 'Combined Running Accuracy'}
+              </span>
+              <span className="text-[11px] text-slate-500 font-normal">
+                {session.player ? 'Game-Weighted' : 'Equal (W+B)/2 Mean'}
+              </span>
             </h3>
 
             <div className="flex items-center justify-between bg-slate-950 p-4 rounded-xl border border-slate-800">
@@ -490,10 +507,10 @@ export const SessionAnalysisPage: React.FC = () => {
                 <th className="p-3">Date</th>
                 <th className="p-3">Time</th>
                 <th className="p-3">Result</th>
-                <th className="p-3">Accuracy</th>
-                <th className="p-3">W / B Acc</th>
-                <th className="p-3">Blunders</th>
-                <th className="p-3">Mistakes</th>
+                <th className="p-3">{session.player ? `${session.player} Acc` : 'Mean (W+B)/2'}</th>
+                <th className="p-3">White / Black Acc</th>
+                <th className="p-3">W / B Blunders</th>
+                <th className="p-3">W / B Mistakes</th>
                 <th className="p-3 text-right">Review</th>
               </tr>
             </thead>
@@ -545,12 +562,12 @@ export const SessionAnalysisPage: React.FC = () => {
 
                     {/* Blunders */}
                     <td className="p-3 font-mono text-rose-400">
-                      {result ? result.whiteClassifications.blunder + result.blackClassifications.blunder : '—'}
+                      {result ? `${result.whiteClassifications.blunder} / ${result.blackClassifications.blunder}` : '—'}
                     </td>
 
                     {/* Mistakes */}
                     <td className="p-3 font-mono text-amber-400">
-                      {result ? result.whiteClassifications.mistake + result.blackClassifications.mistake : '—'}
+                      {result ? `${result.whiteClassifications.mistake} / ${result.blackClassifications.mistake}` : '—'}
                     </td>
 
                     {/* Action */}

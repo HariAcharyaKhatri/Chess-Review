@@ -48,6 +48,8 @@ export interface CareerFilterOptions {
   platform?: ChessPlatform | 'all';
   dateFrom?: string;
   dateTo?: string;
+  event?: string;
+  gameIds?: string[];
   limitRecent?: number;
   platformLifetimeGames?: number | null;
 }
@@ -99,8 +101,16 @@ export class PlayerCareerService {
     }
 
     const byGameId = new Map<string, MergedEntry>();
+    const rawById = new Map(rawGames.map((g) => [g.id, g]));
+    const gameIdFilter = options?.gameIds && options.gameIds.length > 0 ? new Set(options.gameIds) : null;
+    const eventFilter = options?.event && options.event !== 'all' ? options.event.trim().toLowerCase() : null;
 
     for (const s of summaries) {
+      if (gameIdFilter && !gameIdFilter.has(s.gameId)) continue;
+      if (eventFilter) {
+        const rawEvt = rawById.get(s.gameId)?.event?.trim().toLowerCase();
+        if (!rawEvt || rawEvt !== eventFilter) continue;
+      }
       if (options?.timeClass && options.timeClass !== 'all' && s.timeClass !== options.timeClass) continue;
       if (options?.platform && options.platform !== 'all' && s.platform !== options.platform) continue;
       if (options?.dateFrom && s.date.replace(/\./g, '-') < options.dateFrom) continue;
@@ -131,6 +141,11 @@ export class PlayerCareerService {
 
     for (const g of rawGames) {
       if (byGameId.has(g.id)) continue;
+      if (gameIdFilter && !gameIdFilter.has(g.id)) continue;
+      if (eventFilter) {
+        const rawEvt = g.event?.trim().toLowerCase();
+        if (!rawEvt || rawEvt !== eventFilter) continue;
+      }
       if (options?.timeClass && options.timeClass !== 'all' && g.timeClass !== options.timeClass) continue;
       if (options?.platform && options.platform !== 'all' && g.platform !== options.platform) continue;
       if (options?.dateFrom && g.date.replace(/\./g, '-') < options.dateFrom) continue;
@@ -509,6 +524,7 @@ export class PlayerCareerService {
       wins,
       draws,
       losses,
+      ongoingGames: Math.max(0, totalImportedGames - finishedCount),
       winRate: finishedCount > 0 ? Math.round((wins / finishedCount) * 1000) / 10 : null,
       whiteRecord: {
         games: whiteGames,
@@ -551,6 +567,8 @@ export class PlayerCareerService {
       brilliantPer100Decisions:
         totalEvaluatedMoves > 0 ? Math.round(((clsTotals.brilliant / totalEvaluatedMoves) * 100) * 100) / 100 : null,
       blundersPerGame: analysedGames > 0 ? Math.round((clsTotals.blunder / analysedGames) * 100) / 100 : null,
+      mistakesPerGame: analysedGames > 0 ? Math.round((clsTotals.mistake / analysedGames) * 100) / 100 : null,
+      inaccuraciesPerGame: analysedGames > 0 ? Math.round((clsTotals.inaccuracy / analysedGames) * 100) / 100 : null,
       blundersPer100Decisions:
         totalEvaluatedMoves > 0 ? Math.round(((clsTotals.blunder / totalEvaluatedMoves) * 100) * 100) / 100 : null,
       averageGameLengthPlies: pliesGamesCount > 0 ? Math.round((totalPliesSum / pliesGamesCount) * 10) / 10 : null,
@@ -563,6 +581,7 @@ export class PlayerCareerService {
       lowestAccuracyGame: lowestAcc,
       strongestOpenings,
       weakestOpenings,
+      allOpenings: openingsAll,
       phasePerformance: {
         opening: openingMoves > 0 ? Math.round((openingAccSum / openingMoves) * 10) / 10 : null,
         middlegame: middleMoves > 0 ? Math.round((middleAccSum / middleMoves) * 10) / 10 : null,

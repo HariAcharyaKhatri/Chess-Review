@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { RadarDimensionScore } from '../../types/playerIntelligence';
+import { RadarDimensionKey, RadarDimensionScore } from '../../types/playerIntelligence';
+import { RADAR_AXIS_PRESETS } from '../../services/radarMetricsService';
 
 export interface RadarChartProps {
   title: string;
   scopeLabel: string;
+  methodologyLabel?: string;
+  versionLabel?: string;
   primaryName: string;
   primaryColor?: string;
   primaryMetrics: RadarDimensionScore[];
@@ -11,12 +14,15 @@ export interface RadarChartProps {
   secondaryColor?: string;
   secondaryMetrics?: RadarDimensionScore[];
   selectableDimensions?: boolean;
-  defaultSelectedKeys?: string[];
+  defaultSelectedKeys?: RadarDimensionKey[];
+  compact?: boolean;
 }
 
 export const RadarChart: React.FC<RadarChartProps> = ({
   title,
   scopeLabel,
+  methodologyLabel,
+  versionLabel,
   primaryName,
   primaryColor = '#10b981',
   primaryMetrics,
@@ -25,6 +31,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
   secondaryMetrics,
   selectableDimensions = true,
   defaultSelectedKeys,
+  compact = false,
 }) => {
   const [selectedKeys, setSelectedKeys] = useState<string[]>(
     () => defaultSelectedKeys || primaryMetrics.map((m) => m.key)
@@ -39,6 +46,27 @@ export const RadarChart: React.FC<RadarChartProps> = ({
     () => new Map((secondaryMetrics || []).map((m) => [m.key, m])),
     [secondaryMetrics]
   );
+
+  const validPrimaryCount = visiblePrimary.filter((m) => m.score !== null && Number.isFinite(m.score)).length;
+  const validSecondaryCount = secondaryMetrics
+    ? visiblePrimary.filter((m) => {
+        const s = secondaryMap.get(m.key)?.score;
+        return s !== null && s !== undefined && Number.isFinite(s);
+      }).length
+    : 0;
+  const hasPolygonData = validPrimaryCount >= 3 || validSecondaryCount >= 3;
+
+  const activePreset = (['6', '8', '10', '12'] as const).find(
+    (p) =>
+      RADAR_AXIS_PRESETS[p].length === selectedKeys.length &&
+      RADAR_AXIS_PRESETS[p].every((k) => selectedKeys.includes(k))
+  );
+
+  const applyPreset = (preset: '6' | '8' | '10' | '12') => {
+    const allowed = new Set(primaryMetrics.map((m) => m.key));
+    const next = RADAR_AXIS_PRESETS[preset].filter((k) => allowed.has(k));
+    if (next.length >= 3) setSelectedKeys(next);
+  };
 
   const toggleKey = (key: string) => {
     setSelectedKeys((prev) => {
@@ -98,8 +126,21 @@ export const RadarChart: React.FC<RadarChartProps> = ({
             <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
               {scopeLabel}
             </span>
+            {methodologyLabel && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+                {methodologyLabel}
+              </span>
+            )}
+            {versionLabel && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-950 text-slate-400 border border-slate-800">
+                {versionLabel}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5">
+            {scopeLabel.toLowerCase().includes('single')
+              ? 'Measures observed performance in this single game only (not complete long-term ability). '
+              : ''}
             Missing dimensions display <strong className="text-slate-300">Unavailable</strong> (never substituted with 0).
           </p>
         </div>
@@ -119,33 +160,63 @@ export const RadarChart: React.FC<RadarChartProps> = ({
       </div>
 
       {selectableDimensions && (
-        <div className="flex flex-wrap gap-1.5">
-          {primaryMetrics.map((m) => {
-            const active = selectedKeys.includes(m.key);
-            const hasVal = m.score !== null || (secondaryMap.get(m.key)?.score ?? null) !== null;
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => toggleKey(m.key)}
-                className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                }`}
-                title={m.formula}
-              >
-                {m.label}
-                {!hasVal ? ' (N/A)' : ''}
-              </button>
-            );
-          })}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase text-slate-500">
+              Axis Layout ({visiblePrimary.length} axes • {validPrimaryCount} evaluated):
+            </span>
+            <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+              {(['6', '8', '10', '12'] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-colors ${
+                    activePreset === preset
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {preset}-Axis
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {primaryMetrics.map((m) => {
+              const active = selectedKeys.includes(m.key);
+              const hasVal = m.score !== null || (secondaryMap.get(m.key)?.score ?? null) !== null;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => toggleKey(m.key)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                  title={m.formula}
+                >
+                  {m.label}
+                  {!hasVal ? ' (N/A)' : ''}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+      {!hasPolygonData && (
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+          Insufficient evaluated moves across at least 3 axes to render a meaningful radar polygon yet. Detailed sample requirements are shown below.
+        </div>
+      )}
+
+      <div className={compact ? 'space-y-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-center'}>
         {/* Responsive SVG Polygon Radar */}
-        <div className="lg:col-span-5 flex justify-center">
+        <div className={compact ? 'flex justify-center' : 'lg:col-span-5 flex justify-center'}>
           <svg
             viewBox="0 0 380 320"
             className="w-full max-w-[360px] h-auto select-none"
@@ -184,7 +255,8 @@ export const RadarChart: React.FC<RadarChartProps> = ({
                 .replace(' Technique', '')
                 .replace('Advantage ', '')
                 .replace(' Quality', '')
-                .replace(' Management', '');
+                .replace(' Management', ' Mgmt')
+                .replace('Mistake Avoidance', 'Mistake Avoid.');
               const anchor = lbl.x < cx - 12 ? 'end' : lbl.x > cx + 12 ? 'start' : 'middle';
               return (
                 <g key={m.key}>
@@ -237,7 +309,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
         </div>
 
         {/* Accessible Numerical Table & Evidence */}
-        <div className="lg:col-span-7 overflow-x-auto">
+        <div className={compact ? 'overflow-x-auto' : 'lg:col-span-7 overflow-x-auto'}>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase font-mono">

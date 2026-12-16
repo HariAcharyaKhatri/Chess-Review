@@ -31,7 +31,10 @@ import { ImprovementService, PersonalizedImprovementPlan } from '../services/imp
 import { CoachService, CoachLevel, CoachPromptType } from '../services/coachService';
 import { CriticalMomentsService } from '../services/criticalMomentsService';
 import { ThreatAnalysisService } from '../services/threatAnalysisService';
-import { buildDrillsRoute } from '../utils/routes';
+import { PlayerSummaryService } from '../services/playerSummaryService';
+import { RadarMetricsService } from '../services/radarMetricsService';
+import { RadarChart } from '../components/RadarChart/RadarChart';
+import { buildDrillsRoute, buildPlayerRoute } from '../utils/routes';
 import { soundService } from '../services/soundService';
 import { PositionService } from '../chess/positionService';
 import { AccuracyService } from '../chess/accuracy';
@@ -200,6 +203,7 @@ export const ReviewPage: React.FC = () => {
 
   // Active tab in review panel
   const [activeTab, setActiveTab] = useState<ReviewTab>('insight');
+  const [reviewRadarView, setReviewRadarView] = useState<'both' | 'white' | 'black'>('both');
 
   // Modals state
   const [isMistakeTrainerOpen, setIsMistakeTrainerOpen] = useState(false);
@@ -1242,6 +1246,16 @@ export const ReviewPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const singleGameIntelligence = useMemo(() => {
+    if (!activeGame || !analysisResult) return null;
+    const sum = PlayerSummaryService.buildSummary(activeGame, analysisResult);
+    return {
+      summary: sum,
+      whiteRadar: RadarMetricsService.computeSingleGameRadar(sum.whitePerformance, sum),
+      blackRadar: RadarMetricsService.computeSingleGameRadar(sum.blackPerformance, sum),
+    };
+  }, [activeGame, analysisResult]);
+
   if (!activeGame) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
@@ -1421,6 +1435,18 @@ export const ReviewPage: React.FC = () => {
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>{isRunningFullReview ? 'Analyzing...' : 'Game Review'}</span>
+            </button>
+          )}
+
+          {analysisResult && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('report')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/15 hover:bg-indigo-600/25 border border-indigo-500/35 text-indigo-300 text-xs font-bold transition-colors cursor-pointer"
+              title="Open 12-axis single-game Skill Radar & Accuracy Report"
+            >
+              <BarChart2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Skill Radar</span>
             </button>
           )}
 
@@ -2352,6 +2378,16 @@ export const ReviewPage: React.FC = () => {
                     <span>View all moves</span>
                     <ChevronRight className="h-3 w-3" />
                   </button>
+                  {activeAnalysisResult && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('report')}
+                      className="text-indigo-300 hover:text-indigo-200 font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <BarChart2 className="h-3 w-3" />
+                      <span>Skill Radar</span>
+                    </button>
+                  )}
                   <Link
                     to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
                     className="text-slate-400 hover:text-white flex items-center gap-1"
@@ -2508,14 +2544,76 @@ export const ReviewPage: React.FC = () => {
                           <span>Reanalyse Engine</span>
                         </button>
                       </div>
-                      <Link
-                        to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors inline-flex items-center gap-1"
-                      >
-                        <span>Open Report Page</span>
-                        <ChevronRight className="h-3 w-3" />
-                      </Link>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Link
+                          to={buildPlayerRoute({ username: activeGame.white, tab: 'overview' })}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors inline-flex items-center gap-1"
+                        >
+                          <span>{activeGame.white} Profile</span>
+                        </Link>
+                        <Link
+                          to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors inline-flex items-center gap-1"
+                        >
+                          <span>Open Report Page</span>
+                          <ChevronRight className="h-3 w-3" />
+                        </Link>
+                      </div>
                     </div>
+
+                    {singleGameIntelligence && (
+                      <div className="space-y-2.5 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-slate-200">Single-Game Skill Radar</span>
+                          <div className="flex items-center gap-1">
+                            {([
+                              ['both', 'Both Overlay'],
+                              ['white', 'White'],
+                              ['black', 'Black'],
+                            ] as const).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => setReviewRadarView(mode)}
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                                  reviewRadarView === mode
+                                    ? 'bg-emerald-600 text-white border-emerald-500'
+                                    : 'bg-slate-900 text-slate-300 border-slate-700'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <RadarChart
+                          title="Single-Game Ability Profile"
+                          scopeLabel="Single-Game Scope"
+                          methodologyLabel={singleGameIntelligence.summary.methodology.formulaLabel}
+                          versionLabel={`Depth ${singleGameIntelligence.summary.methodology.targetDepth}`}
+                          compact={true}
+                          primaryName={
+                            reviewRadarView === 'black'
+                              ? `${activeGame.black} (Black)`
+                              : `${activeGame.white} (White)`
+                          }
+                          primaryColor={reviewRadarView === 'black' ? '#38bdf8' : '#10b981'}
+                          primaryMetrics={
+                            reviewRadarView === 'black'
+                              ? singleGameIntelligence.blackRadar
+                              : singleGameIntelligence.whiteRadar
+                          }
+                          secondaryName={
+                            reviewRadarView === 'both' ? `${activeGame.black} (Black)` : undefined
+                          }
+                          secondaryColor="#38bdf8"
+                          secondaryMetrics={
+                            reviewRadarView === 'both' ? singleGameIntelligence.blackRadar : undefined
+                          }
+                        />
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="text-center py-8 space-y-3">
