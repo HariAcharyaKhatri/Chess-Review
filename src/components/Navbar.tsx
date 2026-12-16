@@ -250,20 +250,20 @@ export const Navbar: React.FC = () => {
 
       {/* Mobile Header (< md): single top bar — no simultaneous duplicate desktop bar */}
       <header className="md:hidden sticky top-0 z-40 w-full border-b border-edge bg-nav">
-        <div className="flex h-14 items-center justify-between gap-2 px-3">
-          <Link to="/" className="flex items-center gap-2 shrink-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent text-accent-fg">
+        <div className="flex h-14 items-center justify-between gap-1 px-2.5 max-w-full">
+          <Link to="/" className="flex items-center gap-1.5 shrink-0 min-w-0">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-fg shrink-0">
               <Swords className="h-4 w-4" />
             </div>
-            <span className="text-base font-extrabold tracking-tight text-ink">
+            <span className="text-sm font-extrabold tracking-tight text-ink">
               Chess<span className="text-accent">Review</span>
             </span>
           </Link>
 
-          <div className="flex items-center gap-1.5" ref={moreMenuRef}>
+          <div className="flex items-center gap-0.5 shrink-0" ref={moreMenuRef}>
             <Link
               to="/live"
-              className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+              className={`px-1.5 py-1 rounded-lg text-[11px] font-semibold ${
                 isRouteActive('/live') ? 'bg-surface-selected text-accent' : 'text-ink-secondary hover:text-ink'
               }`}
             >
@@ -271,7 +271,7 @@ export const Navbar: React.FC = () => {
             </Link>
             <Link
               to="/player"
-              className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+              className={`px-1.5 py-1 rounded-lg text-[11px] font-semibold ${
                 isRouteActive('/player') ? 'bg-surface-selected text-accent' : 'text-ink-secondary hover:text-ink'
               }`}
             >
@@ -285,10 +285,10 @@ export const Navbar: React.FC = () => {
                 aria-expanded={moreMenuOpen}
                 aria-haspopup="menu"
                 aria-label="More navigation pages"
-                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold text-ink-secondary hover:text-ink hover:bg-surface-hover cursor-pointer"
+                className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg text-[11px] font-semibold text-ink-secondary hover:text-ink hover:bg-surface-hover cursor-pointer"
               >
                 <span>More</span>
-                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`h-3 w-3 transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {moreMenuOpen && (
@@ -323,15 +323,15 @@ export const Navbar: React.FC = () => {
               onClick={cycleTheme}
               aria-label="Toggle mobile theme"
               title={`Theme: ${themeLabel}`}
-              className="rounded-lg p-2 bg-surface border border-edge text-ink hover:bg-surface-hover cursor-pointer"
+              className="rounded-lg p-1.5 bg-surface border border-edge text-ink hover:bg-surface-hover cursor-pointer shrink-0"
             >
-              <ThemeIcon className="h-4 w-4 text-accent" />
+              <ThemeIcon className="h-3.5 w-3.5 text-accent" />
             </button>
 
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="rounded-lg p-2 text-ink-secondary hover:text-ink hover:bg-surface-hover cursor-pointer"
+              className="rounded-lg p-1.5 text-ink-secondary hover:text-ink hover:bg-surface-hover cursor-pointer shrink-0"
               aria-label="Toggle navigation menu"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

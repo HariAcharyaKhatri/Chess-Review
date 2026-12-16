@@ -718,7 +718,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
         {/* Profile Sub-Navigation */}
         <nav
           aria-label="Player profile sections"
-          className="flex items-center gap-1 overflow-x-auto bg-surface border border-edge p-1.5 rounded-2xl"
+          className="flex flex-wrap items-center gap-1 bg-surface border border-edge p-1.5 rounded-2xl"
         >
           {PROFILE_TABS.map((t) => {
             const Icon = t.icon;
@@ -764,15 +764,16 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     key={`${r.platform}:${r.format}`}
                     className="p-3 rounded-xl bg-surface-subtle border border-edge"
                   >
-                    <span className="text-[11px] font-semibold uppercase text-ink-muted block truncate">
-                      {r.label}
+                    <span className="text-xs font-bold uppercase text-ink-secondary block truncate">
+                      {r.label.replace(/^Chess\.com\s+/i, '').replace(/^Lichess\s+/i, '').replace(/^FIDE\s+/i, '')}
                     </span>
                     <strong className="text-xl font-extrabold font-mono text-ink block mt-0.5">
                       {r.currentRating ?? 'N/A'}
                     </strong>
-                    {r.peakRating && (
-                      <span className="text-[11px] font-mono text-ink-secondary">Peak {r.peakRating}</span>
-                    )}
+                    <span className="text-[11px] font-mono text-ink-muted block">
+                      {r.platform === 'chesscom' ? 'Chess.com' : r.platform === 'lichess' ? 'Lichess' : 'FIDE'}
+                      {r.peakRating ? ` • Peak ${r.peakRating}` : ''}
+                    </span>
                   </div>
                 ))}
               </div>
