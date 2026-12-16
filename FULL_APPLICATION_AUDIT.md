@@ -58,3 +58,14 @@ All 19 route patterns configured in [src/App.tsx](file:///d:/HARI%20KHATRI/Chess
   - Microsoft Edge (`msedge`): **4/4 PASS**
   - Google Chrome (`chrome`): **4/4 PASS** (combined Edge + Chrome run: **8/8 PASS** in 27.4s)
 - **CI Integration:** Added headless Playwright Chromium verification (`npx playwright install chromium` + `npx playwright test --project=chromium`) into [.github/workflows/deploy.yml](file:///d:/HARI%20KHATRI/Chess%20Review/.github/workflows/deploy.yml).
+
+---
+
+## 4. Phase 9.5 Remediation & Regression Sign-Off (`CR-951` — `CR-970`)
+
+Building on Phase 9.4 (`6170983`), Phase 9.5 consolidated five shared domain safety modules ([src/chess/fenUtils.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/fenUtils.ts), [src/chess/gameCompatibility.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/gameCompatibility.ts), [src/chess/wdlUtils.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/wdlUtils.ts), [src/chess/gameResultUtils.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/gameResultUtils.ts)) and resolved all 20 critical data-integrity, PGN/FEN round-trip, training-state, comparison-scope, tactical-perspective, and result-presentation defects:
+
+- **TypeScript (`npx tsc --noEmit`) & Production Build (`npm run build`):** **PASS** (0 errors; `vite v6.4.5`, 2,297 modules transformed).
+- **Vitest Suite (`npm test`):** **33 passed test files / 196 passed tests** (0 failed, 0 skipped), including 9 new `phase9_5*` regression test files covering Fixtures A–J.
+- **Playwright Cross-Browser E2E (`npx playwright test`):** **18 / 18 PASS** across **Chromium (`6/6`)**, **Microsoft Edge (`6/6`)**, and **Google Chrome (`6/6`)**, covering desktop (`1920x1080`, `1366x768`), mobile (`390x844`), and **Dark Charcoal** / **Light Day** themes with zero page/console errors and zero horizontal overflow.
+- **Reference Documentation:** [PHASE_9_5_BUG_REGISTER.md](file:///d:/HARI%20KHATRI/Chess%20Review/PHASE_9_5_BUG_REGISTER.md), [PHASE_9_5_REGRESSION_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/PHASE_9_5_REGRESSION_REPORT.md), [PGN_FEN_ROUND_TRIP_SPEC.md](file:///d:/HARI%20KHATRI/Chess%20Review/PGN_FEN_ROUND_TRIP_SPEC.md), [BACKUP_RESTORE_SAFETY.md](file:///d:/HARI%20KHATRI/Chess%20Review/BACKUP_RESTORE_SAFETY.md), and [GAME_IDENTITY_AND_UPDATE_RULES.md](file:///d:/HARI%20KHATRI/Chess%20Review/GAME_IDENTITY_AND_UPDATE_RULES.md).

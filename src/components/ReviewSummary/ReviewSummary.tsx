@@ -2,6 +2,8 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { GameMetadata, MoveAnalysis } from '../../types/chess';
 import { ClassificationService } from '../../chess/classification';
+import { formatWdlDisplay } from '../../chess/wdlUtils';
+import { getMoveNumberFromAnalysis, resolveGameInitialFen } from '../../chess/fenUtils';
 import { Lightbulb, Swords, AlertTriangle, ArrowRight, Target, Sparkles, Compass } from 'lucide-react';
 
 interface ReviewSummaryProps {
@@ -41,7 +43,7 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
   }
 
   const badge = ClassificationService.getBadgeDetails(activeMove.classification);
-  const moveNumber = Math.floor((activeMove.ply - 1) / 2) + 1;
+  const moveNumber = getMoveNumberFromAnalysis(activeMove, game.initialFen || resolveGameInitialFen(game).fen);
   const isWhite = activeMove.turn === 'w';
   const isMistakeOrBlunder = ['blunder', 'mistake', 'inaccuracy', 'missed_win'].includes(
     activeMove.classification
@@ -206,12 +208,17 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
           }
         >
           {activeMove.wdlAfter ? (
-            <>
-              WDL:{' '}
-              <strong className="text-slate-200 font-mono">
-                {Math.round(activeMove.wdlAfter.white)}/{Math.round(activeMove.wdlAfter.draw)}/{Math.round(activeMove.wdlAfter.black)}
-              </strong>
-            </>
+            (() => {
+              const formattedWdl = formatWdlDisplay(activeMove.wdlAfter, 0);
+              return (
+                <>
+                  WDL:{' '}
+                  <strong className="text-slate-200 font-mono" data-testid="review-summary-wdl">
+                    {formattedWdl.tripletLabel}
+                  </strong>
+                </>
+              );
+            })()
           ) : (
             <>
               Exp. Score: <strong className="text-slate-200 font-mono">{activeMove.winProbabilityAfter}%</strong>

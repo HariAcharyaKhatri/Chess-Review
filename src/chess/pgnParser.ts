@@ -1,6 +1,8 @@
 import { Chess } from 'chess.js';
 import { GameMetadata, TimeClass, GameResult } from '../types/chess';
 import { lookupOpening } from './openings';
+import { isStandardStartFen, resolveGameInitialFen, validateLegalFen } from './fenUtils';
+import { validateOngoingGameUpdate } from './gameCompatibility';
 
 export interface ParsedMove {
   ply: number;
@@ -130,20 +132,38 @@ export class PgnParser {
     }
 
     // Standard PGN multi-stage or single-stage: e.g. "40/7200:1800+30", "5400+30", "180+2", "60"
+    // Also normalizes unambiguous legacy reversed headers like "7200/40:1800+30" (seconds/moves)
     const stages = raw.split(':').map((s) => s.trim()).filter(Boolean);
     if (stages.length > 0 && stages.every((s) => /^(?:\d+\/)?\d+(?:\+\d+)?$/.test(s))) {
       let totalEstimated60 = 0;
       const stageDescriptions: string[] = [];
       const shortParts: string[] = [];
+      let hadReversedNotation = false;
+      let invalidStage = false;
 
       for (let i = 0; i < stages.length; i++) {
         const m = stages[i].match(/^(?:(\d+)\/)?(\d+)(?:\+(\d+))?$/);
-        if (!m) continue;
-        const moves = m[1] ? parseInt(m[1], 10) : null;
-        const baseSec = parseInt(m[2], 10);
+        if (!m) {
+          invalidStage = true;
+          break;
+        }
+        let moves = m[1] ? parseInt(m[1], 10) : null;
+        let baseSec = parseInt(m[2], 10);
         const incSec = m[3] ? parseInt(m[3], 10) : 0;
 
-        if (moves) {
+        if (moves !== null) {
+          if (moves <= 0 || baseSec <= 0) {
+            invalidStage = true;
+            break;
+          }
+          // Detect unambiguous reversed seconds/moves notation (e.g. "7200/40" instead of "40/7200")
+          if (moves >= 300 && baseSec >= 10 && baseSec <= 200) {
+            const actualSec = moves;
+            const actualMoves = baseSec;
+            moves = actualMoves;
+            baseSec = actualSec;
+            hadReversedNotation = true;
+          }
           totalEstimated60 += baseSec + incSec * moves;
           const mins = Math.round(baseSec / 60);
           shortParts.push(`${mins}m/${moves}${incSec ? `+${incSec}s` : ''}`);
@@ -151,6 +171,10 @@ export class PgnParser {
             `Stage ${i + 1}: ${moves} moves in ${mins} min${incSec ? ` + ${incSec}s/move` : ''}`
           );
         } else {
+          if (baseSec <= 0 && incSec <= 0) {
+            invalidStage = true;
+            break;
+          }
           const estMoves = stages.length > 1 ? 20 : 40;
           totalEstimated60 += baseSec + incSec * estMoves;
           const baseLabel = this.formatMinutesOrSeconds(baseSec);
@@ -163,17 +187,23 @@ export class PgnParser {
         }
       }
 
-      let tc: TimeClass;
-      if (totalEstimated60 < 180) tc = 'bullet';
-      else if (totalEstimated60 < 600) tc = 'blitz';
-      else if (totalEstimated60 < 2400) tc = 'rapid';
-      else tc = 'classical';
+      if (!invalidStage) {
+        let tc: TimeClass;
+        if (totalEstimated60 < 180) tc = 'bullet';
+        else if (totalEstimated60 < 600) tc = 'blitz';
+        else if (totalEstimated60 < 2400) tc = 'rapid';
+        else tc = 'classical';
 
-      return {
-        timeClass: tc,
-        display: `${classLabel(tc)} — ${shortParts.join(' + ')}`,
-        description: stages.length > 1 ? stageDescriptions.join(' • ') : stageDescriptions[0],
-      };
+        const descBase =
+          stages.length > 1 ? stageDescriptions.join(' • ') : stageDescriptions[0];
+        return {
+          timeClass: tc,
+          display: `${classLabel(tc)} — ${shortParts.join(' + ')}`,
+          description: hadReversedNotation
+            ? `${descBase} (normalized from legacy seconds/moves header)`
+            : descBase,
+        };
+      }
     }
 
     // Textual fallback if TimeControl itself is a word like "classical"
@@ -293,19 +323,35 @@ export class PgnParser {
     const date = PgnParser.sanitizeHeader((headers['Date'] || headers['UTCDate'] || new Date().toISOString().split('T')[0]) as string) || new Date().toISOString().split('T')[0];
     const timeControl = PgnParser.sanitizeHeader(headers['TimeControl']);
     const event = PgnParser.sanitizeHeader(headers['Event']);
-    const site = PgnParser.sanitizeHeader(headers['Site']);
-    const round = PgnParser.sanitizeHeader(headers['Round']);
+    const siteRaw = PgnParser.sanitizeHeader(headers['Site']);
+    const site = siteRaw && siteRaw !== '?' ? siteRaw : undefined;
+    const roundRaw = PgnParser.sanitizeHeader(headers['Round']);
+    const round = roundRaw && roundRaw !== '?' && roundRaw !== '-' ? roundRaw : undefined;
     const tcDetails = this.parseTimeControlDetails(timeControl, event);
     const timeClass = tcDetails.timeClass;
+
+    // Validate starting FEN if explicitly present in PGN headers (blocks adjacent kings / illegal setups)
+    const initialResolution = resolveGameInitialFen(
+      { initialFen: PgnParser.sanitizeHeader(headers['FEN']), pgn: normalizedPgn }
+    );
+    if (initialResolution.error) {
+      throw new Error(initialResolution.error);
+    }
 
     // Parse base & increment seconds when standard format (for genuine clock think-time delta)
     let tcBaseSec: number | undefined;
     let tcIncSec = 0;
     if (timeControl) {
-      const m = timeControl.trim().match(/^(?:\d+\/)?(\d+)(?:\+(\d+))?/);
+      const firstStage = timeControl.trim().split(':')[0]?.trim() || '';
+      const m = firstStage.match(/^(?:(\d+)\/)?(\d+)(?:\+(\d+))?$/);
       if (m) {
-        tcBaseSec = parseInt(m[1], 10);
-        tcIncSec = m[2] ? parseInt(m[2], 10) : 0;
+        let parsedFirst = m[1] ? parseInt(m[1], 10) : null;
+        let parsedBase = parseInt(m[2], 10);
+        if (parsedFirst !== null && parsedFirst >= 300 && parsedBase >= 10 && parsedBase <= 200) {
+          parsedBase = parsedFirst;
+        }
+        tcBaseSec = parsedBase;
+        tcIncSec = m[3] ? parseInt(m[3], 10) : 0;
       }
     }
 
@@ -449,6 +495,10 @@ export class PgnParser {
       importedAt: new Date().toISOString(),
       eco,
       openingName,
+      initialFen:
+        initialResolution.isCustomStart || headers['FEN']
+          ? initialResolution.fen
+          : undefined,
       pgn: pgnText,
       plyCount: moves.length,
       isPartial: result === '*',
@@ -506,18 +556,18 @@ export class PgnParser {
    * Creates a GameMetadata entry from a valid FEN position for direct Review Studio analysis.
    */
   static fromFen(fenText: string, title?: string): GameMetadata {
-    const cleanFen = fenText.trim();
-    const chess = new Chess();
-    try {
-      chess.load(cleanFen);
-    } catch {
-      throw new Error('Invalid FEN string. Please provide a valid Forsyth-Edwards Notation position.');
+    const check = validateLegalFen(fenText);
+    if (!check.valid || !check.normalizedFen) {
+      throw new Error(
+        check.error || 'Invalid FEN string. Please provide a valid Forsyth-Edwards Notation position.'
+      );
     }
 
-    const validFen = chess.fen();
+    const validFen = check.normalizedFen;
     const safeId = `fen_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const today = new Date().toISOString().split('T')[0];
-    const pgn = `[Event "${PgnParser.sanitizeHeader(title) || 'Custom FEN Position'}"]\n[Site "Chess Review"]\n[Date "${today}"]\n[White "White"]\n[Black "Black"]\n[Result "*"]\n[SetUp "1"]\n[FEN "${validFen}"]\n\n*`;
+    const cleanTitle = PgnParser.sanitizeHeader(title) || 'Custom FEN Position';
+    const pgn = `[Event "${cleanTitle}"]\n[Site "Chess Review"]\n[Date "${today}"]\n[White "White"]\n[Black "Black"]\n[Result "*"]\n[SetUp "1"]\n[FEN "${validFen}"]\n\n*`;
 
     return {
       id: safeId,
@@ -526,9 +576,10 @@ export class PgnParser {
       black: 'Black',
       result: '*',
       date: today,
-      event: PgnParser.sanitizeHeader(title) || 'Custom FEN Position',
-      timeClass: 'classical',
+      event: cleanTitle,
+      timeClass: 'unknown',
       openingName: 'Custom FEN Position',
+      initialFen: validFen,
       pgn,
       plyCount: 0,
       isPartial: true,
@@ -536,44 +587,67 @@ export class PgnParser {
   }
 
   /**
-   * Checks whether `updatedPgn` extends `existingPgn` along the same starting move sequence
-   * so ongoing (`*`) live games can be updated without losing cached evaluations or duplicating games.
+   * Checks whether `updatedPgn` cleanly extends or matches `existingPgn` without
+   * allowing unrelated games, swapped/mismatched players, or different starting FENs.
    */
-  static checkOngoingExtension(existingPgn: string, updatedPgn: string): {
+  static checkOngoingExtension(
+    existingPgn: string,
+    updatedPgn: string,
+    existingMeta?: Partial<GameMetadata>
+  ): {
+    compatible: boolean;
+    relationship: 'exact_match' | 'extension' | 'shorter' | 'divergent' | 'unrelated';
     isValidUpdatedPgn: boolean;
     isExtension: boolean;
     existingPlies: number;
     updatedPlies: number;
     addedPlies: number;
+    prefixPlies: number;
+    divergencePly: number | null;
+    reasons: string[];
     error?: string;
   } {
+    const existingCandidate: Pick<
+      GameMetadata,
+      'id' | 'pgn' | 'white' | 'black' | 'result' | 'sourceGameId' | 'url' | 'platform' | 'initialFen'
+    > = {
+      id: existingMeta?.id || 'existing',
+      pgn: existingPgn,
+      white: existingMeta?.white || '',
+      black: existingMeta?.black || '',
+      result: existingMeta?.result || '*',
+      sourceGameId: existingMeta?.sourceGameId,
+      url: existingMeta?.url,
+      platform: existingMeta?.platform || 'pgn_upload',
+      initialFen: existingMeta?.initialFen,
+    };
+
+    let candidateParsedMeta: Partial<GameMetadata> = {};
     try {
-      const oldParsed = this.parseGame(existingPgn);
-      const newParsed = this.parseGame(updatedPgn);
-      const minLen = Math.min(oldParsed.moves.length, newParsed.moves.length);
-      let compatible = true;
-      for (let i = 0; i < minLen; i++) {
-        if (oldParsed.moves[i].uci !== newParsed.moves[i].uci) {
-          compatible = false;
-          break;
-        }
-      }
-      return {
-        isValidUpdatedPgn: true,
-        isExtension: compatible && newParsed.moves.length >= oldParsed.moves.length,
-        existingPlies: oldParsed.moves.length,
-        updatedPlies: newParsed.moves.length,
-        addedPlies: Math.max(0, newParsed.moves.length - oldParsed.moves.length),
-      };
-    } catch (err: any) {
-      return {
-        isValidUpdatedPgn: false,
-        isExtension: false,
-        existingPlies: 0,
-        updatedPlies: 0,
-        addedPlies: 0,
-        error: err?.message || 'Invalid updated PGN',
-      };
+      const candidateMeta = this.parseGame(updatedPgn).metadata;
+      candidateParsedMeta = candidateMeta;
+    } catch {
+      // Let validateOngoingGameUpdate produce structured parse error below
     }
+
+    const candidate: Pick<
+      GameMetadata,
+      'pgn' | 'white' | 'black' | 'result' | 'sourceGameId' | 'url' | 'platform' | 'initialFen'
+    > = {
+      pgn: updatedPgn,
+      white: candidateParsedMeta.white || '',
+      black: candidateParsedMeta.black || '',
+      result: candidateParsedMeta.result || '*',
+      sourceGameId: candidateParsedMeta.sourceGameId,
+      url: candidateParsedMeta.url,
+      platform: candidateParsedMeta.platform || 'pgn_upload',
+      initialFen: candidateParsedMeta.initialFen || (isStandardStartFen(undefined) ? undefined : undefined),
+    };
+
+    const res = validateOngoingGameUpdate(existingCandidate, candidate);
+    return {
+      ...res,
+      error: res.reasons[0],
+    };
   }
 }

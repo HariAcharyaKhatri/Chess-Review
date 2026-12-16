@@ -13,6 +13,7 @@ import { ClassificationService } from '../chess/classification';
 import { analyzeOpening, isOpeningBookMove } from '../chess/openings';
 import { PgnParser } from '../chess/pgnParser';
 import { PositionService } from '../chess/positionService';
+import { getMoveDisplayMeta } from '../chess/fenUtils';
 import { engineClient } from '../engine/engineClient';
 import { storageService } from '../storage/indexedDb';
 import { PlayerSummaryService } from './playerSummaryService';
@@ -193,7 +194,8 @@ export class LiveSpectatorService {
 
     for (let i = 0; i < snapshot.movesSan.length; i++) {
       const ply = i + 1;
-      const turn: 'w' | 'b' = i % 2 === 0 ? 'w' : 'b';
+      const moveMeta = getMoveDisplayMeta(ply, snapshot.initialFen);
+      const turn: 'w' | 'b' = moveMeta.turn;
       const san = snapshot.movesSan[i];
       const uci = snapshot.movesUci[i];
       const fenBefore = snapshot.fens[i];
@@ -206,7 +208,7 @@ export class LiveSpectatorService {
         const cp = Math.max(-1000, Math.min(1000, AccuracyService.scoreToCentipawns(ea.score)));
         evalCurve.push({
           ply,
-          label: `${Math.ceil(ply / 2)}${turn === 'w' ? '.' : '...'}${san}`,
+          label: `${moveMeta.prefix}${san}`,
           cpPawns: Math.round((cp / 100) * 100) / 100,
         });
       }
@@ -297,7 +299,9 @@ export class LiveSpectatorService {
       updatedAt: new Date().toISOString(),
     };
 
-    const savedGame = await storageService.updateOngoingGame(gameMeta);
+    const savedGame = await storageService.updateOngoingGame(gameMeta, {
+      allowBroadcastCorrection: true,
+    });
     const engineSettings = await storageService.getSettings().catch(() => undefined);
     const mode = engineSettings?.accuracyMode || 'standard';
 

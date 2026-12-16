@@ -11,6 +11,7 @@ export type TacticalPatternType =
   | 'discovered_check'
   | 'hanging_piece'
   | 'back_rank_mate'
+  | 'smothered_mate'
   | 'forced_mate'
   | 'pawn_promotion'
   | 'sacrifice';
@@ -241,15 +242,58 @@ export class TacticalDetectionService {
         });
       }
 
-      // 2. Back-rank mate / Forced mate
+      // 2. Mate classification: distinguish true Back-Rank Checkmate / Smothered Mate vs general Checkmate
       if (after.isCheckmate()) {
         const enemyKingSq = this.findKingSquare(after, enemy);
-        const isBackRank =
-          enemyKingSq && ((enemy === 'w' && enemyKingSq.endsWith('1')) || (enemy === 'b' && enemyKingSq.endsWith('8')));
+        const homeRank = enemy === 'w' ? '1' : '8';
+        const escapeRank = enemy === 'w' ? '2' : '7';
+
+        let isBackRank = false;
+        let isSmothered = false;
+
+        if (enemyKingSq && enemyKingSq.endsWith(homeRank)) {
+          const [kf] = sqToCoords(enemyKingSq);
+          let friendlyForwardBlocks = 0;
+          for (const df of [-1, 0, 1]) {
+            const sqForward = coordsToSq(kf + df, parseInt(escapeRank, 10) - 1);
+            if (!sqForward) continue;
+            const p = after.get(sqForward);
+            if (p && p.color === enemy) {
+              friendlyForwardBlocks++;
+            }
+          }
+          const attackerOnBackRank = to.endsWith(homeRank) && (moveObj.piece === 'r' || moveObj.piece === 'q');
+          isBackRank = attackerOnBackRank && friendlyForwardBlocks >= 2;
+        }
+
+        if (enemyKingSq && moveObj.piece === 'n') {
+          const [kf, kr] = sqToCoords(enemyKingSq);
+          let emptyEscape = 0;
+          for (let df = -1; df <= 1; df++) {
+            for (let dr = -1; dr <= 1; dr++) {
+              if (df === 0 && dr === 0) continue;
+              const adj = coordsToSq(kf + df, kr + dr);
+              if (adj && !after.get(adj)) emptyEscape++;
+            }
+          }
+          isSmothered = emptyEscape === 0;
+        }
+
+        const mateType: TacticalPattern['type'] = isBackRank
+          ? 'back_rank_mate'
+          : isSmothered
+          ? 'smothered_mate'
+          : 'forced_mate';
+        const mateLabel = isBackRank
+          ? 'Back-Rank Checkmate'
+          : isSmothered
+          ? 'Smothered Checkmate'
+          : 'Checkmate';
+
         patterns.push({
           id: `mate-${to}`,
-          type: isBackRank ? 'back_rank_mate' : 'forced_mate',
-          label: isBackRank ? 'Back-Rank Checkmate' : 'Checkmate',
+          type: mateType,
+          label: mateLabel,
           side,
           squares: enemyKingSq ? [to, enemyKingSq] : [to],
           pieces: [`${moveObj.piece}@${to}`],
@@ -262,6 +306,8 @@ export class TacticalDetectionService {
           confidence: 'verified',
           explanation: isBackRank
             ? `Delivers back-rank checkmate on ${to} against the trapped king.`
+            : isSmothered
+            ? `Delivers smothered checkmate with ${moveObj.san}.`
             : `Delivers immediate checkmate with ${moveObj.san}.`,
         });
       }

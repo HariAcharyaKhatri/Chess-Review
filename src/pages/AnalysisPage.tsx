@@ -8,6 +8,7 @@ import { DeviceMonitor } from '../services/deviceMonitor';
 import { GameTable } from '../components/GameTable/GameTable';
 import { parseGameIdsParam } from '../utils/routes';
 import { sortGamesChronologically } from '../utils/gameSorting';
+import { formatEstimatedDuration } from '../chess/gameResultUtils';
 import {
   Play,
   Cpu,
@@ -683,7 +684,7 @@ export const AnalysisPage: React.FC = () => {
                     <div className="flex justify-between">
                       <span className="text-slate-400">Estimated Duration:</span>
                       <strong className="text-emerald-400 font-mono">
-                        ~{Math.ceil(workloadEstimate.estimatedSeconds / 60)} min ({workloadEstimate.estimatedSeconds}s)
+                        {formatEstimatedDuration(workloadEstimate.estimatedSeconds)}
                       </strong>
                     </div>
                     <div className="flex justify-between">

@@ -1,6 +1,7 @@
 import { GameAnalysisResult, GameMetadata, MoveAnalysis } from '../types/chess';
 import { AccuracyService } from '../chess/accuracy';
 import { TacticalDetectionService, TacticalPattern } from './tacticalDetectionService';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export type CriticalMomentKind =
   | 'first_major_mistake'
@@ -45,6 +46,7 @@ export class CriticalMomentsService {
       };
     }
 
+    const startingFen = moves[0]?.fenBefore;
     const moments: CriticalMoment[] = [];
     let firstMajorMistakeFound = false;
     let largestSwingMove: { move: MoveAnalysis; swing: number } | null = null;
@@ -62,7 +64,7 @@ export class CriticalMomentsService {
         largestSwingMove = { move: m, swing };
       }
 
-      const moveNumber = Math.ceil(m.ply / 2);
+      const moveNumber = getMoveNumberFromAnalysis(m, startingFen);
       const playerLabel = m.turn === 'w' ? 'White' : 'Black';
 
       // Missed mate
@@ -182,7 +184,7 @@ export class CriticalMomentsService {
 
     if (largestSwingMove && !moments.some((m) => m.ply === largestSwingMove!.move.ply) && largestSwingMove.swing >= 150) {
       const m = largestSwingMove.move;
-      const moveNumber = Math.ceil(m.ply / 2);
+      const moveNumber = getMoveNumberFromAnalysis(m, startingFen);
       moments.push({
         id: `cm-swing-${m.ply}`,
         ply: m.ply,

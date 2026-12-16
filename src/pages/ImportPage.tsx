@@ -59,6 +59,9 @@ export const ImportPage: React.FC = () => {
   const [retrievedGames, setRetrievedGames] = useState<GameMetadata[]>([]);
   const [newlyImportedIds, setNewlyImportedIds] = useState<string[]>([]);
   const [selectedRetrievedIds, setSelectedRetrievedIds] = useState<Set<string>>(new Set());
+  const [pendingPreviewGames, setPendingPreviewGames] = useState<GameMetadata[]>([]);
+  const [selectedPendingIds, setSelectedPendingIds] = useState<Set<string>>(new Set());
+  const [isPreviewPendingSave, setIsPreviewPendingSave] = useState(false);
   const [importedGames, setImportedGames] = useState<GameMetadata[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [previewGame, setPreviewGame] = useState<GameMetadata | null>(null);
@@ -93,17 +96,91 @@ export const ImportPage: React.FC = () => {
     navigate(buildReviewRoute(gameId, { autoReview: true, forceReanalyse, depth }));
   };
 
+  const commitGamesToLibrary = async (
+    gamesToCommit: GameMetadata[],
+    options?: {
+      totalDetected?: number;
+      requested?: number;
+      retrieved?: number;
+      unsupported?: number;
+      archiveErrors?: string[];
+      errors?: { index: number; reason: string; preview: string }[];
+      successLabel?: string;
+    }
+  ) => {
+    if (gamesToCommit.length === 0) return null;
+    const { savedCount, skippedDuplicates, savedGames } = await storageService.saveGamesIdempotent(gamesToCommit);
+    await loadGames();
+    setPendingPreviewGames([]);
+    setSelectedPendingIds(new Set());
+    setIsPreviewPendingSave(false);
+    setRetrievedGames(gamesToCommit);
+    const newIds = savedGames.map((g) => g.id);
+    setNewlyImportedIds(newIds);
+    setSelectedRetrievedIds(new Set(gamesToCommit.map((g) => g.id)));
+    try {
+      sessionStorage.setItem('chess_review_last_retrieved_ids', JSON.stringify(gamesToCommit.map((g) => g.id)));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    const totalDetected = options?.totalDetected ?? gamesToCommit.length;
+    const errors = options?.errors ?? [];
+    setImportReport({
+      requested: options?.requested ?? totalDetected,
+      retrieved: options?.retrieved ?? gamesToCommit.length,
+      detected: totalDetected,
+      imported: savedCount,
+      duplicates: skippedDuplicates,
+      unsupported: options?.unsupported ?? 0,
+      archiveErrors: options?.archiveErrors ?? [],
+      errors,
+    });
+
+    if (gamesToCommit.length === 1 && errors.length === 0) {
+      setPreviewGame(gamesToCommit[0]);
+    }
+
+    setSuccessMessage(
+      options?.successLabel ||
+        `Imported ${savedCount} game(s) into library (${skippedDuplicates} already saved${
+          errors.length > 0 ? `, ${errors.length} failed` : ''
+        }).`
+    );
+    return { savedCount, skippedDuplicates, savedGames };
+  };
+
+  const ensurePreviewGameSavedAndNavigate = async (
+    game: GameMetadata,
+    mode: 'review_only' | 'analyse',
+    depth?: number
+  ) => {
+    const existing = importedGames.find((g) => g.id === game.id);
+    if (!existing) {
+      await commitGamesToLibrary([game]);
+    } else {
+      setIsPreviewPendingSave(false);
+    }
+    if (mode === 'analyse') {
+      launchDirectReview(game.id, depth, Boolean(resultsMap.has(game.id)));
+    } else {
+      navigate(buildReviewRoute(game.id));
+    }
+  };
+
   const handleLoadSample = async () => {
     setError(null);
     setImportReport(null);
+    setRetrievedGames([]);
     setPlatform('pgn');
     setPgnInput(SAMPLE_PGN);
     try {
       const parsed = PgnParser.parseGame(SAMPLE_PGN);
-      await storageService.saveGamesIdempotent([parsed.metadata]);
-      await loadGames();
+      setPendingPreviewGames([parsed.metadata]);
+      setSelectedPendingIds(new Set([parsed.metadata.id]));
       setPreviewGame(parsed.metadata);
-      setSuccessMessage('Sample GM game loaded and saved. Preview ready below — open board or click Analyse Game!');
+      setIsPreviewPendingSave(true);
+      setSuccessMessage('Sample GM game parsed for preview (not saved yet). Import or choose an analysis mode below.');
     } catch (err: any) {
       setError(err.message);
     }
@@ -115,6 +192,7 @@ export const ImportPage: React.FC = () => {
     setSuccessMessage(null);
     setImportReport(null);
     setPreviewGame(null);
+    setIsPreviewPendingSave(false);
     setIsFetching(true);
 
     try {
@@ -152,10 +230,21 @@ export const ImportPage: React.FC = () => {
       } else if (platform === 'fen') {
         if (!fenInput.trim()) throw new Error('Please enter a valid FEN position');
         const meta = PgnParser.fromFen(fenInput);
-        fetched = [meta];
-        requestedCount = 1;
-        retrievedCount = 1;
-        totalDetected = 1;
+        setRetrievedGames([]);
+        setPendingPreviewGames([meta]);
+        setSelectedPendingIds(new Set([meta.id]));
+        setPreviewGame(meta);
+        setIsPreviewPendingSave(true);
+        setImportReport({
+          requested: 1,
+          retrieved: 1,
+          detected: 1,
+          imported: 0,
+          duplicates: 0,
+          errors: [],
+        });
+        setSuccessMessage('FEN position validated for preview (not yet saved to library).');
+        return;
       } else {
         if (!pgnInput.trim()) throw new Error('Please paste or upload valid PGN text');
         const detailed = PgnParser.parseMultiPgnDetailed(pgnInput);
@@ -179,43 +268,42 @@ export const ImportPage: React.FC = () => {
           );
         }
         fetched = detailed.validGames.map((p) => p.metadata);
+        const existingIds = new Set(importedGames.map((g) => g.id));
+        const duplicatePreviewCount = fetched.filter((g) => existingIds.has(g.id)).length;
+        setRetrievedGames([]);
+        setPendingPreviewGames(fetched);
+        setSelectedPendingIds(new Set(fetched.map((g) => g.id)));
+        setIsPreviewPendingSave(true);
+        if (fetched.length === 1 && parseErrors.length === 0) {
+          setPreviewGame(fetched[0]);
+        }
+        setImportReport({
+          requested: requestedCount,
+          retrieved: retrievedCount,
+          detected: totalDetected,
+          imported: 0,
+          duplicates: duplicatePreviewCount,
+          unsupported: unsupportedCount,
+          archiveErrors,
+          errors: parseErrors,
+        });
+        setSuccessMessage(
+          `Parsed ${fetched.length} game(s) for preview (not yet saved to library). Click Import Selected or launch analysis below.`
+        );
+        return;
       }
 
-      const { savedCount, skippedDuplicates, savedGames } = await storageService.saveGamesIdempotent(fetched);
-      await loadGames();
-      setRetrievedGames(fetched);
-      const newIds = savedGames.map((g) => g.id);
-      setNewlyImportedIds(newIds);
-      setSelectedRetrievedIds(new Set(fetched.map((g) => g.id)));
-      try {
-        sessionStorage.setItem('chess_review_last_retrieved_ids', JSON.stringify(fetched.map((g) => g.id)));
-      } catch {
-        // Ignore storage quota errors
-      }
-
-      setImportReport({
+      const committed = await commitGamesToLibrary(fetched, {
         requested: requestedCount,
         retrieved: retrievedCount,
-        detected: totalDetected,
-        imported: savedCount,
-        duplicates: skippedDuplicates,
+        totalDetected,
         unsupported: unsupportedCount,
         archiveErrors,
         errors: parseErrors,
       });
-
-      if (fetched.length === 1 && parseErrors.length === 0) {
-        setPreviewGame(fetched[0]);
+      if (committed && (fetched.length !== 1 || parseErrors.length > 0)) {
         setSuccessMessage(
-          platform === 'fen'
-            ? 'FEN position validated and saved! Open Review Studio to analyze live.'
-            : skippedDuplicates > 0
-            ? 'Game already in library (duplicate skipped). Preview ready below!'
-            : 'Game parsed and saved! Preview ready below — choose an analysis mode to start.'
-        );
-      } else {
-        setSuccessMessage(
-          `Retrieved ${retrievedCount} game(s): ${savedCount} newly imported, ${skippedDuplicates} already saved${
+          `Retrieved ${retrievedCount} game(s): ${committed.savedCount} newly imported, ${committed.skippedDuplicates} already saved${
             parseErrors.length > 0 ? `, ${parseErrors.length} failed` : ''
           }${unsupportedCount > 0 ? `, ${unsupportedCount} unsupported` : ''}.`
         );
@@ -229,6 +317,7 @@ export const ImportPage: React.FC = () => {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     const reader = new FileReader();
@@ -237,6 +326,8 @@ export const ImportPage: React.FC = () => {
         setError(null);
         setSuccessMessage(null);
         setImportReport(null);
+        setRetrievedGames([]);
+        setPreviewGame(null);
         const text = event.target?.result as string;
         setPgnInput(text);
         const detailed = PgnParser.parseMultiPgnDetailed(text);
@@ -252,24 +343,25 @@ export const ImportPage: React.FC = () => {
           setError(detailed.errors[0]?.reason || 'No valid games found in uploaded PGN file.');
           return;
         }
-        const games = detailed.validGames.map((p) => p.metadata);
-        const { savedCount, skippedDuplicates } = await storageService.saveGamesIdempotent(games);
-        await loadGames();
-        if (games.length === 1 && detailed.errors.length === 0) {
-          setPreviewGame(games[0]);
+        const parsedGames = detailed.validGames.map((p) => p.metadata);
+        const existingIds = new Set(importedGames.map((g) => g.id));
+        const duplicatePreviewCount = parsedGames.filter((g) => existingIds.has(g.id)).length;
+        setPendingPreviewGames(parsedGames);
+        setSelectedPendingIds(new Set(parsedGames.map((g) => g.id)));
+        setIsPreviewPendingSave(true);
+        if (parsedGames.length === 1 && detailed.errors.length === 0) {
+          setPreviewGame(parsedGames[0]);
         }
-        if (detailed.totalDetected > 1 || detailed.errors.length > 0 || skippedDuplicates > 0) {
-          setImportReport({
-            detected: detailed.totalDetected,
-            imported: savedCount,
-            duplicates: skippedDuplicates,
-            errors: detailed.errors,
-          });
-        }
+        setImportReport({
+          detected: detailed.totalDetected,
+          imported: 0,
+          duplicates: duplicatePreviewCount,
+          errors: detailed.errors,
+        });
         setSuccessMessage(
-          `File processed: ${savedCount} game(s) imported, ${skippedDuplicates} duplicate(s) skipped${
-            detailed.errors.length > 0 ? `, ${detailed.errors.length} invalid` : ''
-          }.`
+          `Parsed ${parsedGames.length} game(s) from "${file.name}" for preview (not yet saved).${
+            detailed.errors.length > 0 ? ` ${detailed.errors.length} invalid.` : ''
+          }`
         );
       } catch (err: any) {
         setError(err.message || 'Error parsing uploaded PGN');
@@ -494,6 +586,122 @@ export const ImportPage: React.FC = () => {
                 </div>
               )}
 
+              {pendingPreviewGames.length > 0 && (
+                <div className="p-3 rounded-xl bg-slate-950/90 border border-amber-500/35 text-xs space-y-2.5" data-testid="pending-pgn-preview">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-semibold text-amber-300">
+                      Preview (Not Yet Saved) — {pendingPreviewGames.length} parsed
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={selectedPendingIds.size === 0}
+                        onClick={async () => {
+                          const selected = pendingPreviewGames.filter((g) => selectedPendingIds.has(g.id));
+                          await commitGamesToLibrary(selected);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                      >
+                        Import Selected ({selectedPendingIds.size})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedPendingIds.size === 0}
+                        onClick={async () => {
+                          const selected = pendingPreviewGames.filter((g) => selectedPendingIds.has(g.id));
+                          const committed = await commitGamesToLibrary(selected);
+                          if (!committed) return;
+                          if (selected.length === 1) {
+                            launchDirectReview(selected[0].id, 12);
+                          } else {
+                            navigate(buildAnalysisRoute({ gameIds: selected.map((g) => g.id), source: 'selected' }));
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                      >
+                        Import &amp; Analyse Selected ({selectedPendingIds.size})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingPreviewGames([]);
+                          setSelectedPendingIds(new Set());
+                          setPreviewGame(null);
+                          setIsPreviewPendingSave(false);
+                          setImportReport(null);
+                          setSuccessMessage('Preview cleared. No games were saved to your library.');
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-[11px] cursor-pointer"
+                      >
+                        Cancel Preview
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPendingIds(new Set(pendingPreviewGames.map((g) => g.id)))}
+                      className="hover:text-emerald-400 underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPendingIds(new Set())}
+                      className="hover:text-slate-200 underline cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                    <span className="ml-auto font-mono text-slate-400">
+                      Selected: {selectedPendingIds.size}/{pendingPreviewGames.length}
+                    </span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-800/80">
+                    {pendingPreviewGames.map((g) => {
+                      const alreadyInDb = importedGames.some((ex) => ex.id === g.id);
+                      const checked = selectedPendingIds.has(g.id);
+                      return (
+                        <div key={g.id} className="py-2 flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setSelectedPendingIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(g.id)) next.delete(g.id);
+                                  else next.add(g.id);
+                                  return next;
+                                });
+                              }}
+                              className="rounded border-slate-700 bg-slate-900 text-emerald-500"
+                            />
+                            <div className="min-w-0 truncate">
+                              <span className="text-slate-200 font-medium">{g.white}</span>
+                              <span className="text-slate-500 mx-1">vs</span>
+                              <span className="text-slate-200 font-medium">{g.black}</span>
+                              <span className="text-slate-400 ml-2 text-[10px]">
+                                {g.result} · {g.timeControlDisplay || g.timeClass} · {g.date}
+                              </span>
+                              <span
+                                className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                  alreadyInDb
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-sky-500/15 text-sky-300'
+                                }`}
+                              >
+                                {alreadyInDb ? 'Already Saved' : 'Pending'}
+                              </span>
+                            </div>
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {retrievedGames.length > 0 && (
                 <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs space-y-2.5" data-testid="retrieved-games-panel">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -622,7 +830,7 @@ export const ImportPage: React.FC = () => {
               <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
                 <div>
                   <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-400 block">
-                    Ready for Analysis
+                    {isPreviewPendingSave ? 'Preview Only — Not Saved Yet' : 'Ready for Analysis'}
                   </span>
                   <h3 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
                     {previewGame.white}{' '}
@@ -641,17 +849,32 @@ export const ImportPage: React.FC = () => {
               </div>
 
               {previewGame.platform === 'manual' ? (
-                <Link
-                  to={`/review?gameId=${encodeURIComponent(previewGame.id)}`}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg transition-colors flex items-center justify-center gap-2"
-                >
-                  <Cpu className="h-4 w-4" />
-                  <span>Open in Review Studio (Live Engine)</span>
-                </Link>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {isPreviewPendingSave && (
+                    <button
+                      type="button"
+                      onClick={() => commitGamesToLibrary([previewGame])}
+                      className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-bold text-xs cursor-pointer"
+                    >
+                      Save FEN to Library
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => ensurePreviewGameSavedAndNavigate(previewGame, 'review_only')}
+                    className={`py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                      isPreviewPendingSave ? '' : 'sm:col-span-2'
+                    }`}
+                  >
+                    <Cpu className="h-4 w-4" />
+                    <span>Open in Review Studio (Live Engine)</span>
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-2">
                   <button
-                    onClick={() => launchDirectReview(previewGame.id, 12)}
+                    type="button"
+                    onClick={() => ensurePreviewGameSavedAndNavigate(previewGame, 'analyse', 12)}
                     className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-900/40 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="h-4 w-4" />
@@ -660,26 +883,29 @@ export const ImportPage: React.FC = () => {
 
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <button
-                      onClick={() => launchDirectReview(previewGame.id, 10)}
+                      type="button"
+                      onClick={() => ensurePreviewGameSavedAndNavigate(previewGame, 'analyse', 10)}
                       className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Zap className="h-3.5 w-3.5 text-amber-400" />
                       <span>Quick (d10)</span>
                     </button>
                     <button
-                      onClick={() => launchDirectReview(previewGame.id, 15)}
+                      type="button"
+                      onClick={() => ensurePreviewGameSavedAndNavigate(previewGame, 'analyse', 15)}
                       className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Cpu className="h-3.5 w-3.5 text-indigo-400" />
                       <span>Deep (d15)</span>
                     </button>
-                    <Link
-                      to={`/review?gameId=${encodeURIComponent(previewGame.id)}`}
-                      className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white font-semibold transition-colors flex items-center justify-center gap-1"
+                    <button
+                      type="button"
+                      onClick={() => ensurePreviewGameSavedAndNavigate(previewGame, 'review_only')}
+                      className="py-2 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <Play className="h-3.5 w-3.5 text-emerald-400" />
                       <span>Open Board</span>
-                    </Link>
+                    </button>
                   </div>
                 </div>
               )}

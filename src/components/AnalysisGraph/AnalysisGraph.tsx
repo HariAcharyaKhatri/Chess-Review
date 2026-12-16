@@ -10,11 +10,13 @@ import {
 } from 'recharts';
 import { MoveAnalysis } from '../../types/chess';
 import { AccuracyService } from '../../chess/accuracy';
+import { formatMoveLabel } from '../../chess/fenUtils';
 
 interface AnalysisGraphProps {
   moves: MoveAnalysis[];
   currentPly: number;
   onSelectPly: (ply: number) => void;
+  initialFen?: string;
   className?: string;
 }
 
@@ -22,11 +24,13 @@ export const AnalysisGraph: React.FC<AnalysisGraphProps> = ({
   moves,
   currentPly,
   onSelectPly,
+  initialFen,
   className = '',
 }) => {
   const [graphMode, setGraphMode] = useState<'eval' | 'wdl'>('eval');
   const hasRealWdl = moves.some((m) => m.wdlAfter && m.wdlAfter.source !== 'unavailable');
   const activeMode = graphMode === 'wdl' && hasRealWdl ? 'wdl' : 'eval';
+  const resolvedStartFen = initialFen || moves[0]?.fenBefore;
 
   const data = [
     {
@@ -48,7 +52,7 @@ export const AnalysisGraph: React.FC<AnalysisGraphProps> = ({
       return {
         ply: m.ply,
         evalVal: evalInPawns,
-        label: `${Math.floor((m.ply - 1) / 2) + 1}${m.turn === 'w' ? '.' : '...'}${m.san}`,
+        label: formatMoveLabel(m.ply, m.san, resolvedStartFen, true),
         turn: m.turn,
         move: m.san,
         classification: m.classification,

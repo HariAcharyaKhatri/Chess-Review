@@ -21,6 +21,145 @@ import {
   syncAppearanceFromSettings,
 } from '../utils/appearancePreferences';
 import { applyThemeMode } from '../utils/themeManager';
+import {
+  IncompatibleGameUpdateError,
+  OngoingUpdateOptions,
+  validateOngoingGameUpdate,
+} from '../chess/gameCompatibility';
+
+export const BACKUP_SCHEMA_VERSION = 4;
+
+export type BackupImportMode = 'merge' | 'replace';
+
+export interface BackupSettingConflict {
+  key: string;
+  label: string;
+  current: unknown;
+  incoming: unknown;
+}
+
+export interface BackupPreviewSummary {
+  valid: boolean;
+  error?: string;
+  schemaVersion: number;
+  exportedAt?: string;
+  gamesCount: number;
+  analysisResultsCount: number;
+  gameSummariesCount: number;
+  sessionsCount: number;
+  playerIdentitiesCount: number;
+  ratingSnapshotsCount: number;
+  profileSnapshotsCount: number;
+  syncCheckpointsCount: number;
+  liveBroadcastsCount: number;
+  includesSettings: boolean;
+  sanitizedSettings: Partial<EngineSettings>;
+  includesTrainingData: boolean;
+  puzzleProgressCount: number;
+  repertoiresCount: number;
+  openingMasteryCount: number;
+  duplicateGamesCount: number;
+  conflictingResultsCount: number;
+  conflictingIdentitiesCount: number;
+  settingsConflicts: BackupSettingConflict[];
+  warnings: string[];
+}
+
+const SETTING_CONFLICT_LABELS: Array<{ key: keyof EngineSettings; label: string }> = [
+  { key: 'depth', label: 'Analysis Depth' },
+  { key: 'preset', label: 'Analysis Preset' },
+  { key: 'engineVariant', label: 'Engine Variant' },
+  { key: 'accuracyMode', label: 'Accuracy Formula' },
+  { key: 'multipv', label: 'Multi-PV Lines' },
+  { key: 'threads', label: 'CPU Threads' },
+  { key: 'hashMb', label: 'Hash Memory (MB)' },
+  { key: 'themeMode', label: 'Theme Mode' },
+  { key: 'boardTheme', label: 'Board Theme' },
+  { key: 'pieceStyle', label: 'Piece Style' },
+];
+
+export function sanitizeBackupSettings(rawSettings: any): Partial<EngineSettings> {
+  const sanitizedSettings: Partial<EngineSettings> = {};
+  if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
+    return sanitizedSettings;
+  }
+  if (typeof rawSettings.depth === 'number' && Number.isFinite(rawSettings.depth) && rawSettings.depth >= 6 && rawSettings.depth <= 22) {
+    sanitizedSettings.depth = rawSettings.depth;
+  }
+  if (typeof rawSettings.movetimeMs === 'number' && Number.isFinite(rawSettings.movetimeMs) && rawSettings.movetimeMs >= 200) {
+    sanitizedSettings.movetimeMs = rawSettings.movetimeMs;
+  }
+  if (typeof rawSettings.threads === 'number' && Number.isFinite(rawSettings.threads) && rawSettings.threads >= 1) {
+    sanitizedSettings.threads = rawSettings.threads;
+  }
+  if (typeof rawSettings.hashMb === 'number' && Number.isFinite(rawSettings.hashMb) && rawSettings.hashMb >= 16) {
+    sanitizedSettings.hashMb = rawSettings.hashMb;
+  }
+  if (typeof rawSettings.sessionTimeLimitMinutes === 'number' && Number.isFinite(rawSettings.sessionTimeLimitMinutes)) {
+    sanitizedSettings.sessionTimeLimitMinutes = rawSettings.sessionTimeLimitMinutes;
+  }
+  if (isValidBoardTheme(rawSettings.boardTheme)) {
+    sanitizedSettings.boardTheme = rawSettings.boardTheme;
+  }
+  if (isValidPieceStyle(rawSettings.pieceStyle)) {
+    sanitizedSettings.pieceStyle = rawSettings.pieceStyle;
+  }
+  if (['dark', 'light', 'system'].includes(rawSettings.themeMode)) {
+    sanitizedSettings.themeMode = rawSettings.themeMode;
+  }
+  if (typeof rawSettings.showCoordinates === 'boolean') {
+    sanitizedSettings.showCoordinates = rawSettings.showCoordinates;
+  }
+  if (['fast', 'normal', 'none'].includes(rawSettings.animationSpeed)) {
+    sanitizedSettings.animationSpeed = rawSettings.animationSpeed;
+  }
+  if (typeof rawSettings.showLegalMoveMarkers === 'boolean') {
+    sanitizedSettings.showLegalMoveMarkers = rawSettings.showLegalMoveMarkers;
+  }
+  if (typeof rawSettings.showLastMoveHighlight === 'boolean') {
+    sanitizedSettings.showLastMoveHighlight = rawSettings.showLastMoveHighlight;
+  }
+  if (typeof rawSettings.soundEnabled === 'boolean') {
+    sanitizedSettings.soundEnabled = rawSettings.soundEnabled;
+  }
+  if (['fast', 'balanced', 'deep', 'custom'].includes(rawSettings.preset)) {
+    sanitizedSettings.preset = rawSettings.preset;
+  }
+  if (['auto', 'lite', 'full'].includes(rawSettings.engineVariant)) {
+    sanitizedSettings.engineVariant = rawSettings.engineVariant;
+  }
+  if (['standard', 'lichess', 'balanced'].includes(rawSettings.accuracyMode)) {
+    sanitizedSettings.accuracyMode = rawSettings.accuracyMode;
+  }
+  if (['full', 'summary_only', 'temporary'].includes(rawSettings.retentionMode)) {
+    sanitizedSettings.retentionMode = rawSettings.retentionMode;
+  }
+  if (typeof rawSettings.fairPlayUsername === 'string') {
+    sanitizedSettings.fairPlayUsername = rawSettings.fairPlayUsername;
+  }
+  if (typeof rawSettings.showWdl === 'boolean') {
+    sanitizedSettings.showWdl = rawSettings.showWdl;
+  }
+  if (typeof rawSettings.humanPredictionEnabled === 'boolean') {
+    sanitizedSettings.humanPredictionEnabled = rawSettings.humanPredictionEnabled;
+  }
+  if (typeof rawSettings.humanSelfElo === 'number' && Number.isFinite(rawSettings.humanSelfElo) && rawSettings.humanSelfElo >= 400 && rawSettings.humanSelfElo <= 3200) {
+    sanitizedSettings.humanSelfElo = rawSettings.humanSelfElo;
+  }
+  if (typeof rawSettings.humanOppoElo === 'number' && Number.isFinite(rawSettings.humanOppoElo) && rawSettings.humanOppoElo >= 400 && rawSettings.humanOppoElo <= 3200) {
+    sanitizedSettings.humanOppoElo = rawSettings.humanOppoElo;
+  }
+  if (typeof rawSettings.showHumanArrow === 'boolean') {
+    sanitizedSettings.showHumanArrow = rawSettings.showHumanArrow;
+  }
+  if (typeof rawSettings.autoAnalyze === 'boolean') {
+    sanitizedSettings.autoAnalyze = rawSettings.autoAnalyze;
+  }
+  if (typeof rawSettings.multipv === 'number' && Number.isFinite(rawSettings.multipv) && rawSettings.multipv >= 1 && rawSettings.multipv <= 5) {
+    sanitizedSettings.multipv = rawSettings.multipv;
+  }
+  return sanitizedSettings;
+}
 
 export const DEFAULT_SETTINGS: EngineSettings = {
   preset: 'balanced',
@@ -503,8 +642,20 @@ class StorageService {
     return toSave;
   }
 
-  async updateOngoingGame(updatedGame: GameMetadata): Promise<GameMetadata> {
+  async updateOngoingGame(
+    updatedGame: GameMetadata,
+    options?: OngoingUpdateOptions
+  ): Promise<GameMetadata> {
     const existing = await this.getGame(updatedGame.id);
+    if (existing && !options?.bypassCompatibilityCheck) {
+      const compatibility = validateOngoingGameUpdate(existing, updatedGame, {
+        allowBroadcastCorrection: options?.allowBroadcastCorrection,
+      });
+      if (!compatibility.compatible) {
+        throw new IncompatibleGameUpdateError(compatibility);
+      }
+    }
+
     const merged: GameMetadata = {
       ...(existing || updatedGame),
       ...updatedGame,
@@ -660,7 +811,12 @@ class StorageService {
 
     for (const g of games) {
       if (!g.pgn) continue;
-      const parsedGame = PgnParser.parseGame(g.pgn, g.platform);
+      let parsedGame;
+      try {
+        parsedGame = PgnParser.parseGame(g.pgn, g.id);
+      } catch {
+        continue;
+      }
       if (!parsedGame) continue;
       const parsed = parsedGame.metadata;
 
@@ -670,24 +826,36 @@ class StorageService {
         parsed.timeClass !== 'unknown' &&
         (!isPlatformAuthoritative || g.timeClass === 'unknown');
 
+      const nextTimeClass = canUpdateTimeClass ? parsed.timeClass : g.timeClass;
+      const shouldUpdateDisplay =
+        Boolean(parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown') &&
+        parsed.timeControlDisplay !== g.timeControlDisplay &&
+        (!isPlatformAuthoritative || g.timeClass === 'unknown' || parsed.timeClass === nextTimeClass);
+
+      const nextInitialFen = g.initialFen || parsed.initialFen;
+
+      const parsedTimeControl =
+        parsed.timeControl && parsed.timeControl !== '?' ? parsed.timeControl : undefined;
+
       const needsUpdate =
         canUpdateTimeClass ||
-        (parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown' && parsed.timeControlDisplay !== g.timeControlDisplay) ||
-        (parsed.round && parsed.round !== g.round) ||
-        (parsed.endTime && !g.endTime);
+        shouldUpdateDisplay ||
+        (parsed.round && parsed.round !== '?' && parsed.round !== g.round) ||
+        (parsed.endTime && !g.endTime) ||
+        Boolean(nextInitialFen && nextInitialFen !== g.initialFen);
 
       if (needsUpdate) {
         await this.saveGame({
           ...g,
-          timeClass: canUpdateTimeClass ? parsed.timeClass : g.timeClass,
-          timeControl: parsed.timeControl || g.timeControl,
-          timeControlDisplay:
-            parsed.timeControlDisplay && parsed.timeControlDisplay !== 'Unknown'
-              ? parsed.timeControlDisplay
-              : g.timeControlDisplay,
-          timeControlDescription: parsed.timeControlDescription || g.timeControlDescription,
+          timeClass: nextTimeClass,
+          timeControl: g.timeControl || parsedTimeControl,
+          timeControlDisplay: shouldUpdateDisplay ? parsed.timeControlDisplay : g.timeControlDisplay,
+          timeControlDescription: shouldUpdateDisplay
+            ? parsed.timeControlDescription || g.timeControlDescription
+            : g.timeControlDescription,
           round: parsed.round || g.round,
           endTime: g.endTime || parsed.endTime,
+          initialFen: nextInitialFen,
           updatedAt: new Date().toISOString(),
         });
         repairedCount++;
@@ -1010,197 +1178,467 @@ class StorageService {
     return JSON.stringify(data, null, 2);
   }
 
-  async importData(
-    jsonString: string,
-    mode: 'merge' | 'replace' = 'merge'
-  ): Promise<{ gamesImported: number; resultsImported: number; summariesImported: number; settingsRestored: boolean }> {
-    const data = JSON.parse(jsonString);
-    if (!data || typeof data !== 'object' || (!Array.isArray(data.games) && !Array.isArray(data.gameSummaries))) {
-      throw new Error('Invalid backup file format: missing games or summaries list');
+  private parseAndValidateBackupPayload(jsonString: string): {
+    valid: boolean;
+    error?: string;
+    data?: any;
+    schemaVersion: number;
+    warnings: string[];
+  } {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonString);
+    } catch {
+      return {
+        valid: false,
+        error: 'Invalid backup file: selected file is not valid JSON.',
+        schemaVersion: 0,
+        warnings: [],
+      };
     }
 
-    if (mode === 'replace') {
-      await this.clearAllData();
-    } else {
-      this.invalidateIdentityCache();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        valid: false,
+        error: 'Invalid backup file format: expected a JSON object.',
+        schemaVersion: 0,
+        warnings: [],
+      };
     }
+
+    const warnings: string[] = [];
+    const schemaVersion =
+      parsed.version === undefined ? 1 : Number(parsed.version);
+    if (!Number.isInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > BACKUP_SCHEMA_VERSION) {
+      return {
+        valid: false,
+        error: `Unsupported backup schema version (${String(parsed.version)}). Supported versions: 1-${BACKUP_SCHEMA_VERSION}.`,
+        schemaVersion: Number.isFinite(schemaVersion) ? schemaVersion : 0,
+        warnings: [],
+      };
+    }
+
+    const hasKnownSection =
+      Array.isArray(parsed.games) ||
+      Array.isArray(parsed.gameSummaries) ||
+      Array.isArray(parsed.analysisResults) ||
+      Array.isArray(parsed.playerIdentities) ||
+      Array.isArray(parsed.repertoires) ||
+      (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) ||
+      (parsed.puzzleSrsProgress && typeof parsed.puzzleSrsProgress === 'object') ||
+      (parsed.openingSrsMastery && typeof parsed.openingSrsMastery === 'object');
+
+    if (!hasKnownSection) {
+      return {
+        valid: false,
+        error: 'Invalid backup file format: missing games, summaries, settings, or training records.',
+        schemaVersion,
+        warnings: [],
+      };
+    }
+
+    const arrayFields = [
+      'games',
+      'analysisResults',
+      'sessions',
+      'gameSummaries',
+      'playerIdentities',
+      'ratingSnapshots',
+      'profileSnapshots',
+      'syncCheckpoints',
+      'liveBroadcasts',
+      'repertoires',
+    ];
+    for (const field of arrayFields) {
+      if (parsed[field] !== undefined && !Array.isArray(parsed[field])) {
+        return {
+          valid: false,
+          error: `Corrupted backup field "${field}": expected a list.`,
+          schemaVersion,
+          warnings: [],
+        };
+      }
+    }
+
+    if (Array.isArray(parsed.games)) {
+      for (let i = 0; i < parsed.games.length; i++) {
+        const g = parsed.games[i];
+        if (!g || typeof g !== 'object' || typeof g.id !== 'string' || !g.id.trim()) {
+          return {
+            valid: false,
+            error: `Corrupted game entry at index ${i} (missing valid game ID).`,
+            schemaVersion,
+            warnings: [],
+          };
+        }
+        if (typeof g.pgn !== 'string') {
+          return {
+            valid: false,
+            error: `Corrupted game entry "${g.id}": missing PGN text.`,
+            schemaVersion,
+            warnings: [],
+          };
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.analysisResults)) {
+      for (let i = 0; i < parsed.analysisResults.length; i++) {
+        const r = parsed.analysisResults[i];
+        if (!r || typeof r !== 'object' || typeof r.gameId !== 'string' || !r.gameId.trim()) {
+          return {
+            valid: false,
+            error: `Corrupted analysis result at index ${i} (missing gameId).`,
+            schemaVersion,
+            warnings: [],
+          };
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.gameSummaries)) {
+      for (let i = 0; i < parsed.gameSummaries.length; i++) {
+        const s = parsed.gameSummaries[i];
+        if (!s || typeof s !== 'object' || typeof s.gameId !== 'string' || !s.gameId.trim()) {
+          return {
+            valid: false,
+            error: `Corrupted game summary at index ${i} (missing gameId).`,
+            schemaVersion,
+            warnings: [],
+          };
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.playerIdentities)) {
+      for (let i = 0; i < parsed.playerIdentities.length; i++) {
+        const p = parsed.playerIdentities[i];
+        if (!p || typeof p !== 'object' || typeof p.playerId !== 'string' || !p.playerId.trim()) {
+          return {
+            valid: false,
+            error: `Corrupted player profile at index ${i} (missing playerId).`,
+            schemaVersion,
+            warnings: [],
+          };
+        }
+      }
+    }
+
+    if (schemaVersion < BACKUP_SCHEMA_VERSION) {
+      warnings.push(`Legacy v${schemaVersion} backup will be migrated non-destructively to v${BACKUP_SCHEMA_VERSION}.`);
+    }
+
+    return { valid: true, data: parsed, schemaVersion, warnings };
+  }
+
+  /**
+   * Pure read-only backup inspection for confirmation modal (`CR-952`).
+   * Guarantees zero mutations to IndexedDB or localStorage.
+   */
+  async previewBackupData(jsonString: string): Promise<BackupPreviewSummary> {
+    const validated = this.parseAndValidateBackupPayload(jsonString);
+    if (!validated.valid || !validated.data) {
+      return {
+        valid: false,
+        error: validated.error || 'Invalid backup file.',
+        schemaVersion: validated.schemaVersion,
+        gamesCount: 0,
+        analysisResultsCount: 0,
+        gameSummariesCount: 0,
+        sessionsCount: 0,
+        playerIdentitiesCount: 0,
+        ratingSnapshotsCount: 0,
+        profileSnapshotsCount: 0,
+        syncCheckpointsCount: 0,
+        liveBroadcastsCount: 0,
+        includesSettings: false,
+        sanitizedSettings: {},
+        includesTrainingData: false,
+        puzzleProgressCount: 0,
+        repertoiresCount: 0,
+        openingMasteryCount: 0,
+        duplicateGamesCount: 0,
+        conflictingResultsCount: 0,
+        conflictingIdentitiesCount: 0,
+        settingsConflicts: [],
+        warnings: validated.warnings,
+      };
+    }
+
+    const data = validated.data;
+    const sanitizedSettings = sanitizeBackupSettings(data.settings);
+    const includesSettings = Object.keys(sanitizedSettings).length > 0;
+    const puzzleProgressCount =
+      data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object'
+        ? Object.keys(data.puzzleSrsProgress).length
+        : 0;
+    const repertoiresCount = Array.isArray(data.repertoires) ? data.repertoires.length : 0;
+    const openingMasteryCount =
+      data.openingSrsMastery && typeof data.openingSrsMastery === 'object'
+        ? Object.keys(data.openingSrsMastery).length
+        : 0;
+    const includesTrainingData = puzzleProgressCount > 0 || repertoiresCount > 0 || openingMasteryCount > 0;
+
+    const [existingGames, existingResults, existingIdentities, currentSettings] = await Promise.all([
+      this.getAllGames(),
+      this.getAllAnalysisResults(),
+      this.getAllPlayerIdentities(),
+      this.getSettings(),
+    ]);
+
+    const existingGameIds = new Set(existingGames.map((g) => g.id));
+    const existingResultIds = new Set(existingResults.map((r) => r.gameId));
+    const existingIdentityIds = new Set(existingIdentities.map((p) => p.playerId));
 
     const incomingGames: GameMetadata[] = Array.isArray(data.games) ? data.games : [];
-    if (incomingGames.length > 0) {
-      await this.saveGames(incomingGames);
-    }
+    const incomingResults: GameAnalysisResult[] = Array.isArray(data.analysisResults) ? data.analysisResults : [];
+    const incomingIdentities: PlayerIdentity[] = Array.isArray(data.playerIdentities) ? data.playerIdentities : [];
 
-    let resultsImported = 0;
-    if (Array.isArray(data.analysisResults)) {
-      const db = await this.getDB();
-      const tx = db.transaction('analysisResults', 'readwrite');
-      for (const res of data.analysisResults) {
-        if (res && res.gameId) {
-          await tx.store.put(res);
-          resultsImported++;
-        }
-      }
-      await tx.done;
-    }
+    const duplicateGamesCount = incomingGames.filter((g) => existingGameIds.has(g.id)).length;
+    const conflictingResultsCount = incomingResults.filter((r) => existingResultIds.has(r.gameId)).length;
+    const conflictingIdentitiesCount = incomingIdentities.filter((p) => existingIdentityIds.has(p.playerId)).length;
 
-    if (Array.isArray(data.sessions)) {
-      const db = await this.getDB();
-      const tx = db.transaction('sessions', 'readwrite');
-      for (const s of data.sessions) {
-        if (s && s.id) {
-          await tx.store.put(s);
-        }
-      }
-      await tx.done;
-    }
-
-    let summariesImported = 0;
-    if (Array.isArray(data.gameSummaries)) {
-      const db = await this.getDB();
-      const tx = db.transaction('gameSummaries', 'readwrite');
-      for (const sum of data.gameSummaries) {
-        if (sum && sum.gameId) {
-          await tx.store.put(sum);
-          summariesImported++;
-        }
-      }
-      await tx.done;
-    }
-
-    const putArray = async (storeName: 'playerIdentities' | 'ratingSnapshots' | 'profileSnapshots' | 'syncCheckpoints' | 'liveBroadcasts', items: any) => {
-      if (!Array.isArray(items) || items.length === 0) return;
-      const db = await this.getDB();
-      const tx = db.transaction(storeName, 'readwrite');
-      for (const item of items) {
-        if (item) await tx.store.put(item);
-      }
-      await tx.done;
-    };
-
-    await putArray('playerIdentities', data.playerIdentities);
-    await putArray('ratingSnapshots', data.ratingSnapshots);
-    await putArray('profileSnapshots', data.profileSnapshots);
-    await putArray('syncCheckpoints', data.syncCheckpoints);
-    await putArray('liveBroadcasts', data.liveBroadcasts);
-
-    // Ensure v1-v3 backups populate summaries cleanly
-    if (summariesImported === 0 && resultsImported > 0) {
-      await this.migrateExistingResultsToSummaries();
-    }
-
-    if (data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object') {
-      const existing = mode === 'replace' ? {} : PuzzleGenerationService.loadProgress();
-      PuzzleGenerationService.saveProgress({ ...existing, ...data.puzzleSrsProgress });
-    }
-
-    if (Array.isArray(data.repertoires)) {
-      if (mode === 'replace') {
-        RepertoireService.saveRepertoires(data.repertoires);
-      } else {
-        const existing = RepertoireService.loadRepertoires();
-        const existingIds = new Set(existing.map((r) => r.id));
-        const merged = [...existing, ...data.repertoires.filter((r: any) => r && r.id && !existingIds.has(r.id))];
-        RepertoireService.saveRepertoires(merged);
+    const settingsConflicts: BackupSettingConflict[] = [];
+    for (const { key, label } of SETTING_CONFLICT_LABELS) {
+      if (sanitizedSettings[key] !== undefined && sanitizedSettings[key] !== currentSettings[key]) {
+        settingsConflicts.push({
+          key: String(key),
+          label,
+          current: currentSettings[key],
+          incoming: sanitizedSettings[key],
+        });
       }
     }
 
-    if (data.openingSrsMastery && typeof data.openingSrsMastery === 'object') {
-      const existingM = mode === 'replace' ? {} : RepertoireService.loadMastery();
-      RepertoireService.saveMastery({ ...existingM, ...data.openingSrsMastery });
-    }
-
-    let settingsRestored = false;
-    if (data.settings && typeof data.settings === 'object') {
-      const sanitizedSettings: Partial<EngineSettings> = {};
-      if (typeof data.settings.depth === 'number' && data.settings.depth >= 6 && data.settings.depth <= 22) {
-        sanitizedSettings.depth = data.settings.depth;
-      }
-      if (typeof data.settings.movetimeMs === 'number' && data.settings.movetimeMs >= 200) {
-        sanitizedSettings.movetimeMs = data.settings.movetimeMs;
-      }
-      if (typeof data.settings.threads === 'number' && data.settings.threads >= 1) {
-        sanitizedSettings.threads = data.settings.threads;
-      }
-      if (typeof data.settings.hashMb === 'number' && data.settings.hashMb >= 16) {
-        sanitizedSettings.hashMb = data.settings.hashMb;
-      }
-      if (typeof data.settings.sessionTimeLimitMinutes === 'number') {
-        sanitizedSettings.sessionTimeLimitMinutes = data.settings.sessionTimeLimitMinutes;
-      }
-      if (isValidBoardTheme(data.settings.boardTheme)) {
-        sanitizedSettings.boardTheme = data.settings.boardTheme;
-      }
-      if (isValidPieceStyle(data.settings.pieceStyle)) {
-        sanitizedSettings.pieceStyle = data.settings.pieceStyle;
-      }
-      if (['dark', 'light', 'system'].includes(data.settings.themeMode)) {
-        sanitizedSettings.themeMode = data.settings.themeMode;
-      }
-      if (typeof data.settings.showCoordinates === 'boolean') {
-        sanitizedSettings.showCoordinates = data.settings.showCoordinates;
-      }
-      if (['fast', 'normal', 'none'].includes(data.settings.animationSpeed)) {
-        sanitizedSettings.animationSpeed = data.settings.animationSpeed;
-      }
-      if (typeof data.settings.showLegalMoveMarkers === 'boolean') {
-        sanitizedSettings.showLegalMoveMarkers = data.settings.showLegalMoveMarkers;
-      }
-      if (typeof data.settings.showLastMoveHighlight === 'boolean') {
-        sanitizedSettings.showLastMoveHighlight = data.settings.showLastMoveHighlight;
-      }
-      if (typeof data.settings.soundEnabled === 'boolean') {
-        sanitizedSettings.soundEnabled = data.settings.soundEnabled;
-      }
-      if (['fast', 'balanced', 'deep', 'custom'].includes(data.settings.preset)) {
-        sanitizedSettings.preset = data.settings.preset;
-      }
-      if (['auto', 'lite', 'full'].includes(data.settings.engineVariant)) {
-        sanitizedSettings.engineVariant = data.settings.engineVariant;
-      }
-      if (['standard', 'lichess', 'balanced'].includes(data.settings.accuracyMode)) {
-        sanitizedSettings.accuracyMode = data.settings.accuracyMode;
-      }
-      if (['full', 'summary_only', 'temporary'].includes(data.settings.retentionMode)) {
-        sanitizedSettings.retentionMode = data.settings.retentionMode;
-      }
-      if (typeof data.settings.fairPlayUsername === 'string') {
-        sanitizedSettings.fairPlayUsername = data.settings.fairPlayUsername;
-      }
-      if (typeof data.settings.showWdl === 'boolean') {
-        sanitizedSettings.showWdl = data.settings.showWdl;
-      }
-      if (typeof data.settings.humanPredictionEnabled === 'boolean') {
-        sanitizedSettings.humanPredictionEnabled = data.settings.humanPredictionEnabled;
-      }
-      if (typeof data.settings.humanSelfElo === 'number' && data.settings.humanSelfElo >= 400 && data.settings.humanSelfElo <= 3200) {
-        sanitizedSettings.humanSelfElo = data.settings.humanSelfElo;
-      }
-      if (typeof data.settings.humanOppoElo === 'number' && data.settings.humanOppoElo >= 400 && data.settings.humanOppoElo <= 3200) {
-        sanitizedSettings.humanOppoElo = data.settings.humanOppoElo;
-      }
-      if (typeof data.settings.showHumanArrow === 'boolean') {
-        sanitizedSettings.showHumanArrow = data.settings.showHumanArrow;
-      }
-      if (typeof data.settings.autoAnalyze === 'boolean') {
-        sanitizedSettings.autoAnalyze = data.settings.autoAnalyze;
-      }
-      if (typeof data.settings.multipv === 'number' && data.settings.multipv >= 1 && data.settings.multipv <= 5) {
-        sanitizedSettings.multipv = data.settings.multipv;
-      }
-      if (Object.keys(sanitizedSettings).length > 0) {
-        await this.saveSettings(sanitizedSettings);
-        settingsRestored = true;
-      }
-    }
-
-    this.invalidateIdentityCache();
-    this.emitChange('backup_restored');
     return {
-      gamesImported: incomingGames.length,
-      resultsImported,
-      summariesImported,
-      settingsRestored,
+      valid: true,
+      schemaVersion: validated.schemaVersion,
+      exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : undefined,
+      gamesCount: incomingGames.length,
+      analysisResultsCount: incomingResults.length,
+      gameSummariesCount: Array.isArray(data.gameSummaries) ? data.gameSummaries.length : 0,
+      sessionsCount: Array.isArray(data.sessions) ? data.sessions.length : 0,
+      playerIdentitiesCount: incomingIdentities.length,
+      ratingSnapshotsCount: Array.isArray(data.ratingSnapshots) ? data.ratingSnapshots.length : 0,
+      profileSnapshotsCount: Array.isArray(data.profileSnapshots) ? data.profileSnapshots.length : 0,
+      syncCheckpointsCount: Array.isArray(data.syncCheckpoints) ? data.syncCheckpoints.length : 0,
+      liveBroadcastsCount: Array.isArray(data.liveBroadcasts) ? data.liveBroadcasts.length : 0,
+      includesSettings,
+      sanitizedSettings,
+      includesTrainingData,
+      puzzleProgressCount,
+      repertoiresCount,
+      openingMasteryCount,
+      duplicateGamesCount,
+      conflictingResultsCount,
+      conflictingIdentitiesCount,
+      settingsConflicts,
+      warnings: validated.warnings,
     };
+  }
+
+  async importData(
+    jsonString: string,
+    mode: BackupImportMode
+  ): Promise<{ gamesImported: number; resultsImported: number; summariesImported: number; settingsRestored: boolean }> {
+    if (mode !== 'merge' && mode !== 'replace') {
+      throw new Error(`Invalid backup restore mode "${String(mode)}". Explicit merge or replace selection is required.`);
+    }
+
+    const validated = this.parseAndValidateBackupPayload(jsonString);
+    if (!validated.valid || !validated.data) {
+      throw new Error(validated.error || 'Invalid backup file format');
+    }
+
+    const data = validated.data;
+    const incomingGames: GameMetadata[] = Array.isArray(data.games) ? data.games : [];
+    const incomingResults: GameAnalysisResult[] = Array.isArray(data.analysisResults)
+      ? data.analysisResults.filter((r: any) => r && r.gameId)
+      : [];
+    const incomingSessions: AnalysisSession[] = Array.isArray(data.sessions)
+      ? data.sessions.filter((s: any) => s && s.id)
+      : [];
+    const incomingSummaries: GameAnalysisSummary[] = Array.isArray(data.gameSummaries)
+      ? data.gameSummaries.filter((s: any) => s && s.gameId)
+      : [];
+    const incomingIdentities: PlayerIdentity[] = Array.isArray(data.playerIdentities)
+      ? data.playerIdentities.filter((p: any) => p && p.playerId)
+      : [];
+    const incomingRatings: PlayerRatingSnapshot[] = Array.isArray(data.ratingSnapshots)
+      ? data.ratingSnapshots.filter(Boolean)
+      : [];
+    const incomingProfiles: ProfileSnapshot[] = Array.isArray(data.profileSnapshots)
+      ? data.profileSnapshots.filter(Boolean)
+      : [];
+    const incomingCheckpoints: SynchronizationCheckpoint[] = Array.isArray(data.syncCheckpoints)
+      ? data.syncCheckpoints.filter(Boolean)
+      : [];
+    const incomingBroadcasts: LiveEvent[] = Array.isArray(data.liveBroadcasts)
+      ? data.liveBroadcasts.filter(Boolean)
+      : [];
+
+    const sanitizedSettings = sanitizeBackupSettings(data.settings);
+    const hasIncomingSettings = Object.keys(sanitizedSettings).length > 0;
+    const currentSettings = hasIncomingSettings ? await this.getSettings() : undefined;
+
+    // Precompute any v1-v3 missing summaries before opening the atomic IDB transaction
+    let summariesToPut = [...incomingSummaries];
+    if (summariesToPut.length === 0 && incomingResults.length > 0) {
+      const existingGamesForMerge = mode === 'merge' ? await this.getAllGames() : [];
+      const existingSummariesForMerge = mode === 'merge' ? await this.getAllGameSummaries() : [];
+      const mergedGameMap = new Map<string, GameMetadata>([
+        ...existingGamesForMerge.map((g): [string, GameMetadata] => [g.id, g]),
+        ...incomingGames.map((g): [string, GameMetadata] => [g.id, g]),
+      ]);
+      const seenSummaryIds = new Set(existingSummariesForMerge.map((s) => s.gameId));
+      for (const res of incomingResults) {
+        if (mode === 'merge' && seenSummaryIds.has(res.gameId)) continue;
+        const g = mergedGameMap.get(res.gameId);
+        if (!g) continue;
+        summariesToPut.push(PlayerSummaryService.buildSummary(g, res, 'full', true, true));
+      }
+    }
+
+    // Snapshot localStorage state before committing atomic IndexedDB writes
+    const prevPuzzleProgress = PuzzleGenerationService.loadProgress();
+    const prevRepertoires = RepertoireService.loadRepertoires();
+    const prevOpeningMastery = RepertoireService.loadMastery();
+
+    const db = await this.getDB();
+    const storeNames = [
+      'games',
+      'analysisResults',
+      'playerProfiles',
+      'sessions',
+      'settings',
+      'benchmarks',
+      'playerIdentities',
+      'ratingSnapshots',
+      'gameSummaries',
+      'profileSnapshots',
+      'syncCheckpoints',
+      'liveBroadcasts',
+    ] as const;
+
+    const tx = db.transaction([...storeNames], 'readwrite');
+    try {
+      if (mode === 'replace') {
+        await Promise.all([
+          tx.objectStore('games').clear(),
+          tx.objectStore('analysisResults').clear(),
+          tx.objectStore('playerProfiles').clear(),
+          tx.objectStore('sessions').clear(),
+          tx.objectStore('benchmarks').clear(),
+          tx.objectStore('playerIdentities').clear(),
+          tx.objectStore('ratingSnapshots').clear(),
+          tx.objectStore('gameSummaries').clear(),
+          tx.objectStore('profileSnapshots').clear(),
+          tx.objectStore('syncCheckpoints').clear(),
+          tx.objectStore('liveBroadcasts').clear(),
+        ]);
+      }
+
+      for (const g of incomingGames) {
+        await tx.objectStore('games').put(g);
+      }
+      for (const r of incomingResults) {
+        await tx.objectStore('analysisResults').put(r);
+      }
+      for (const s of incomingSessions) {
+        await tx.objectStore('sessions').put(s);
+      }
+      for (const sum of summariesToPut) {
+        await tx.objectStore('gameSummaries').put(sum);
+      }
+      for (const p of incomingIdentities) {
+        await tx.objectStore('playerIdentities').put(p);
+      }
+      for (const rs of incomingRatings) {
+        await tx.objectStore('ratingSnapshots').put(rs);
+      }
+      for (const ps of incomingProfiles) {
+        await tx.objectStore('profileSnapshots').put(ps);
+      }
+      for (const sc of incomingCheckpoints) {
+        await tx.objectStore('syncCheckpoints').put(sc);
+      }
+      for (const lb of incomingBroadcasts) {
+        await tx.objectStore('liveBroadcasts').put(lb);
+      }
+
+      let mergedSettings: EngineSettings | undefined;
+      if (hasIncomingSettings) {
+        const base = mode === 'replace' ? DEFAULT_SETTINGS : (currentSettings || DEFAULT_SETTINGS);
+        mergedSettings = { ...base, ...sanitizedSettings };
+        await tx.objectStore('settings').put(mergedSettings, 'engine_settings');
+      }
+
+      await tx.done;
+
+      // Update synced localStorage artifacts only after atomic IndexedDB commit succeeded
+      try {
+        if (data.puzzleSrsProgress && typeof data.puzzleSrsProgress === 'object') {
+          const baseProgress = mode === 'replace' ? {} : prevPuzzleProgress;
+          PuzzleGenerationService.saveProgress({ ...baseProgress, ...data.puzzleSrsProgress });
+        } else if (mode === 'replace') {
+          PuzzleGenerationService.saveProgress({});
+        }
+
+        if (Array.isArray(data.repertoires)) {
+          if (mode === 'replace') {
+            RepertoireService.saveRepertoires(data.repertoires);
+          } else {
+            const existingIds = new Set(prevRepertoires.map((r) => r.id));
+            const mergedReps = [
+              ...prevRepertoires,
+              ...data.repertoires.filter((r: any) => r && r.id && !existingIds.has(r.id)),
+            ];
+            RepertoireService.saveRepertoires(mergedReps);
+          }
+        } else if (mode === 'replace') {
+          RepertoireService.saveRepertoires([]);
+        }
+
+        if (data.openingSrsMastery && typeof data.openingSrsMastery === 'object') {
+          const baseMastery = mode === 'replace' ? {} : prevOpeningMastery;
+          RepertoireService.saveMastery({ ...baseMastery, ...data.openingSrsMastery });
+        } else if (mode === 'replace') {
+          RepertoireService.saveMastery({});
+        }
+
+        if (mergedSettings) {
+          syncAppearanceFromSettings(mergedSettings);
+          if (
+            mergedSettings.themeMode === 'dark' ||
+            mergedSettings.themeMode === 'light' ||
+            mergedSettings.themeMode === 'system'
+          ) {
+            applyThemeMode(mergedSettings.themeMode);
+          }
+        }
+      } catch (lsErr) {
+        PuzzleGenerationService.saveProgress(prevPuzzleProgress);
+        RepertoireService.saveRepertoires(prevRepertoires);
+        RepertoireService.saveMastery(prevOpeningMastery);
+        throw lsErr;
+      }
+
+      this.invalidateIdentityCache();
+      this.emitChange('backup_restored');
+      return {
+        gamesImported: incomingGames.length,
+        resultsImported: incomingResults.length,
+        summariesImported: summariesToPut.length,
+        settingsRestored: hasIncomingSettings,
+      };
+    } catch (err) {
+      try {
+        tx.abort?.();
+      } catch {
+        // Already aborted or completed
+      }
+      throw err;
+    }
   }
 
   async clearAllGames(options?: { preserveSummaries?: boolean }): Promise<void> {

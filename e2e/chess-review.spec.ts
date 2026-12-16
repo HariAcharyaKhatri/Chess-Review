@@ -103,13 +103,20 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('#/import');
 
-    // Paste multi-PGN containing 2 valid games (one custom FEN) + 1 invalid PGN
+    // Paste multi-PGN containing 2 valid games (one custom FEN) + 1 invalid PGN (CR-953: preview first, zero writes)
     await page.locator('textarea').fill(MULTI_PGN);
     await page.getByRole('button', { name: /parse & preview pgn|parse pgn|import pgn/i }).first().click();
+    await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
+    await expect(page.getByTestId('pending-pgn-preview')).toContainText(/BatchPlayer/i);
+
+    // Explicit Import Selected persists the 2 valid games
+    await page.getByRole('button', { name: /Import Selected \(2\)/i }).click();
     await expect(page.locator('body')).toContainText(/BatchPlayer/i);
 
-    // Re-clicking parse with same PGN must detect duplicates idempotently
+    // Re-previewing and importing same PGN must detect duplicates idempotently
     await page.getByRole('button', { name: /parse & preview pgn|parse pgn|import pgn/i }).first().click();
+    await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
+    await page.getByRole('button', { name: /Import Selected \(2\)/i }).click();
     await expect(page.locator('body')).toContainText(/already saved|duplicate/i);
 
     // Launch direct Quick Analysis on Tactical Blunder PGN -> Review Studio
@@ -226,7 +233,10 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     await expect(page.locator('[data-square]').first()).toBeVisible({ timeout: 10_000 });
     expect(await page.locator('[data-square]').count()).toBe(64);
 
-    // Attempt an incorrect legal move on the puzzle board (click c4 then e6/b3: let's click e4 -> or c4 -> b3)
+    // Switch filter to Unsolved (CR-951) before solving
+    await page.getByLabel('Filter by puzzle status').selectOption('unsolved');
+
+    // Attempt an incorrect legal move on the puzzle board (click c4 -> b3)
     await page.locator('[data-square="c4"]').click();
     await page.locator('[data-square="b3"]').click();
     await expect(page.getByTestId('puzzle-feedback')).toContainText(/incorrect/i);
@@ -236,6 +246,8 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     await page.locator('[data-square="f3"]').click();
     await page.locator('[data-square="d4"]').click();
     await expect(page.getByTestId('puzzle-feedback')).toContainText(/correct|solved/i);
+    await expect(page.getByTestId('puzzle-solved-badge')).toBeVisible();
+    await expect(page.getByTestId('open-puzzle-position-btn')).toBeVisible();
 
     // Verify Open Source Position opens exact puzzle ply in Review Studio
     await page.getByTestId('open-puzzle-position-btn').click();
@@ -325,6 +337,173 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
       page.getByRole('button', { name: /export.*backup|export.*json|export all/i }).first().click(),
     ]);
     expect(dl.suggestedFilename()).toMatch(/\.json$/);
+
+    expect(errors).toEqual([]);
+  });
+
+  test('5. Phase 9.5 Critical Integrity: CR-952 Backup Cancel/Merge, CR-967 3-piece FEN & Bad FEN, CR-964 Ongoing Guard, CR-968 Move 42', async ({ page }) => {
+    const errors = attachErrorListeners(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+
+    // CR-952: Set depth=10, save, attempt restoring depth=19 backup & cancel with Escape and Cancel
+    await page.goto('#/settings');
+    await expect(page.locator('[data-settings-loaded="true"]')).toBeVisible();
+    const depthInput = page.locator('label:has-text("Target Depth") + input');
+    await expect(depthInput).toBeVisible();
+    await depthInput.fill('10');
+    await page.getByRole('button', { name: /Save Settings/i }).first().click();
+    await expect(page.getByText('Settings saved')).toBeVisible();
+
+    const backupPayload = JSON.stringify({
+      version: 3,
+      exportedAt: '2026-12-16T09:00:00Z',
+      settings: { depth: 19 },
+      games: [],
+      analysisResults: [],
+      playerIdentities: [],
+      gameSummaries: [],
+    });
+
+    const restoreInput = page.locator('input[type="file"][accept=".json"]');
+    await restoreInput.setInputFiles({
+      name: 'phase9_5_backup.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupPayload, 'utf-8'),
+    });
+
+    const modal = page.locator('[aria-labelledby="backup-restore-modal-title"]');
+    await expect(modal).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(modal).not.toBeVisible();
+    await expect(depthInput).toHaveValue('10');
+
+    // Re-open, click Cancel, reload, and verify depth=10 persisted
+    await restoreInput.setInputFiles({
+      name: 'phase9_5_backup.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupPayload, 'utf-8'),
+    });
+    await expect(modal).toBeVisible();
+    await modal.getByRole('button', { name: /^Cancel$/i }).click();
+    await page.reload();
+    await expect(page.locator('[data-settings-loaded="true"]')).toBeVisible();
+    await expect(page.locator('label:has-text("Target Depth") + input')).toHaveValue('10');
+
+    // Explicit Merge changes depth to 19
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+      name: 'phase9_5_backup.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupPayload, 'utf-8'),
+    });
+    await page.locator('[aria-labelledby="backup-restore-modal-title"]').getByRole('button', { name: /Merge Backup/i }).click();
+    await page.waitForTimeout(300);
+    await expect(page.locator('label:has-text("Target Depth") + input')).toHaveValue('19');
+
+    // CR-967: Adjacent kings illegal FEN rejected; valid 3-piece custom FEN renders exactly 3 pieces
+    await page.goto('#/import');
+    await page.getByRole('button', { name: /^FEN$/i }).click();
+    await page.locator('input[placeholder*="rnbqkbnr"]').fill('8/8/8/8/8/8/4k3/4K3 w - - 0 1');
+    await page.getByRole('button', { name: /Load FEN Position/i }).click();
+    await expect(page.locator('body')).toContainText(/adjacent|invalid fen/i);
+
+    await page.locator('input[placeholder*="rnbqkbnr"]').fill('8/8/8/8/4k3/8/4P3/4K3 w - - 0 42');
+    await page.getByRole('button', { name: /Load FEN Position/i }).click();
+    await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
+    await page.getByRole('button', { name: /Import Selected \(1\)/i }).click();
+    await page.getByRole('button', { name: /^Open$/i }).first().click();
+    await expect(page).toHaveURL(/#\/review/);
+    await expect(page.locator('[data-testid="chessboard-grid"] [data-piece]')).toHaveCount(3);
+
+    // CR-968 & CR-964: Fixture G ongoing game shows move 42+ & blocks incompatible PGN extension
+    const fixtureG = `[Event "WCC Mock"]
+[Site "TestCity"]
+[Round "5"]
+[White "LiveW"]
+[Black "LiveB"]
+[Result "*"]
+[TimeControl "5400+30"]
+[SetUp "1"]
+[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 42"]
+
+42. e4 e5 *`;
+    await page.goto('#/import');
+    await page.locator('textarea').fill(fixtureG);
+    await page.getByRole('button', { name: /Parse & Preview PGN/i }).click();
+    await page.getByRole('button', { name: /Import Selected \(1\)/i }).click();
+    await page.getByRole('button', { name: /^Open$/i }).first().click();
+    await expect(page).toHaveURL(/#\/review/);
+    await page.getByRole('button', { name: /View all moves/i }).click();
+    await expect(page.locator('body')).toContainText('42.');
+
+    await page.getByRole('button', { name: /Update Ongoing PGN/i }).click();
+    await page.locator('form textarea').fill('[White "Someone"]\n[Black "Else"]\n[Result "*"]\n\n1. c4 e5 *');
+    await page.getByRole('button', { name: /Update & Analyse New Moves/i }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(/does not match|has not been modified/i);
+    await expect(alert).toContainText(/Starting position \(FEN\) differs/i);
+    await expect(alert).toContainText(/White player mismatch/i);
+    await expect(alert).toContainText(/Move sequence diverges/i);
+    await expect(page.getByRole('button', { name: /Import as Separate Game/i })).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('6. Phase 9.5 Openings Search CR-961, Compare Guard CR-955/956, Light Theme & Multi-Viewport Parity', async ({ page }) => {
+    const errors = attachErrorListeners(page);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+
+    // Switch to Light Day theme
+    await page.goto('#/settings');
+    await page.getByRole('button', { name: /Light Day/i }).click();
+
+    // CR-961: Openings search with move numbers
+    await page.goto('#/openings');
+    const searchInput = page.locator('input[placeholder*="openings"]');
+    await searchInput.fill('1. e4 e5 2. Nf3 Nc6 3. Bb5');
+    await expect(page.locator('body')).toContainText(/Ruy Lopez/i);
+    await searchInput.fill('1. z9 z9');
+    await expect(page.locator('body')).toContainText(/No matching openings found/i);
+
+    // Seed unanalysed player & check CR-955 / CR-956
+    await page.evaluate(async () => {
+      const req = indexedDB.open('chess_player_analytics_db', 3);
+      await new Promise<void>((resolve, reject) => {
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['games'], 'readwrite');
+          tx.objectStore('games').put({
+            id: 'e2e_unanalysed_1',
+            platform: 'pgn_upload',
+            white: 'UnanalysedHero',
+            black: 'UnanalysedOpp',
+            result: '1-0',
+            date: '2026.12.16',
+            timeClass: 'classical',
+            pgn: '1. e4 e5 1-0',
+            plyCount: 2,
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    });
+
+    await page.goto('#/compare');
+    await page.locator('select').first().selectOption('UnanalysedHero');
+    await expect(page.getByTestId('compare-player-game-count')).toContainText('1 total game');
+    await expect(page.getByTestId('compare-takeaways')).toContainText(/Analysis Required/i);
+    await expect(page.getByTestId('compare-takeaways')).not.toContainText(/Up by 0%/i);
+
+    // Check desktop & mobile overflow in Light theme
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+
+    // Restore Dark Charcoal
+    await page.goto('#/settings');
+    await page.getByRole('button', { name: /Dark Charcoal/i }).click();
 
     expect(errors).toEqual([]);
   });

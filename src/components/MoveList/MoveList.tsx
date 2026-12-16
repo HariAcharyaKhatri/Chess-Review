@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MoveAnalysis } from '../../types/chess';
 import { ClassificationService } from '../../chess/classification';
+import { getMoveDisplayMeta } from '../../chess/fenUtils';
 import { AlertTriangle, AlertCircle, Sparkles } from 'lucide-react';
 
 interface MoveListProps {
   moves: MoveAnalysis[];
   currentPly: number;
   onSelectPly: (ply: number) => void;
+  initialFen?: string;
   className?: string;
 }
 
@@ -16,13 +18,14 @@ export const MoveList: React.FC<MoveListProps> = ({
   moves,
   currentPly,
   onSelectPly,
+  initialFen,
   className = '',
 }) => {
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
 
   useEffect(() => {
-    if (activeMoveRef.current) {
+    if (typeof activeMoveRef.current?.scrollIntoView === 'function') {
       activeMoveRef.current.scrollIntoView({
         behavior: 'smooth',
         block: 'nearest',
@@ -30,14 +33,22 @@ export const MoveList: React.FC<MoveListProps> = ({
     }
   }, [currentPly]);
 
-  // Group moves into turns (pairs of White and Black moves)
+  const resolvedStartFen = initialFen || moves[0]?.fenBefore;
+
+  // Group moves into turns (pairs of White and Black moves) respecting custom starting FEN fullmove & Black-first start
   const turns: { moveNumber: number; white?: MoveAnalysis; black?: MoveAnalysis }[] = [];
-  for (let i = 0; i < moves.length; i += 2) {
-    turns.push({
-      moveNumber: Math.floor(i / 2) + 1,
-      white: moves[i],
-      black: moves[i + 1],
-    });
+  for (const m of moves) {
+    const meta = getMoveDisplayMeta(m.ply, resolvedStartFen);
+    if (meta.turn === 'w') {
+      turns.push({ moveNumber: meta.moveNumber, white: m });
+    } else {
+      const lastTurn = turns[turns.length - 1];
+      if (lastTurn && lastTurn.moveNumber === meta.moveNumber && !lastTurn.black) {
+        lastTurn.black = m;
+      } else {
+        turns.push({ moveNumber: meta.moveNumber, black: m });
+      }
+    }
   }
 
   // Count classifications for filter pill badges
@@ -196,7 +207,8 @@ export const MoveList: React.FC<MoveListProps> = ({
             </div>
           ) : (
             filteredMoves.map((m) => {
-              const moveNum = Math.floor((m.ply - 1) / 2) + 1;
+              const meta = getMoveDisplayMeta(m.ply, resolvedStartFen);
+              const moveNum = meta.moveNumber;
               const badge = ClassificationService.getBadgeDetails(m.classification);
               const isActive = m.ply === currentPly;
 
@@ -219,7 +231,7 @@ export const MoveList: React.FC<MoveListProps> = ({
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-xs text-slate-400">
-                          {moveNum}{m.turn === 'w' ? '.' : '...'}
+                          {moveNum}{meta.turn === 'w' ? '.' : '...'}
                         </span>
                         <span className="font-mono text-sm font-bold text-white">
                           {m.san}

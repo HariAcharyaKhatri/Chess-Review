@@ -49,3 +49,17 @@
   - Verified `repairDatabaseIntegrity({ dryRun: false })` backfills `1` missing summary, reconciles `1` stale retention flag, recreates `1` missing identity, sanitizes non-finite metrics, and reconciles `2` identity counters with **zero deletions**.
 - **Backup Export/Import Roundtrip (`chess_analytics_backup_YYYY-MM-DD.json`):** Verified clean JSON download & schema-validated `merge`/`replace` restore in Playwright E2E Test 4.
 - **Scale Verification:** Validated in Chromium up to **10,000 `GameAnalysisSummary` records** (`440 ms` bulk write, `481 ms` bulk read, `18 ms` directory view, `70.4 MB` JS heap).
+
+---
+
+## 4. Phase 9.5 Transactional Backup Safety & Ongoing Game Integrity
+
+1. **Read-Only Backup Preview & Atomic Multi-Store Restore (`CR-952`):**
+   - Added `storageService.previewBackupData()` and `sanitizeBackupSettings()` in [indexedDb.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/storage/indexedDb.ts) so inspecting backup files never mutates IndexedDB or `localStorage`.
+   - Hardened `importData(jsonString, mode)` to accept strictly `'merge' | 'replace'`, preflight-validate backup schema/records in memory, execute one atomic multi-store transaction across all 12 IndexedDB stores (`tx.abort?.()` on error), and snapshot/restore `localStorage` state strictly after `await tx.done`.
+   - Replaced `window.confirm` in [SettingsPage.tsx](file:///d:/HARI%20KHATRI/Chess%20Review/src/pages/SettingsPage.tsx) with a 3-action accessible modal (`Cancel`, `Merge Backup`, and two-step `Replace Existing Data`), plus capture-phase `Escape` and initial IDB hydration dirtiness guards (`userDirtyRef`, `data-settings-loaded`). See [BACKUP_RESTORE_SAFETY.md](file:///d:/HARI%20KHATRI/Chess%20Review/BACKUP_RESTORE_SAFETY.md).
+2. **Ongoing Game Compatibility Validation (`CR-964`):**
+   - Guarded `storageService.updateOngoingGame()` with `validateOngoingGameUpdate()` ([src/chess/gameCompatibility.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/gameCompatibility.ts)), throwing `IncompatibleGameUpdateError` when `sourceGameId`, `url`, starting FEN, variant, player names, or move prefix diverge (with explicit `{ allowBroadcastCorrection: true }` opt-in only for verified live broadcast takebacks in `LiveSpectatorService`). See [GAME_IDENTITY_AND_UPDATE_RULES.md](file:///d:/HARI%20KHATRI/Chess%20Review/GAME_IDENTITY_AND_UPDATE_RULES.md).
+3. **Read-Only PGN/FEN Import Staging & Safe Metadata Repair (`CR-953`, `CR-959`):**
+   - Decoupled PGN/FEN previewing in [ImportPage.tsx](file:///d:/HARI%20KHATRI/Chess%20Review/src/pages/ImportPage.tsx) (`pendingPreviewGames`) from IndexedDB persistence until explicit `Import Selected` or review launch.
+   - Hardened `applyLibraryMetadataRepair()` against `'?'` PGN placeholders, malformed per-game PGNs, and authoritative Chess.com/Lichess time controls.

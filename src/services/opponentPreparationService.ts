@@ -3,6 +3,7 @@ import { PgnParser } from '../chess/pgnParser';
 import { analyzeOpening } from '../chess/openings';
 import { ChessComImporter } from './chessComImporter';
 import { LichessImporter } from './lichessImporter';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export interface OpponentOpeningSummary {
   eco: string;
@@ -175,7 +176,7 @@ export class OpponentPreparationService {
             observedMistakes.push({
               gameId: g.id,
               title: `${g.white} vs ${g.black}`,
-              moveNumber: Math.ceil(m.ply / 2),
+              moveNumber: getMoveNumberFromAnalysis(m, analysis.moves[0]?.fenBefore || g.initialFen),
               ply: m.ply,
               san: m.san,
               cpl: m.centipawnLoss,

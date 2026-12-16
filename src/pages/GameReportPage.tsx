@@ -8,6 +8,8 @@ import { ClassificationService } from '../chess/classification';
 import { analyzeOpening } from '../chess/openings';
 import { PgnParser } from '../chess/pgnParser';
 import { PositionService } from '../chess/positionService';
+import { formatMoveLabel, getMoveDisplayMeta, resolveGameInitialFen } from '../chess/fenUtils';
+import { evaluatePerformanceTier, getPlayerOutcome } from '../chess/gameResultUtils';
 import { PlayerSummaryService } from '../services/playerSummaryService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
@@ -192,9 +194,15 @@ export const GameReportPage: React.FC = () => {
     );
   }, [analysisResult]);
 
+  const reportInitialFen = useMemo(() => {
+    if (!activeGame) return undefined;
+    return resolveGameInitialFen(activeGame, analysisResult?.moves).fen;
+  }, [activeGame, analysisResult]);
+
   // Graph data
   const chartData = useMemo(() => {
     if (!analysisResult) return [];
+    const baseFen = reportInitialFen || analysisResult.moves[0]?.fenBefore;
     return [
       { ply: 0, evalVal: 0, label: 'Start' },
       ...analysisResult.moves.map((m) => {
@@ -203,13 +211,13 @@ export const GameReportPage: React.FC = () => {
         return {
           ply: m.ply,
           evalVal: clamped / 100,
-          label: `${Math.floor((m.ply - 1) / 2) + 1}${m.turn === 'w' ? '.' : '...'}${m.san}`,
+          label: formatMoveLabel(m.ply, m.san, baseFen, true),
           san: m.san,
           classification: m.classification,
         };
       }),
     ];
-  }, [analysisResult]);
+  }, [analysisResult, reportInitialFen]);
 
   // Pagination for all moves
   const paginatedMoves = useMemo(() => {
@@ -448,8 +456,8 @@ export const GameReportPage: React.FC = () => {
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] font-mono text-slate-500 uppercase block">Result</span>
-                      <span className="text-xs sm:text-sm font-bold text-slate-200">
-                        {activeGame.result === '1-0' ? 'Winner (1-0)' : activeGame.result === '1/2-1/2' ? 'Draw' : '0-1'}
+                      <span className="text-xs sm:text-sm font-bold text-slate-200" data-testid="report-white-result">
+                        {getPlayerOutcome(activeGame.result, 'w').label}
                       </span>
                     </div>
                   </div>
@@ -483,16 +491,30 @@ export const GameReportPage: React.FC = () => {
                           : 'Insufficient data'}
                       </strong>
                     </span>
-                    <span className="font-bold text-slate-200">
-                      {analysisResult.whiteAccuracy === null
-                        ? 'Unavailable'
-                        : analysisResult.whiteAccuracy >= 90
-                        ? 'Grandmaster Standard'
-                        : analysisResult.whiteAccuracy >= 80
-                        ? 'Master Standard'
-                        : analysisResult.whiteAccuracy >= 70
-                        ? 'Club Competitor'
-                        : 'Room for Growth'}
+                    <span
+                      className="font-bold text-slate-200"
+                      data-testid="report-white-tier"
+                      title={
+                        evaluatePerformanceTier(
+                          analysisResult.whiteAccuracy,
+                          analysisResult.whitePerformanceDetails?.evaluatedMoveCount ??
+                            analysisResult.moves.filter(
+                              (m) => m.turn === 'w' && !m.isForced && m.accuracy !== null && m.isEvaluated !== false
+                            ).length,
+                          analysisResult.whitePerformanceDetails?.sufficientData
+                        ).tooltip
+                      }
+                    >
+                      {
+                        evaluatePerformanceTier(
+                          analysisResult.whiteAccuracy,
+                          analysisResult.whitePerformanceDetails?.evaluatedMoveCount ??
+                            analysisResult.moves.filter(
+                              (m) => m.turn === 'w' && !m.isForced && m.accuracy !== null && m.isEvaluated !== false
+                            ).length,
+                          analysisResult.whitePerformanceDetails?.sufficientData
+                        ).label
+                      }
                     </span>
                   </div>
                 </div>
@@ -513,8 +535,8 @@ export const GameReportPage: React.FC = () => {
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] font-mono text-slate-500 uppercase block">Result</span>
-                      <span className="text-xs sm:text-sm font-bold text-slate-200">
-                        {activeGame.result === '0-1' ? 'Winner (0-1)' : activeGame.result === '1/2-1/2' ? 'Draw' : '1-0'}
+                      <span className="text-xs sm:text-sm font-bold text-slate-200" data-testid="report-black-result">
+                        {getPlayerOutcome(activeGame.result, 'b').label}
                       </span>
                     </div>
                   </div>
@@ -548,16 +570,30 @@ export const GameReportPage: React.FC = () => {
                           : 'Insufficient data'}
                       </strong>
                     </span>
-                    <span className="font-bold text-slate-200">
-                      {analysisResult.blackAccuracy === null
-                        ? 'Unavailable'
-                        : analysisResult.blackAccuracy >= 90
-                        ? 'Grandmaster Standard'
-                        : analysisResult.blackAccuracy >= 80
-                        ? 'Master Standard'
-                        : analysisResult.blackAccuracy >= 70
-                        ? 'Club Competitor'
-                        : 'Room for Growth'}
+                    <span
+                      className="font-bold text-slate-200"
+                      data-testid="report-black-tier"
+                      title={
+                        evaluatePerformanceTier(
+                          analysisResult.blackAccuracy,
+                          analysisResult.blackPerformanceDetails?.evaluatedMoveCount ??
+                            analysisResult.moves.filter(
+                              (m) => m.turn === 'b' && !m.isForced && m.accuracy !== null && m.isEvaluated !== false
+                            ).length,
+                          analysisResult.blackPerformanceDetails?.sufficientData
+                        ).tooltip
+                      }
+                    >
+                      {
+                        evaluatePerformanceTier(
+                          analysisResult.blackAccuracy,
+                          analysisResult.blackPerformanceDetails?.evaluatedMoveCount ??
+                            analysisResult.moves.filter(
+                              (m) => m.turn === 'b' && !m.isForced && m.accuracy !== null && m.isEvaluated !== false
+                            ).length,
+                          analysisResult.blackPerformanceDetails?.sufficientData
+                        ).label
+                      }
                     </span>
                   </div>
                 </div>
@@ -950,7 +986,8 @@ export const GameReportPage: React.FC = () => {
                 {turningPoints.length > 0 ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {turningPoints.map((tp) => {
-                      const moveNumber = Math.floor((tp.ply - 1) / 2) + 1;
+                      const tpMeta = getMoveDisplayMeta(tp.ply, reportInitialFen || analysisResult.moves[0]?.fenBefore);
+                      const moveNumber = tpMeta.moveNumber;
                       const isWhite = tp.turn === 'w';
                       const badge = ClassificationService.getBadgeDetails(tp.classification);
 
@@ -1055,7 +1092,8 @@ export const GameReportPage: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
                     {paginatedMoves.map((m) => {
-                      const moveNumber = Math.floor((m.ply - 1) / 2) + 1;
+                      const moveMeta = getMoveDisplayMeta(m.ply, reportInitialFen || analysisResult.moves[0]?.fenBefore);
+                      const moveNumber = moveMeta.moveNumber;
                       const isWhite = m.turn === 'w';
                       const badge = ClassificationService.getBadgeDetails(m.classification);
 
@@ -1076,7 +1114,7 @@ export const GameReportPage: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-2 px-3 text-slate-300 font-semibold">
-                            {m.accuracy}%
+                            {m.accuracy !== null ? `${m.accuracy}%` : '—'}
                           </td>
                           <td className={`py-2 px-3 font-semibold ${m.centipawnLoss > 50 ? 'text-rose-400' : 'text-slate-400'}`}>
                             {m.centipawnLoss > 0 ? `-${m.centipawnLoss} cp` : '0 cp'}

@@ -2,6 +2,7 @@ import { MoveAnalysis, EngineScore } from '../types/chess';
 import { AccuracyService } from '../chess/accuracy';
 import { TacticalDetectionService, TacticalPattern } from './tacticalDetectionService';
 import { ThreatAnalysisService, PositionThreatAnalysis } from './threatAnalysisService';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export type CoachLevel = 'beginner' | 'intermediate' | 'advanced' | 'expert';
 
@@ -74,7 +75,7 @@ export class CoachService {
         ? move.evalBefore.pvSan.slice(0, level === 'beginner' ? 3 : 6).join(' ')
         : bestSan;
 
-    const whatPlayed = `${player} played ${move.san} (move ${Math.ceil(move.ply / 2)}).`;
+    const whatPlayed = `${player} played ${move.san} (move ${getMoveNumberFromAnalysis(move)}).`;
     const whatChanged = move.isEvaluated
       ? `Evaluation moved from ${evalBeforeStr} to ${evalAfterStr} (${move.centipawnLoss} cp loss, ${
           move.accuracy !== null ? `${move.accuracy}%` : 'N/A'
@@ -90,8 +91,11 @@ export class CoachService {
       }
     } else if (missedPatterns.length > 0) {
       whyGoodOrBad = `Missing ${bestSan} overlooked a tactical motif: ${missedPatterns[0].explanation}`;
+    } else if (threatsAfter.hasSideToMoveImmediateMate) {
+      const winnerSide = threatsAfter.sideToMove === 'w' ? 'White' : 'Black';
+      whyGoodOrBad = `${move.san} allows ${winnerSide} to play immediate checkmate (${threatsAfter.threats[0]?.san}).`;
     } else if (threatsAfter.hasImmediateMateThreat) {
-      whyGoodOrBad = `${move.san} allows an immediate checkmate threat (${threatsAfter.threats[0]?.san}).`;
+      whyGoodOrBad = `${move.san} leaves an immediate checkmate threat (${threatsAfter.threats[0]?.san}).`;
     } else if (threatsAfter.threats.length > 0 && move.centipawnLoss >= 60) {
       whyGoodOrBad = `${move.san} leaves ${threatsAfter.threats[0].explanation}`;
     } else if (move.winProbabilityBefore >= 80 && move.centipawnLoss >= 120) {

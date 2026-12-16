@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { GameAnalysisResult, GameMetadata, MoveAnalysis, EngineScore } from '../types/chess';
 import { TacticalDetectionService } from './tacticalDetectionService';
 import { AccuracyService } from '../chess/accuracy';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export type PuzzleCategory =
   | 'find_best_move'
@@ -117,7 +118,7 @@ export class PuzzleGenerationService {
           sourceTitle: `${game.white} vs ${game.black}`,
           sourceWhite: game.white,
           sourceBlack: game.black,
-          moveNumber: Math.ceil(m.ply / 2),
+          moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || game.initialFen),
           ply: m.ply,
           fen: m.fenBefore,
           sideToMove: m.turn,

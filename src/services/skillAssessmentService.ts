@@ -1,6 +1,7 @@
 import { GameAnalysisResult, GameMetadata, TimeClass } from '../types/chess';
 import { GameAnalysisSummary } from '../types/playerIntelligence';
 import { TacticalDetectionService } from './tacticalDetectionService';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export interface SkillMetric {
   key: string;
@@ -138,7 +139,7 @@ export class SkillAssessmentService {
             examples.conversion_slip.push({
               gameId: g.id,
               title: `${g.white} vs ${g.black}`,
-              moveNumber: Math.ceil(m.ply / 2),
+              moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
               san: m.san,
               cpl: m.centipawnLoss,
             });
@@ -155,7 +156,7 @@ export class SkillAssessmentService {
           examples.blunder.push({
             gameId: g.id,
             title: `${g.white} vs ${g.black}`,
-            moveNumber: Math.ceil(m.ply / 2),
+            moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
             san: m.san,
             cpl: m.centipawnLoss,
           });
@@ -165,7 +166,7 @@ export class SkillAssessmentService {
           examples.endgame_error.push({
             gameId: g.id,
             title: `${g.white} vs ${g.black}`,
-            moveNumber: Math.ceil(m.ply / 2),
+            moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
             san: m.san,
             cpl: m.centipawnLoss,
           });
@@ -182,7 +183,7 @@ export class SkillAssessmentService {
           examples.missed_mate.push({
             gameId: g.id,
             title: `${g.white} vs ${g.black}`,
-            moveNumber: Math.ceil(m.ply / 2),
+            moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
             san: m.san,
             cpl: m.centipawnLoss,
           });
@@ -199,7 +200,7 @@ export class SkillAssessmentService {
             examples.missed_fork.push({
               gameId: g.id,
               title: `${g.white} vs ${g.black}`,
-              moveNumber: Math.ceil(m.ply / 2),
+              moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
               san: m.san,
               cpl: m.centipawnLoss,
             });

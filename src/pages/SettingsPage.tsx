@@ -1,8 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { EngineDiagnostics, EngineSettings } from '../types/chess';
 import { StorageUsageSummary } from '../types/playerIntelligence';
-import { storageService, DEFAULT_SETTINGS, localStorageRepository } from '../storage/indexedDb';
+import {
+  storageService,
+  DEFAULT_SETTINGS,
+  localStorageRepository,
+  BackupImportMode,
+  BackupPreviewSummary,
+} from '../storage/indexedDb';
 import { soundService } from '../services/soundService';
 import { engineClient } from '../engine/engineClient';
 import { HUMAN_SKILL_PRESETS, maiaHumanService, MAIA_RATING_SCALE_NOTE } from '../human/maiaService';
@@ -59,6 +65,18 @@ export const SettingsPage: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostics>(() => engineClient.getDiagnostics());
   const [maiaStatusMsg, setMaiaStatusMsg] = useState<string>(maiaHumanService.getProgress().message);
   const [actionBanner, setActionBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const userDirtyRef = useRef(false);
+  const [pendingBackupRestore, setPendingBackupRestore] = useState<{
+    filename: string;
+    rawJson: string;
+    preview: BackupPreviewSummary;
+    confirmReplaceStep: boolean;
+    isRestoring: boolean;
+  } | null>(null);
+  const pendingBackupRestoreRef = useRef(pendingBackupRestore);
+  pendingBackupRestoreRef.current = pendingBackupRestore;
 
   useEffect(() => {
     void loadSettingsAndStats();
@@ -70,10 +88,13 @@ export const SettingsPage: React.FC = () => {
     };
   }, []);
 
-  const loadSettingsAndStats = async () => {
+  const loadSettingsAndStats = async (forceOverwrite = false) => {
     const s = await storageService.getSettings();
-    setSettings(s);
-    if (s.themeMode) setThemeMode(s.themeMode);
+    if (forceOverwrite || !userDirtyRef.current) {
+      setSettings(s);
+      if (s.themeMode) setThemeMode(s.themeMode);
+    }
+    setSettingsLoaded(true);
     const [games, results, usage] = await Promise.all([
       storageService.getAllGames(),
       storageService.getAllAnalysisResults(),
@@ -114,6 +135,7 @@ export const SettingsPage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    userDirtyRef.current = false;
     const toSave: EngineSettings = {
       ...settings,
       themeMode,
@@ -167,45 +189,86 @@ export const SettingsPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleCancelBackupRestore = () => {
+    setPendingBackupRestore(null);
+    setBackupNotice('Backup restore cancelled. No local data or settings were modified.');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (evt: KeyboardEvent) => {
+      const current = pendingBackupRestoreRef.current;
+      if (evt.key === 'Escape' && current && !current.isRestoring) {
+        evt.preventDefault();
+        setPendingBackupRestore(null);
+        setBackupNotice('Backup restore cancelled. No local data or settings were modified.');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
+    setBackupNotice(null);
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
-        const text = evt.target?.result as string;
-        const replaceExisting =
-          gamesCount > 0
-            ? window.confirm(
-                'Replace all existing games & analyses with this backup?\n\nClick OK to Replace, or Cancel to Merge with existing data.'
-              )
-            : false;
-        const res = await storageService.importData(text, replaceExisting ? 'replace' : 'merge');
-        const loaded = await storageService.getSettings();
-        soundService.setEnabled(loaded.soundEnabled !== false);
-        setSettings(loaded);
-        if (loaded.themeMode) {
-          applyThemeMode(loaded.themeMode, true);
+        const text = String(evt.target?.result ?? '');
+        const preview = await storageService.previewBackupData(text);
+        if (!preview.valid) {
+          setActionBanner({ type: 'error', text: preview.error || 'Invalid backup JSON file.' });
+          return;
         }
-        await loadSettingsAndStats();
-        setActionBanner({
-          type: 'success',
-          text: `Backup restored (${replaceExisting ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
-            res.settingsRestored ? ', and settings restored' : ''
-          }.`,
+        setPendingBackupRestore({
+          filename: file.name,
+          rawJson: text,
+          preview,
+          confirmReplaceStep: false,
+          isRestoring: false,
         });
       } catch (err: any) {
-        setActionBanner({ type: 'error', text: `Failed to import backup: ${err.message}` });
+        setActionBanner({ type: 'error', text: `Failed to inspect backup: ${err?.message || err}` });
       }
     };
     reader.readAsText(file);
   };
 
+  const handleExecuteBackupRestore = async (mode: BackupImportMode) => {
+    if (!pendingBackupRestore || pendingBackupRestore.isRestoring) return;
+    setPendingBackupRestore((prev) => (prev ? { ...prev, isRestoring: true } : null));
+    try {
+      const res = await storageService.importData(pendingBackupRestore.rawJson, mode);
+      const loaded = await storageService.getSettings();
+      soundService.setEnabled(loaded.soundEnabled !== false);
+      userDirtyRef.current = false;
+      setSettings(loaded);
+      if (loaded.themeMode) {
+        setThemeMode(loaded.themeMode);
+        applyThemeMode(loaded.themeMode, true);
+      }
+      await loadSettingsAndStats(true);
+      setPendingBackupRestore(null);
+      setBackupNotice(null);
+      setActionBanner({
+        type: 'success',
+        text: `Backup restored (${mode === 'replace' ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
+          res.settingsRestored ? ', and settings restored' : ''
+        }.`,
+      });
+    } catch (err: any) {
+      setPendingBackupRestore((prev) => (prev ? { ...prev, isRestoring: false } : null));
+      setActionBanner({ type: 'error', text: `Failed to import backup: ${err?.message || err}` });
+    }
+  };
+
   const handleClearAll = async () => {
     await storageService.clearAllData();
+    userDirtyRef.current = false;
     setConfirmClearOpen(false);
-    await loadSettingsAndStats();
+    await loadSettingsAndStats(true);
   };
 
   const showSection = (id: SettingsSectionId) => activeSection === 'all' || activeSection === id;
@@ -214,7 +277,10 @@ export const SettingsPage: React.FC = () => {
   const activeBoardTheme: BoardThemeId = settings.boardTheme || 'green';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <div
+      data-settings-loaded={settingsLoaded ? 'true' : 'false'}
+      className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6"
+    >
       {/* Header */}
       <div className="border-b border-edge pb-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -547,7 +613,10 @@ export const SettingsPage: React.FC = () => {
                   min={6}
                   max={22}
                   value={settings.depth}
-                  onChange={(e) => setSettings({ ...settings, depth: parseInt(e.target.value, 10) || 12 })}
+                  onChange={(e) => {
+                    userDirtyRef.current = true;
+                    setSettings({ ...settings, depth: parseInt(e.target.value, 10) || 12 });
+                  }}
                   className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-ink font-mono text-sm"
                 />
                 <span className="text-xs text-ink-muted mt-1 block">
@@ -894,6 +963,22 @@ export const SettingsPage: React.FC = () => {
             </div>
           )}
 
+          {backupNotice && (
+            <div
+              role="status"
+              className="text-xs text-ink bg-surface-subtle border border-edge rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+            >
+              <span>{backupNotice}</span>
+              <button
+                type="button"
+                onClick={() => setBackupNotice(null)}
+                className="text-ink-muted hover:text-ink font-semibold cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <button
               type="button"
@@ -1015,6 +1100,210 @@ export const SettingsPage: React.FC = () => {
             </Link>
           </div>
         </section>
+      )}
+
+      {/* Explicit Three-Action Backup Restore Dialog (CR-952) */}
+      {pendingBackupRestore && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            if (!pendingBackupRestore.isRestoring) handleCancelBackupRestore();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !pendingBackupRestore.isRestoring) {
+              e.preventDefault();
+              handleCancelBackupRestore();
+            }
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="backup-restore-modal-title"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-surface border border-edge rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-edge pb-3">
+              <div>
+                <h3 id="backup-restore-modal-title" className="text-base font-bold text-ink">
+                  Review Backup Before Restoring
+                </h3>
+                <p className="text-ink-muted mt-0.5 font-mono">
+                  {pendingBackupRestore.filename} • Schema v{pendingBackupRestore.preview.schemaVersion}
+                  {pendingBackupRestore.preview.exportedAt
+                    ? ` • Exported ${new Date(pendingBackupRestore.preview.exportedAt).toLocaleString()}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={handleCancelBackupRestore}
+                disabled={pendingBackupRestore.isRestoring}
+                className="px-2.5 py-1 rounded-lg bg-surface-subtle hover:bg-surface-hover border border-edge text-ink-secondary hover:text-ink font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="bg-surface-subtle border border-edge rounded-xl p-2.5">
+                <span className="text-ink-muted block">Games</span>
+                <span className="text-base font-bold font-mono text-ink">
+                  {pendingBackupRestore.preview.gamesCount}
+                </span>
+              </div>
+              <div className="bg-surface-subtle border border-edge rounded-xl p-2.5">
+                <span className="text-ink-muted block">Analysis Results</span>
+                <span className="text-base font-bold font-mono text-accent">
+                  {pendingBackupRestore.preview.analysisResultsCount}
+                </span>
+              </div>
+              <div className="bg-surface-subtle border border-edge rounded-xl p-2.5">
+                <span className="text-ink-muted block">Player Profiles</span>
+                <span className="text-base font-bold font-mono text-ink">
+                  {pendingBackupRestore.preview.playerIdentitiesCount}
+                </span>
+              </div>
+              <div className="bg-surface-subtle border border-edge rounded-xl p-2.5">
+                <span className="text-ink-muted block">Summaries</span>
+                <span className="text-base font-bold font-mono text-ink">
+                  {pendingBackupRestore.preview.gameSummariesCount}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-surface-subtle border border-edge rounded-xl p-3 space-y-1.5 text-ink-secondary">
+              <div>
+                <span className="font-semibold text-ink">Included Settings: </span>
+                <span>
+                  {pendingBackupRestore.preview.includesSettings
+                    ? `${Object.keys(pendingBackupRestore.preview.sanitizedSettings).length} validated setting(s)`
+                    : 'None'}
+                </span>
+              </div>
+              <div>
+                <span className="font-semibold text-ink">Included Training Data: </span>
+                <span>
+                  {pendingBackupRestore.preview.includesTrainingData
+                    ? `${pendingBackupRestore.preview.puzzleProgressCount} puzzle progress, ${pendingBackupRestore.preview.repertoiresCount} repertoire(s), ${pendingBackupRestore.preview.openingMasteryCount} opening mastery record(s)`
+                    : 'None'}
+                </span>
+              </div>
+              <div>
+                <span className="font-semibold text-ink">Existing Conflicts / Overwrites: </span>
+                <span>
+                  {pendingBackupRestore.preview.duplicateGamesCount} matching game(s),{' '}
+                  {pendingBackupRestore.preview.conflictingResultsCount} analysis record(s),{' '}
+                  {pendingBackupRestore.preview.conflictingIdentitiesCount} profile(s)
+                </span>
+              </div>
+            </div>
+
+            {pendingBackupRestore.preview.settingsConflicts.length > 0 && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
+                <div className="font-bold text-amber-300">Settings Differences Detected</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-ink-secondary">
+                  {pendingBackupRestore.preview.settingsConflicts.map((c) => (
+                    <div key={c.key} className="bg-surface border border-edge rounded px-2 py-1">
+                      <span className="text-ink font-semibold">{c.label}:</span> {String(c.current)} →{' '}
+                      <span className="text-accent font-bold">{String(c.incoming)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {pendingBackupRestore.preview.warnings.length > 0 && (
+              <div className="text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 space-y-0.5">
+                {pendingBackupRestore.preview.warnings.map((w, idx) => (
+                  <div key={idx}>{w}</div>
+                ))}
+              </div>
+            )}
+
+            {!pendingBackupRestore.confirmReplaceStep ? (
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-edge">
+                <button
+                  type="button"
+                  onClick={handleCancelBackupRestore}
+                  disabled={pendingBackupRestore.isRestoring}
+                  className="px-4 py-2 rounded-xl bg-surface-subtle hover:bg-surface-hover border border-edge text-ink font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExecuteBackupRestore('merge')}
+                  disabled={pendingBackupRestore.isRestoring}
+                  className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Merge Backup
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingBackupRestore((prev) => (prev ? { ...prev, confirmReplaceStep: true } : null))
+                  }
+                  disabled={pendingBackupRestore.isRestoring}
+                  className="px-4 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Replace Existing Data
+                </button>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/40 space-y-3">
+                <div className="flex items-center gap-2 text-rose-400 font-bold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>Confirm Complete Database Replacement?</span>
+                </div>
+                <p className="text-ink-secondary">
+                  Replacing clears all {gamesCount} existing game(s), {resultsCount} analysis record(s), and
+                  training data before restoring from <span className="font-mono text-ink">{pendingBackupRestore.filename}</span>.
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportBackup}
+                    disabled={pendingBackupRestore.isRestoring}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-raised border border-edge text-ink font-semibold cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5 text-accent" />
+                    <span>Download Current Backup First</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingBackupRestore((prev) => (prev ? { ...prev, confirmReplaceStep: false } : null))
+                      }
+                      disabled={pendingBackupRestore.isRestoring}
+                      className="px-3 py-1.5 rounded-lg bg-surface-subtle border border-edge text-ink font-semibold cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelBackupRestore}
+                      disabled={pendingBackupRestore.isRestoring}
+                      className="px-3 py-1.5 rounded-lg bg-surface-subtle border border-edge text-ink font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExecuteBackupRestore('replace')}
+                      disabled={pendingBackupRestore.isRestoring}
+                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {pendingBackupRestore.isRestoring ? 'Restoring...' : 'Confirm Replace All Data'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

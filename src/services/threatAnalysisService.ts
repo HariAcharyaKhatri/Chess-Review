@@ -5,6 +5,8 @@ export interface ThreatItem {
   id: string;
   kind: 'mate_threat' | 'check' | 'capture' | 'promotion' | 'hanging_piece';
   severity: 'critical' | 'high' | 'moderate';
+  threateningSide?: Color;
+  isSideToMoveAction?: boolean;
   from?: string;
   to: string;
   san?: string;
@@ -18,6 +20,7 @@ export interface PositionThreatAnalysis {
   sideToMove: Color;
   opponentColor: Color;
   hasImmediateMateThreat: boolean;
+  hasSideToMoveImmediateMate?: boolean;
   threats: ThreatItem[];
   hangingPieces: TacticalPattern[];
   arrows: Array<{ from: string; to: string; color: string; label: string }>;
@@ -25,8 +28,9 @@ export interface PositionThreatAnalysis {
 }
 
 /**
- * Analyzes immediate opponent threats in a position by legally evaluating opponent responses
- * (using null-turn FEN when the side to move is not in check).
+ * Analyzes immediate legal threats and forcing tactics in a position (`CR-957`).
+ * Always inspects immediate checkmates by the active `sideToMove` FIRST before computing
+ * hypothetical null-turn opponent threats, and explicitly names `White` vs `Black`.
  */
 export class ThreatAnalysisService {
   static analyzeThreats(fen: string): PositionThreatAnalysis {
@@ -35,6 +39,7 @@ export class ThreatAnalysisService {
       sideToMove: 'w',
       opponentColor: 'b',
       hasImmediateMateThreat: false,
+      hasSideToMoveImmediateMate: false,
       threats: [],
       hangingPieces: [],
       arrows: [],
@@ -45,16 +50,43 @@ export class ThreatAnalysisService {
       const chess = new Chess(fen);
       const sideToMove = chess.turn();
       const opponentColor: Color = sideToMove === 'w' ? 'b' : 'w';
+      const sideLabel = sideToMove === 'w' ? 'White' : 'Black';
+      const oppLabel = opponentColor === 'w' ? 'White' : 'Black';
 
       if (chess.isGameOver()) {
         return { ...empty, sideToMove, opponentColor, summary: 'Game is already over.' };
       }
 
       const threats: ThreatItem[] = [];
+      let hasSideToMoveImmediateMate = false;
+
+      // 1. Always inspect legal moves of the CURRENT side to move first for immediate mate-in-1
+      const currentLegalMoves = chess.moves({ verbose: true });
+      for (const m of currentLegalMoves) {
+        const nextBoard = new Chess(fen);
+        nextBoard.move(m);
+        if (nextBoard.isCheckmate()) {
+          hasSideToMoveImmediateMate = true;
+          const uci = m.from + m.to + (m.promotion || '');
+          threats.push({
+            id: `win-mate-${uci}`,
+            kind: 'mate_threat',
+            severity: 'critical',
+            threateningSide: sideToMove,
+            isSideToMoveAction: true,
+            from: m.from,
+            to: m.to,
+            san: m.san,
+            uci,
+            explanation: `${sideLabel} can immediately play ${m.san}, delivering checkmate.`,
+          });
+        }
+      }
+
       const hangingPieces = TacticalDetectionService.detectHangingPieces(fen, opponentColor);
 
-      // If sideToMove is not in check, flip turn in FEN to inspect immediate opponent legal threats
-      if (!chess.inCheck()) {
+      // 2. If sideToMove does NOT have immediate mate and is not in check, inspect opponent's threats
+      if (!hasSideToMoveImmediateMate && !chess.inCheck()) {
         const parts = fen.split(' ');
         if (parts.length >= 4) {
           parts[1] = opponentColor;
@@ -74,11 +106,13 @@ export class ThreatAnalysisService {
                   id: `mate-${uci}`,
                   kind: 'mate_threat',
                   severity: 'critical',
+                  threateningSide: opponentColor,
+                  isSideToMoveAction: false,
                   from: m.from,
                   to: m.to,
                   san: m.san,
                   uci,
-                  explanation: `Opponent threatens immediate checkmate with ${m.san}.`,
+                  explanation: `${oppLabel} threatens immediate checkmate with ${m.san}.`,
                 });
                 continue;
               }
@@ -88,11 +122,13 @@ export class ThreatAnalysisService {
                   id: `promo-${uci}`,
                   kind: 'promotion',
                   severity: 'high',
+                  threateningSide: opponentColor,
+                  isSideToMoveAction: false,
                   from: m.from,
                   to: m.to,
                   san: m.san,
                   uci,
-                  explanation: `Opponent threatens pawn promotion (${m.san}).`,
+                  explanation: `${oppLabel} threatens pawn promotion (${m.san}).`,
                 });
                 continue;
               }
@@ -104,12 +140,14 @@ export class ThreatAnalysisService {
                     id: `cap-${uci}`,
                     kind: 'capture',
                     severity: see >= 300 ? 'high' : 'moderate',
+                    threateningSide: opponentColor,
+                    isSideToMoveAction: false,
                     from: m.from,
                     to: m.to,
                     san: m.san,
                     uci,
                     seeGainCp: see,
-                    explanation: `Opponent threatens ${m.san} winning material (+${(see / 100).toFixed(1)} pawns).`,
+                    explanation: `${oppLabel} threatens ${m.san} winning material (+${(see / 100).toFixed(1)} pawns).`,
                   });
                 }
               } else if (test.inCheck()) {
@@ -117,11 +155,13 @@ export class ThreatAnalysisService {
                   id: `chk-${uci}`,
                   kind: 'check',
                   severity: 'moderate',
+                  threateningSide: opponentColor,
+                  isSideToMoveAction: false,
                   from: m.from,
                   to: m.to,
                   san: m.san,
                   uci,
-                  explanation: `Opponent has a forcing check with ${m.san}.`,
+                  explanation: `${oppLabel} has a forcing check with ${m.san}.`,
                 });
               }
             }
@@ -131,9 +171,12 @@ export class ThreatAnalysisService {
         }
       }
 
-      // Sort threats: critical -> high -> moderate, then by SEE gain
+      // Sort threats: side-to-move immediate mates first, then critical -> high -> moderate, then by SEE gain
       const rankSeverity = { critical: 3, high: 2, moderate: 1 };
       threats.sort((a, b) => {
+        if (Boolean(a.isSideToMoveAction) !== Boolean(b.isSideToMoveAction)) {
+          return a.isSideToMoveAction ? -1 : 1;
+        }
         const diff = rankSeverity[b.severity] - rankSeverity[a.severity];
         if (diff !== 0) return diff;
         return (b.seeGainCp || 0) - (a.seeGainCp || 0);
@@ -164,6 +207,7 @@ export class ThreatAnalysisService {
         sideToMove,
         opponentColor,
         hasImmediateMateThreat,
+        hasSideToMoveImmediateMate,
         threats: topThreats,
         hangingPieces,
         arrows,

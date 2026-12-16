@@ -15,6 +15,12 @@ import {
 import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { ReviewPipeline } from '../analysis/reviewPipeline';
 import { PgnParser } from '../chess/pgnParser';
+import {
+  getMoveDisplayMeta,
+  resolveGameInitialFen,
+  STANDARD_START_FEN,
+} from '../chess/fenUtils';
+import { IncompatibleGameUpdateError, validateOngoingGameUpdate } from '../chess/gameCompatibility';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
 import { ChessPiece, PieceType } from '../components/ChessBoard/ChessPieces';
 import { BoardThemeId, saveAppearancePreferences } from '../utils/appearancePreferences';
@@ -36,7 +42,7 @@ import { ThreatAnalysisService } from '../services/threatAnalysisService';
 import { PlayerSummaryService } from '../services/playerSummaryService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
-import { buildDrillsRoute, buildPlayerRoute } from '../utils/routes';
+import { buildDrillsRoute, buildPlayerRoute, buildReviewRoute } from '../utils/routes';
 import { soundService } from '../services/soundService';
 import { PositionService } from '../chess/positionService';
 import { AccuracyService } from '../chess/accuracy';
@@ -136,6 +142,8 @@ export const ReviewPage: React.FC = () => {
   const [isUpdatePgnOpen, setIsUpdatePgnOpen] = useState(false);
   const [updatePgnText, setUpdatePgnText] = useState('');
   const [updatePgnError, setUpdatePgnError] = useState<string | null>(null);
+  const [updatePgnCompatibilityReasons, setUpdatePgnCompatibilityReasons] = useState<string[]>([]);
+  const [updatePgnCanImportSeparate, setUpdatePgnCanImportSeparate] = useState(false);
 
   // Lazy Maia-3 Human Move Prediction states
   const [humanEnabled, setHumanEnabled] = useState(false);
@@ -373,14 +381,39 @@ export const ReviewPage: React.FC = () => {
     }
   };
 
-  const parsedMainlineMoves = useMemo(() => {
-    if (!activeGame) return [];
+  const parsedGameResult = useMemo(() => {
+    if (!activeGame) {
+      return {
+        moves: [] as ReturnType<typeof PgnParser.parseGame>['moves'],
+        initialFen: STANDARD_START_FEN,
+        isCustomStart: false,
+        fenError: null as string | null,
+      };
+    }
     try {
-      return PgnParser.parseGame(activeGame.pgn).moves;
-    } catch {
-      return [];
+      const parsed = PgnParser.parseGame(activeGame.pgn, activeGame.id);
+      const resolved = resolveGameInitialFen(activeGame, parsed.moves);
+      return {
+        moves: parsed.moves,
+        initialFen: resolved.fen,
+        isCustomStart: resolved.isCustomStart,
+        fenError: resolved.error || null,
+      };
+    } catch (err: any) {
+      const resolved = resolveGameInitialFen(activeGame);
+      return {
+        moves: [] as ReturnType<typeof PgnParser.parseGame>['moves'],
+        initialFen: resolved.fen,
+        isCustomStart: resolved.isCustomStart,
+        fenError:
+          resolved.error || err?.message || 'Saved game contains an invalid or corrupted starting FEN.',
+      };
     }
   }, [activeGame]);
+
+  const parsedMainlineMoves = parsedGameResult.moves;
+  const gameInitialFen = parsedGameResult.initialFen;
+  const gameFenError = parsedGameResult.fenError;
 
   const activeAnalysisResult =
     viewingOriginalLegacy && analysisResult?.previousAnalysis
@@ -416,7 +449,7 @@ export const ReviewPage: React.FC = () => {
   }, [isTheoryAutoPlaying, isTheoryMode, theoryMovesList.length]);
 
   // Reconstruct current FEN, activeMove, lastMove, bestMove, theoryMove, and badge
-  let currentFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  let currentFen = gameInitialFen;
   let activeMove: MoveAnalysis | undefined;
   let lastMove: { from: string; to: string } | undefined;
   let bestMove: string | undefined;
@@ -646,7 +679,7 @@ export const ReviewPage: React.FC = () => {
 
   // Live Multi-PV Stockfish Engine evaluation effect
   useEffect(() => {
-    const shouldRunLive = (isExploring || liveEngineEnabled) && !isRunningFullReview;
+    const shouldRunLive = (isExploring || liveEngineEnabled) && !isRunningFullReview && !gameFenError;
     if (!shouldRunLive || !activeGame) {
       if (liveAbortRef.current) {
         liveAbortRef.current.abort();
@@ -1039,6 +1072,23 @@ export const ReviewPage: React.FC = () => {
     const targetGame = gameOverride || activeGame;
     if (!targetGame || isRunningFullReview) return;
 
+    const targetResolved = resolveGameInitialFen(targetGame);
+    if (targetResolved.error) {
+      setFullReviewError(targetResolved.error);
+      return;
+    }
+    try {
+      const parsedTarget = PgnParser.parseGame(targetGame.pgn, targetGame.id);
+      if (parsedTarget.moves.length === 0) {
+        setLiveEngineEnabled(true);
+        setActiveTab('insight');
+        return;
+      }
+    } catch (parseErr: any) {
+      setFullReviewError(parseErr?.message || 'Cannot analyse invalid PGN/FEN.');
+      return;
+    }
+
     // Abort live engine search first
     if (liveAbortRef.current) {
       liveAbortRef.current.abort();
@@ -1119,27 +1169,77 @@ export const ReviewPage: React.FC = () => {
     if (!activeGame) return;
     setUpdatePgnText(activeGame.pgn);
     setUpdatePgnError(null);
+    setUpdatePgnCompatibilityReasons([]);
+    setUpdatePgnCanImportSeparate(false);
     setIsUpdatePgnOpen(true);
+  };
+
+  const handleImportUpdatedPgnAsSeparate = async () => {
+    try {
+      const parsed = PgnParser.parseGame(updatePgnText);
+      await storageService.saveGamesIdempotent([parsed.metadata]);
+      const refreshed = await storageService.getAllGames();
+      setGames(refreshed);
+      setIsUpdatePgnOpen(false);
+      setUpdatePgnError(null);
+      setUpdatePgnCompatibilityReasons([]);
+      setUpdatePgnCanImportSeparate(false);
+      navigate(buildReviewRoute(parsed.metadata.id));
+    } catch (err: any) {
+      setUpdatePgnError(err?.message || 'Failed to import PGN as a separate game.');
+    }
   };
 
   const handleSubmitOngoingPgnUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeGame) return;
-    const extCheck = PgnParser.checkOngoingExtension(activeGame.pgn, updatePgnText);
-    if (!extCheck.isValidUpdatedPgn) {
-      setUpdatePgnError(extCheck.error || 'Updated text is not a valid PGN.');
+    setUpdatePgnCompatibilityReasons([]);
+    setUpdatePgnCanImportSeparate(false);
+
+    let candidateMeta: GameMetadata;
+    try {
+      candidateMeta = PgnParser.parseGame(updatePgnText).metadata;
+    } catch (err: any) {
+      setUpdatePgnError(err?.message || 'Updated text is not a valid PGN.');
       return;
     }
+
+    const compat = validateOngoingGameUpdate(activeGame, candidateMeta);
+    if (!compat.compatible) {
+      setUpdatePgnError(
+        'This PGN does not match the currently selected game. Your existing game has not been modified.'
+      );
+      setUpdatePgnCompatibilityReasons(compat.reasons);
+      setUpdatePgnCanImportSeparate(compat.isValidUpdatedPgn);
+      return;
+    }
+
     try {
-      const reparsed = PgnParser.parseGame(updatePgnText, activeGame.id);
-      const savedGame = await storageService.updateOngoingGame(reparsed.metadata);
+      const mergedCandidate: GameMetadata = {
+        ...candidateMeta,
+        id: activeGame.id,
+        sourceGameId: activeGame.sourceGameId || candidateMeta.sourceGameId,
+        url: activeGame.url || candidateMeta.url,
+        platform: activeGame.platform,
+      };
+      const savedGame = await storageService.updateOngoingGame(mergedCandidate);
       setActiveGame(savedGame);
       setGames((prev) => prev.map((g) => (g.id === savedGame.id ? savedGame : g)));
       setIsUpdatePgnOpen(false);
       setUpdatePgnError(null);
-      await handleRunInPageReview(false, savedGame, reviewDepth, extCheck.isExtension ? analysisResult : null);
+      setUpdatePgnCompatibilityReasons([]);
+      setUpdatePgnCanImportSeparate(false);
+      await handleRunInPageReview(false, savedGame, reviewDepth, compat.isExtension ? analysisResult : null);
     } catch (err: any) {
-      setUpdatePgnError(err?.message || 'Failed to update game PGN');
+      if (err instanceof IncompatibleGameUpdateError) {
+        setUpdatePgnError(
+          'This PGN does not match the currently selected game. Your existing game has not been modified.'
+        );
+        setUpdatePgnCompatibilityReasons(err.reasons);
+        setUpdatePgnCanImportSeparate(err.compatibility.isValidUpdatedPgn);
+      } else {
+        setUpdatePgnError(err?.message || 'Failed to update game PGN');
+      }
     }
   };
 
@@ -1506,40 +1606,56 @@ export const ReviewPage: React.FC = () => {
               </div>
 
               <div className="w-[min(88vw,460px)] sm:w-[min(78vw,490px)] lg:w-[min(100%,520px,calc(100vh-270px))] aspect-square shrink-0">
-                <ChessBoard
-                  fen={currentFen}
-                  orientation={orientation}
-                  lastMove={lastMove}
-                  bestMove={showArrows ? bestMove : undefined}
-                  playedErrorMove={
-                    showArrows &&
-                    showErrorArrow &&
-                    activeMove &&
-                    ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
-                      ? activeMove.uci
-                      : undefined
-                  }
-                  theoryMove={showTheoryArrow && isTheoryMode ? theoryArrowUci : undefined}
-                  humanMove={
-                    showArrows && humanEnabled && showHumanArrow
-                      ? humanPrediction?.topMoves[0]?.uci
-                      : undefined
-                  }
-                  moveBadge={activeMoveBadge}
-                  theme={boardTheme}
-                  showBestMoveArrow={showArrows}
-                  showPlayedErrorArrow={showArrows && showErrorArrow}
-                  showTheoryArrow={showArrows && showTheoryArrow}
-                  showHumanMoveArrow={showArrows && humanEnabled && showHumanArrow}
-                  manualArrows={currentPosAnnotations.arrows}
-                  manualHighlights={currentPosAnnotations.highlights}
-                  annotationMode={annotationMode}
-                  annotationColor={annotationColor}
-                  onToggleManualArrow={handleToggleManualArrow}
-                  onToggleManualHighlight={handleToggleManualHighlight}
-                  interactive={!isRunningFullReview}
-                  onMove={handleUserMove}
-                />
+                {gameFenError ? (
+                  <div
+                    role="alert"
+                    className="w-full h-full rounded-xl bg-rose-950/30 border border-rose-500/40 p-6 flex flex-col items-center justify-center text-center space-y-3"
+                  >
+                    <span className="text-sm font-bold text-rose-300">Invalid Starting FEN Position</span>
+                    <p className="text-xs text-slate-300 max-w-sm">{gameFenError}</p>
+                    <Link
+                      to="/import"
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                    >
+                      Return to Import
+                    </Link>
+                  </div>
+                ) : (
+                  <ChessBoard
+                    fen={currentFen}
+                    orientation={orientation}
+                    lastMove={lastMove}
+                    bestMove={showArrows ? bestMove : undefined}
+                    playedErrorMove={
+                      showArrows &&
+                      showErrorArrow &&
+                      activeMove &&
+                      ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
+                        ? activeMove.uci
+                        : undefined
+                    }
+                    theoryMove={showTheoryArrow && isTheoryMode ? theoryArrowUci : undefined}
+                    humanMove={
+                      showArrows && humanEnabled && showHumanArrow
+                        ? humanPrediction?.topMoves[0]?.uci
+                        : undefined
+                    }
+                    moveBadge={activeMoveBadge}
+                    theme={boardTheme}
+                    showBestMoveArrow={showArrows}
+                    showPlayedErrorArrow={showArrows && showErrorArrow}
+                    showTheoryArrow={showArrows && showTheoryArrow}
+                    showHumanMoveArrow={showArrows && humanEnabled && showHumanArrow}
+                    manualArrows={currentPosAnnotations.arrows}
+                    manualHighlights={currentPosAnnotations.highlights}
+                    annotationMode={annotationMode}
+                    annotationColor={annotationColor}
+                    onToggleManualArrow={handleToggleManualArrow}
+                    onToggleManualHighlight={handleToggleManualHighlight}
+                    interactive={!isRunningFullReview && !gameFenError}
+                    onMove={handleUserMove}
+                  />
+                )}
               </div>
             </div>
 
@@ -2070,7 +2186,8 @@ export const ReviewPage: React.FC = () => {
                       Ply {branchBasePly}
                     </button>
                     {variationMoves.map((vm, idx) => {
-                      const moveNum = Math.floor((vm.ply - 1) / 2) + 1;
+                      const moveMeta = getMoveDisplayMeta(vm.ply, gameInitialFen);
+                      const moveNum = moveMeta.moveNumber;
                       const badge = vm.classification
                         ? ClassificationService.getBadgeDetails(vm.classification)
                         : null;
@@ -2243,7 +2360,7 @@ export const ReviewPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
                         <span className="font-mono font-bold text-white text-sm">
-                          Evaluating {Math.floor((activeVarMove.ply - 1) / 2) + 1}
+                          Evaluating {getMoveDisplayMeta(activeVarMove.ply, gameInitialFen).moveNumber}
                           {activeVarMove.turn === 'w' ? '.' : '...'}
                           {activeVarMove.san}
                         </span>
@@ -2265,6 +2382,7 @@ export const ReviewPage: React.FC = () => {
                   <AnalysisGraph
                     moves={activeAnalysisResult.moves}
                     currentPly={currentPly}
+                    initialFen={gameInitialFen}
                     onSelectPly={(ply) => {
                       clearVariation();
                       setCurrentPly(ply);
@@ -2322,7 +2440,12 @@ export const ReviewPage: React.FC = () => {
 
                       {showPositionThreats && (
                         <div className="p-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-[11px] text-rose-200 space-y-1">
-                          <strong>Opponent Threats:</strong> {currentThreats.summary}
+                          <strong>
+                            {currentThreats.hasSideToMoveImmediateMate
+                              ? 'Immediate Checkmate Opportunity:'
+                              : 'Position Threats:'}
+                          </strong>{' '}
+                          {currentThreats.summary}
                           {currentThreats.threats.slice(1, 3).map((t) => (
                             <div key={t.id} className="text-rose-300/80">• {t.explanation}</div>
                           ))}
@@ -2479,6 +2602,7 @@ export const ReviewPage: React.FC = () => {
                   <MoveList
                     moves={activeAnalysisResult.moves}
                     currentPly={currentPly}
+                    initialFen={gameInitialFen}
                     onSelectPly={(ply) => {
                       clearVariation();
                       setCurrentPly(ply);
@@ -2497,7 +2621,7 @@ export const ReviewPage: React.FC = () => {
                     </div>
                     <div className="grid grid-cols-2 gap-1 overflow-y-auto p-1.5 bg-slate-950/60 border border-slate-800 rounded-xl">
                       {parsedMainlineMoves.map((m) => {
-                        const moveNum = Math.floor((m.ply - 1) / 2) + 1;
+                        const moveNum = getMoveDisplayMeta(m.ply, gameInitialFen).moveNumber;
                         const active = m.ply === currentPly && !isExploring;
                         return (
                           <button
@@ -2986,11 +3110,21 @@ export const ReviewPage: React.FC = () => {
               className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 font-mono text-xs focus:outline-none focus:border-emerald-500"
             />
             {updatePgnError && (
-              <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-500/40 text-rose-300">
-                {updatePgnError}
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-200 space-y-1.5"
+              >
+                <div className="font-bold text-rose-300">{updatePgnError}</div>
+                {updatePgnCompatibilityReasons.length > 0 && (
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-rose-200/90">
+                    {updatePgnCompatibilityReasons.map((reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setIsUpdatePgnOpen(false)}
@@ -2998,6 +3132,15 @@ export const ReviewPage: React.FC = () => {
               >
                 Cancel
               </button>
+              {updatePgnCanImportSeparate && (
+                <button
+                  type="button"
+                  onClick={handleImportUpdatedPgnAsSeparate}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  Import as Separate Game
+                </button>
+              )}
               <button
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"

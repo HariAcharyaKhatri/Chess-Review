@@ -1,4 +1,5 @@
 import { GameMetadata, GameAnalysisResult, PlayerStats, ComparisonSample, TimeClass } from '../types/chess';
+import { getPlayerOutcome } from '../chess/gameResultUtils';
 
 export class PlayerAnalytics {
   /**
@@ -50,19 +51,12 @@ export class PlayerAnalytics {
         });
       }
 
-      // Result tracking
-      let outcome: 'win' | 'loss' | 'draw' = 'draw';
-      if (game.result === '1-0') {
-        outcome = isWhite ? 'win' : 'loss';
-      } else if (game.result === '0-1') {
-        outcome = isWhite ? 'loss' : 'win';
-      } else {
-        outcome = 'draw';
-      }
+      // Result tracking (ongoing '*' must never be counted as draw)
+      const outcome = getPlayerOutcome(game.result, isWhite ? 'w' : 'b').outcome;
 
       if (outcome === 'win') wins++;
       else if (outcome === 'loss') losses++;
-      else draws++;
+      else if (outcome === 'draw') draws++;
 
       // Analysis result tracking
       const analysis = resultsMap.get(game.id);
@@ -108,7 +102,7 @@ export class PlayerAnalytics {
       existingOpening.games++;
       if (outcome === 'win') existingOpening.wins++;
       else if (outcome === 'loss') existingOpening.losses++;
-      else existingOpening.draws++;
+      else if (outcome === 'draw') existingOpening.draws++;
       if (gameAccuracy !== null) {
         existingOpening.analyzedGames++;
         existingOpening.totalAcc += gameAccuracy;
@@ -128,7 +122,7 @@ export class PlayerAnalytics {
       existingTc.games++;
       if (outcome === 'win') existingTc.wins++;
       else if (outcome === 'loss') existingTc.losses++;
-      else existingTc.draws++;
+      else if (outcome === 'draw') existingTc.draws++;
       if (gameAccuracy !== null) {
         existingTc.analyzedGames++;
         existingTc.totalAcc += gameAccuracy;
@@ -137,7 +131,9 @@ export class PlayerAnalytics {
     }
 
     const totalGames = relevantGames.length;
-    const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 1000) / 10 : 0;
+    const finishedGamesCount = wins + draws + losses;
+    const winRate =
+      finishedGamesCount > 0 ? Math.round((wins / finishedGamesCount) * 1000) / 10 : 0;
     const avgWhiteAcc = whiteAccCount > 0 ? Math.round((totalWhiteAcc / whiteAccCount) * 10) / 10 : null;
     const avgBlackAcc = blackAccCount > 0 ? Math.round((totalBlackAcc / blackAccCount) * 10) / 10 : null;
     const overallAvgAcc =
@@ -209,15 +205,18 @@ export class PlayerAnalytics {
     recentSample: ComparisonSample;
     hasOverlap: boolean;
     overlapCount: number;
-    deltaAccuracy: number;
-    deltaAcpl: number;
-    deltaBlunders: number;
+    deltaAccuracy: number | null;
+    deltaAcpl: number | null;
+    deltaBlunders: number | null;
     deltaWinRate: number;
+    totalPlayerGames: number;
+    analyzedPlayerGames: number;
   } {
     const cleanUser = username.toLowerCase();
     const userGames = games.filter(
       (g) => g.white.toLowerCase() === cleanUser || g.black.toLowerCase() === cleanUser
     );
+    const analyzedPlayerGames = userGames.filter((g) => resultsMap.has(g.id)).length;
 
     // Sort chronologically ascending (prefer precise endTime timestamp when available)
     const parseTime = (g: GameMetadata) => {
@@ -257,15 +256,10 @@ export class PlayerAnalytics {
 
       for (const g of sampleGames) {
         const isWhite = g.white.toLowerCase() === cleanUser;
-        if (g.result === '1-0') {
-          if (isWhite) sampleWins++;
-          else sampleLosses++;
-        } else if (g.result === '0-1') {
-          if (isWhite) sampleLosses++;
-          else sampleWins++;
-        } else {
-          sampleDraws++;
-        }
+        const outcome = getPlayerOutcome(g.result, isWhite ? 'w' : 'b').outcome;
+        if (outcome === 'win') sampleWins++;
+        else if (outcome === 'loss') sampleLosses++;
+        else if (outcome === 'draw') sampleDraws++;
 
         const res = resultsMap.get(g.id);
         if (res) {
@@ -294,6 +288,7 @@ export class PlayerAnalytics {
       }
 
       const count = sampleGames.length;
+      const finishedSampleCount = sampleWins + sampleLosses + sampleDraws;
       const from = sampleGames[0]?.date || 'N/A';
       const to = sampleGames[sampleGames.length - 1]?.date || 'N/A';
 
@@ -308,7 +303,10 @@ export class PlayerAnalytics {
         blundersPerGame: analyzed > 0 ? Math.round((totalBlunders / analyzed) * 10) / 10 : null,
         mistakesPerGame: analyzed > 0 ? Math.round((totalMistakes / analyzed) * 10) / 10 : null,
         inaccuraciesPerGame: analyzed > 0 ? Math.round((totalInacc / analyzed) * 10) / 10 : null,
-        winRate: count > 0 ? Math.round((sampleWins / count) * 1000) / 10 : 0,
+        winRate:
+          finishedSampleCount > 0
+            ? Math.round((sampleWins / finishedSampleCount) * 1000) / 10
+            : 0,
         wins: sampleWins,
         losses: sampleLosses,
         draws: sampleDraws,
@@ -319,24 +317,34 @@ export class PlayerAnalytics {
 
     const oldestSample = buildSample(oldestGames, `Oldest ${oldestGames.length} Games`);
     const recentSample = buildSample(recentGames, `Recent ${recentGames.length} Games`);
+    const bothHaveAnalyzed =
+      oldestSample.analyzedGames > 0 && recentSample.analyzedGames > 0;
 
     return {
       oldestSample,
       recentSample,
       hasOverlap,
       overlapCount,
+      totalPlayerGames: sorted.length,
+      analyzedPlayerGames,
       deltaAccuracy:
-        recentSample.avgAccuracy !== null && oldestSample.avgAccuracy !== null
+        bothHaveAnalyzed &&
+        recentSample.avgAccuracy !== null &&
+        oldestSample.avgAccuracy !== null
           ? Math.round((recentSample.avgAccuracy - oldestSample.avgAccuracy) * 10) / 10
-          : 0,
+          : null,
       deltaAcpl:
-        recentSample.avgAcpl !== null && oldestSample.avgAcpl !== null
+        bothHaveAnalyzed &&
+        recentSample.avgAcpl !== null &&
+        oldestSample.avgAcpl !== null
           ? Math.round((recentSample.avgAcpl - oldestSample.avgAcpl) * 10) / 10
-          : 0,
+          : null,
       deltaBlunders:
-        recentSample.blundersPerGame !== null && oldestSample.blundersPerGame !== null
+        bothHaveAnalyzed &&
+        recentSample.blundersPerGame !== null &&
+        oldestSample.blundersPerGame !== null
           ? Math.round((recentSample.blundersPerGame - oldestSample.blundersPerGame) * 10) / 10
-          : 0,
+          : null,
       deltaWinRate: Math.round((recentSample.winRate - oldestSample.winRate) * 10) / 10,
     };
   }

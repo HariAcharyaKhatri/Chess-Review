@@ -43,6 +43,7 @@ export interface GameMetadata {
   sourceGameId?: string;
   eco?: string;
   openingName?: string;
+  initialFen?: string;
   pgn: string;
   plyCount: number;
   isPartial?: boolean;

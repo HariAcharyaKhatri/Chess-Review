@@ -11,6 +11,23 @@ export function normalizeOpeningFenKey(fen: string): string {
   return fen.trim().split(/\s+/).slice(0, 4).join(' ');
 }
 
+/**
+ * Normalizes PGN/SAN opening search queries (CR-961) so strings containing move numbers
+ * like `"1. e4 e5 2. Nf3 Nc6 3. Bb5"`, `"1.e4 e5"`, or `"1... c5"` match `"e4 e5 Nf3 Nc6 Bb5"`.
+ */
+export function normalizeOpeningSearchMoves(rawQuery: string): string {
+  return rawQuery
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/;[^\r\n]*/g, ' ')
+    .replace(/\$\d+/g, ' ')
+    .replace(/\b\d+\.{1,3}/g, ' ')
+    .replace(/(\d+)\.+/g, ' ')
+    .replace(/[!?+#]+/g, (sym) => sym)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 let fenIndexCache: Map<string, OpeningInfo> | null = null;
 let fenContinuationsCache: Map<string, { move: string; name: string; eco: string }[]> | null = null;
 

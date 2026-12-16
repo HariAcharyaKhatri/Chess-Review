@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { WdlProbability } from '../../types/chess';
+import { formatWdlDisplay } from '../../chess/wdlUtils';
 
 interface WdlBarProps {
   engineWdl?: WdlProbability | null;
@@ -49,9 +50,21 @@ export const WdlBar: React.FC<WdlBarProps> = ({
     );
   }
 
-  const wPct = Math.max(0, Math.min(100, activeWdl.white));
-  const dPct = Math.max(0, Math.min(100, activeWdl.draw));
-  const bPct = Math.max(0, Math.min(100, activeWdl.black));
+  const formattedWdl = formatWdlDisplay(activeWdl, 1);
+  if (!formattedWdl.valid) {
+    return (
+      <div
+        className={`w-full rounded-lg bg-surface border border-edge px-3 py-1.5 text-xs text-ink-secondary flex items-center justify-between gap-2 ${className}`}
+      >
+        <span>Win / Draw / Loss</span>
+        <span className="text-ink-muted truncate">Unavailable</span>
+      </div>
+    );
+  }
+
+  const wPct = formattedWdl.white;
+  const dPct = formattedWdl.draw;
+  const bPct = formattedWdl.black;
 
   const formatNum = (n: number) => (Number.isInteger(n) ? `${n}%` : `${n.toFixed(1)}%`);
 

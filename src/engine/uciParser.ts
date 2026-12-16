@@ -1,4 +1,5 @@
 import { EngineScore, PositionEvaluation, EngineTelemetry, WdlProbability, WdlSource } from '../types/chess';
+import { allocateWdlPercentages } from '../chess/wdlUtils';
 
 export interface ParsedInfoResult extends Partial<PositionEvaluation> {
   multipv?: number;
@@ -31,9 +32,8 @@ export class UciParser {
     source: WdlSource,
     rawPerMille?: [number, number, number]
   ): WdlProbability {
-    const safe = weights.map((v) => (Number.isFinite(v) && v > 0 ? v : 0)) as [number, number, number];
-    const sum = safe[0] + safe[1] + safe[2];
-    if (sum <= 0) {
+    const allocated = allocateWdlPercentages(weights, 1);
+    if (!allocated) {
       return {
         white: 0,
         draw: 100,
@@ -43,26 +43,10 @@ export class UciParser {
       };
     }
 
-    // Scale to tenths of a percent (total = 1000 tenths = 100.0%)
-    const exactTenths = safe.map((v) => (v / sum) * 1000);
-    const floors = exactTenths.map((v) => Math.floor(v));
-    let remainder = 1000 - (floors[0] + floors[1] + floors[2]);
-
-    const order = exactTenths
-      .map((v, idx) => ({ idx, frac: v - floors[idx] }))
-      .sort((a, b) => b.frac - a.frac);
-
-    let k = 0;
-    while (remainder > 0 && k < 3) {
-      floors[order[k].idx] += 1;
-      remainder--;
-      k++;
-    }
-
     return {
-      white: floors[0] / 10,
-      draw: floors[1] / 10,
-      black: floors[2] / 10,
+      white: allocated[0],
+      draw: allocated[1],
+      black: allocated[2],
       source,
       rawPerMille,
     };

@@ -133,6 +133,35 @@ export function buildLiveRoute(options?: LiveRouteOptions): string {
   return qs ? `/live?${qs}` : '/live';
 }
 
+export interface CompareRouteOptions {
+  mode?: 'cohort' | 'period' | 'players';
+  players?: string[];
+  playerIds?: string[];
+  sessionId?: string;
+  scope?: 'batch' | 'career';
+}
+
+export function buildCompareRoute(options?: CompareRouteOptions): string {
+  const params = new URLSearchParams();
+  if (options?.mode) params.set('mode', options.mode);
+  if (options?.sessionId) params.set('sessionId', options.sessionId);
+  if (options?.scope) params.set('scope', options.scope);
+  if (options?.players) {
+    for (const p of options.players) {
+      const trimmed = p.trim();
+      if (trimmed) params.append('player', trimmed);
+    }
+  }
+  if (options?.playerIds) {
+    for (const id of options.playerIds) {
+      const trimmed = id.trim();
+      if (trimmed) params.append('playerId', trimmed);
+    }
+  }
+  const qs = params.toString();
+  return qs ? `/compare?${qs}` : '/compare';
+}
+
 export function parseGameIdsParam(searchParams: URLSearchParams): string[] {
   const raw = searchParams.get('gameIds');
   if (!raw) return [];

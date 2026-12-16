@@ -1,5 +1,10 @@
 import { Chess, Square, Move } from 'chess.js';
 import { GameMetadata, GameAnalysisResult } from '../types/chess';
+import {
+  extractAllPgnHeaders,
+  getMoveDisplayMeta,
+  resolveGameInitialFen,
+} from './fenUtils';
 
 export interface BoardSquare {
   square: Square;
@@ -383,27 +388,135 @@ export class PositionService {
 
   /**
    * Generates a fully annotated PGN string with NAG symbols ($1, $2, $3, $4)
-   * and [%eval] Stockfish engine comments compatible with Chess.com & Lichess.
+   * and [%eval] Stockfish engine comments while preserving original PGN headers,
+   * custom `[SetUp "1"]` + `[FEN "..."]` starting positions, and accurate fullmove numbers.
    */
   static generateAnnotatedPgn(game: GameMetadata, result: GameAnalysisResult): string {
-    const headers = [
-      `[Event "${game.event || 'Chess Review Analysis'}"]`,
-      `[Site "${game.site || 'Chess Review System'}"]`,
-      `[Date "${game.date || '????.??.??'}"]`,
-      `[White "${game.white}"]`,
-      `[Black "${game.black}"]`,
-      `[Result "${game.result}"]`,
-      `[WhiteElo "${game.whiteElo || '?'}"]`,
-      `[BlackElo "${game.blackElo || '?'}"]`,
-      result.whiteAccuracy !== null ? `[WhiteAccuracy "${result.whiteAccuracy}"]` : '',
-      result.blackAccuracy !== null ? `[BlackAccuracy "${result.blackAccuracy}"]` : '',
-      result.whiteAcpl !== null ? `[WhiteAcpl "${result.whiteAcpl}"]` : '',
-      result.blackAcpl !== null ? `[BlackAcpl "${result.blackAcpl}"]` : '',
-      result.whitePerformanceRating ? `[WhitePerfRating "${result.whitePerformanceRating}"]` : '',
-      result.blackPerformanceRating ? `[BlackPerfRating "${result.blackPerformanceRating}"]` : '',
-      game.eco ? `[ECO "${game.eco}"]` : '',
-      game.openingName ? `[Opening "${game.openingName}"]` : '',
-    ].filter(Boolean).join('\n');
+    const escapeHeaderVal = (val: string) =>
+      String(val).replace(/[\r\n]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+    const headerMap = new Map<string, string>();
+    for (const { key, value } of extractAllPgnHeaders(game.pgn)) {
+      if (!key) continue;
+      headerMap.set(key, value);
+    }
+
+    const initialRes = resolveGameInitialFen(game, result.moves);
+    const syncedResult = game.result || headerMap.get('Result') || '*';
+
+    // Ensure core Seven Tag Roster + authoritative metadata are preserved/populated
+    if (!headerMap.has('Event') || game.event) {
+      headerMap.set('Event', game.event || headerMap.get('Event') || 'Chess Review Analysis');
+    }
+    if (!headerMap.has('Site') || game.site) {
+      headerMap.set('Site', game.site || headerMap.get('Site') || 'Chess Review System');
+    }
+    if (!headerMap.has('Date') || game.date) {
+      headerMap.set('Date', game.date || headerMap.get('Date') || '????.??.??');
+    }
+    if (game.round || headerMap.has('Round')) {
+      headerMap.set('Round', game.round || headerMap.get('Round') || '?');
+    } else {
+      headerMap.set('Round', '?');
+    }
+    headerMap.set('White', game.white || headerMap.get('White') || 'White');
+    headerMap.set('Black', game.black || headerMap.get('Black') || 'Black');
+    headerMap.set('Result', syncedResult);
+
+    if (game.timeControl || headerMap.has('TimeControl')) {
+      headerMap.set('TimeControl', game.timeControl || headerMap.get('TimeControl') || '?');
+    }
+    if (typeof game.whiteElo === 'number' && Number.isFinite(game.whiteElo)) {
+      headerMap.set('WhiteElo', String(game.whiteElo));
+    }
+    if (typeof game.blackElo === 'number' && Number.isFinite(game.blackElo)) {
+      headerMap.set('BlackElo', String(game.blackElo));
+    }
+    if (game.eco) {
+      headerMap.set('ECO', game.eco);
+    }
+    if (game.openingName) {
+      headerMap.set('Opening', game.openingName);
+    }
+
+    // Custom starting positions MUST emit both [SetUp "1"] and [FEN "..."] for PGN round-trip fidelity (CR-966)
+    if (initialRes.isCustomStart || headerMap.has('FEN') || headerMap.get('SetUp') === '1') {
+      headerMap.set('SetUp', '1');
+      headerMap.set('FEN', initialRes.fen);
+    }
+
+    // Preserve any existing user brace comments keyed by post-move FEN from source PGN
+    const existingCommentsByFen = new Map<string, string>();
+    if (game.pgn) {
+      try {
+        const srcChess = new Chess();
+        srcChess.loadPgn(game.pgn.replace(/\uFEFF/g, '').replace(/\}\s*\{/g, ' '), { strict: false });
+        for (const c of srcChess.getComments()) {
+          const cleanOriginal = c.comment
+            .replace(/\[%eval[^\]]*\]/gi, '')
+            .replace(/\[%clk[^\]]*\]/gi, '')
+            .trim();
+          if (cleanOriginal) {
+            existingCommentsByFen.set(c.fen, cleanOriginal);
+          }
+        }
+      } catch {
+        // Ignore non-critical comment parsing failure on source PGN
+      }
+    }
+
+    // Append engine analysis summary headers without stripping any original PGN headers
+    if (result.whiteAccuracy !== null && Number.isFinite(result.whiteAccuracy)) {
+      headerMap.set('WhiteAccuracy', String(result.whiteAccuracy));
+    }
+    if (result.blackAccuracy !== null && Number.isFinite(result.blackAccuracy)) {
+      headerMap.set('BlackAccuracy', String(result.blackAccuracy));
+    }
+    if (result.whiteAcpl !== null && Number.isFinite(result.whiteAcpl)) {
+      headerMap.set('WhiteAcpl', String(result.whiteAcpl));
+    }
+    if (result.blackAcpl !== null && Number.isFinite(result.blackAcpl)) {
+      headerMap.set('BlackAcpl', String(result.blackAcpl));
+    }
+    if (result.whitePerformanceRating) {
+      headerMap.set('WhitePerfRating', String(result.whitePerformanceRating));
+    }
+    if (result.blackPerformanceRating) {
+      headerMap.set('BlackPerfRating', String(result.blackPerformanceRating));
+    }
+
+    const canonicalOrder = [
+      'Event',
+      'Site',
+      'Date',
+      'Round',
+      'White',
+      'Black',
+      'Result',
+      'WhiteElo',
+      'BlackElo',
+      'TimeControl',
+      'SetUp',
+      'FEN',
+      'ECO',
+      'Opening',
+    ];
+    const emitted = new Set<string>();
+    const headerLines: string[] = [];
+
+    for (const key of canonicalOrder) {
+      if (headerMap.has(key)) {
+        headerLines.push(`[${key} "${escapeHeaderVal(headerMap.get(key)!)}"]`);
+        emitted.add(key);
+      }
+    }
+    for (const [key, val] of headerMap.entries()) {
+      if (!emitted.has(key)) {
+        headerLines.push(`[${key} "${escapeHeaderVal(val)}"]`);
+      }
+    }
+
+    const headers = headerLines.join('\n');
 
     const nagMap: Record<string, string> = {
       brilliant: '$3', // !!
@@ -419,15 +532,18 @@ export class PositionService {
       forced: '',
     };
 
+    const sanitizeComment = (text: string) =>
+      text.replace(/\{/g, '(').replace(/\}/g, ')').replace(/\s+/g, ' ').trim();
+
     let moveText = '';
     result.moves.forEach((m) => {
-      const moveNumber = Math.floor((m.ply - 1) / 2) + 1;
-      const isWhite = m.turn === 'w';
+      const meta = getMoveDisplayMeta(m.ply, initialRes.fen);
+      const isWhite = meta.turn === 'w';
 
       if (isWhite) {
-        moveText += `${moveNumber}. `;
-      } else if (moveText === '') {
-        moveText += `${moveNumber}... `;
+        moveText += `${meta.moveNumber}. `;
+      } else if (moveText === '' || moveText.trimEnd().endsWith('}')) {
+        moveText += `${meta.moveNumber}... `;
       }
 
       moveText += m.san;
@@ -450,11 +566,22 @@ export class PositionService {
           }] `
         : '';
 
-      moveText += ` { ${evalTag}${m.commentary} } `;
+      const origNote = m.fenAfter ? existingCommentsByFen.get(m.fenAfter) : undefined;
+      const commentaryClean = sanitizeComment(m.commentary || '');
+      const combinedNote =
+        origNote && !commentaryClean.includes(origNote)
+          ? `${sanitizeComment(origNote)} | ${commentaryClean}`.replace(/\s*\|\s*$/, '')
+          : commentaryClean;
+
+      if (evalTag || combinedNote) {
+        moveText += ` { ${evalTag}${combinedNote} } `;
+      } else {
+        moveText += ' ';
+      }
     });
 
-    moveText += game.result;
+    moveText += syncedResult;
 
-    return `${headers}\n\n${moveText}\n`;
+    return `${headers}\n\n${moveText.trim()}\n`;
   }
 }

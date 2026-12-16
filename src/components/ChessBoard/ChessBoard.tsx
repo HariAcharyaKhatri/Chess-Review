@@ -399,7 +399,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       className={`relative aspect-square w-full h-full rounded-xl overflow-hidden border border-edge-strong shadow-md select-none ${className}`}
     >
       {/* 8x8 Grid */}
-      <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+      <div data-testid="chessboard-grid" className="grid grid-cols-8 grid-rows-8 w-full h-full">
         {displayedBoard.map((row, r) =>
           row.map((sqData, c) => {
             if (!sqData) return null;
@@ -518,6 +518,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {/* Chess Piece */}
                 {sqData.piece && sqData.color && !(glidingPiece && glidingPiece.to === sqData.square) && (
                   <div
+                    data-piece={`${sqData.color}${sqData.piece.toUpperCase()}`}
                     draggable={interactive && sqData.color === turn}
                     onDragStart={(e) => handleDragStart(e, sqData)}
                     className={`w-[86%] h-[86%] flex items-center justify-center z-0 ${

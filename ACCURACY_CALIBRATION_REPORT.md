@@ -124,3 +124,15 @@ To eliminate formula drift (`0.5/0.5` vs `0.6/0.4`), fabricated fallback ratings
 - **Warm Hash Pass 1:** White Balanced `62.2%`, Black Balanced `91.1%` (`548,762` nodes; `ΔW = 6.5 pp`, `ΔB = 0.4 pp`).
 - **Warm Hash Pass 2:** White Balanced `60.9%`, Black Balanced `90.4%` (`485,209` nodes).  
   Because persistent transposition-table entries alter pruning depth in Stockfish NNUE, `DeterministicEngine` clears hash before independent regression passes (`clearHashBefore: true`) to keep full-game comparisons strictly reproducible.
+
+---
+
+## 6. Phase 9.5 Presentation, WDL Rounding & Sample Threshold Integrity
+
+Phase 9.5 preserved the verified Phase 9.4 Stockfish 19 calibration parameters and `accuracyCore.mjs` scoring functions while resolving presentation and aggregation discrepancies (`CR-954`, `CR-955`, `CR-956`, `CR-957`, `CR-958`, `CR-960`, `CR-962`, `CR-963`, `CR-970`):
+
+- **Exact 100% WDL Probability Allocation ([src/chess/wdlUtils.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/wdlUtils.ts), `CR-954`):** Replaced independent `Math.round()` truncation across `UciParser.normalizeWeightsToWdl()`, `WdlBar.tsx`, and `ReviewSummary.tsx` with Hamilton's largest-remainder allocator (`allocateWdlPercentages()` / `formatWdlDisplay()`), guaranteeing integer and 1-decimal WDL triplets sum strictly to `100%` / `100.0%` (`[6.8%, 92.6%, 0.6%]` -> `7% / 92% / 1%`).
+- **Minimum Decision Threshold for Performance Badges ([src/chess/gameResultUtils.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/gameResultUtils.ts), `CR-970`):** `evaluatePerformanceTier()` requires `evaluatedMoveCount >= 10` (`MIN_MOVES_FOR_PERFORMANCE_BADGE`) before displaying `"Grandmaster Standard"` / `"Master Standard"` labels, returning `"Insufficient data (N move/moves)"` on short openings/fragments (`< 10` evaluated decisions).
+- **Side-Explicit Outcomes & Ongoing Match Score Exclusion (`CR-958`, `CR-960`, `CR-963`):** `getPlayerOutcome()` renders explicit `Winner`/`Loss`/`Draw`/`Ongoing (*)` per side in `GameReportPage.tsx`; `computeMatchScore()` excludes ongoing `*` games from completed-match denominators and duration estimates (`formatEstimatedDuration()` outputs `~5s` without contradictory minutes).
+- **Comparison Cohort & Batch Scope Integrity (`CR-955`, `CR-956`, `CR-962`):** Nullable delta fields (`deltaAccuracy`, `deltaAcpl`, `deltaBlunders`) in `playerAnalytics.ts` ensure unanalysed player cohorts report `"Analysis Required"` instead of `"Up by 0%"` in `ComparePage.tsx`; player totals reflect only the selected player; default cohort size is `10`; and `buildCompareRoute()` preserves multi-word comma names across Batch -> Compare links.
+- **Tactical & Threat Perspective ([threatAnalysisService.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/services/threatAnalysisService.ts), [tacticalDetectionService.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/services/tacticalDetectionService.ts), `CR-957`):** Evaluates side-to-move immediate mate (`hasSideToMoveImmediateMate`) before opponent counter-threats and restricts `"Back-Rank Checkmate"` strictly to trapped back-rank kings (preventing `Qxf7#` Scholar's Mate mislabeling).

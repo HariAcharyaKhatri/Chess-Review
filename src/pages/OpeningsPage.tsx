@@ -8,6 +8,7 @@ import {
   getOpeningDatabaseMetadata,
   getOpeningGuidance,
   normalizeOpeningFenKey,
+  normalizeOpeningSearchMoves,
 } from '../chess/openings';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
 import { BoardThemeId } from '../utils/appearancePreferences';
@@ -137,6 +138,12 @@ export const OpeningsPage: React.FC = () => {
   const [trainerWrongSquares, setTrainerWrongSquares] = useState<{ from: string; to: string } | null>(null);
   const [trainerCorrectSquares, setTrainerCorrectSquares] = useState<{ from: string; to: string } | null>(null);
   const [trainerAnimating, setTrainerAnimating] = useState(false);
+  const [trainerSessionCompleted, setTrainerSessionCompleted] = useState(false);
+  const [trainerSessionStats, setTrainerSessionStats] = useState({
+    completed: 0,
+    correctMoves: 0,
+    wrongAttempts: 0,
+  });
   const [masteryMap, setMasteryMap] = useState<Record<string, OpeningMasteryRecord>>(() =>
     RepertoireService.loadMastery()
   );
@@ -184,6 +191,12 @@ export const OpeningsPage: React.FC = () => {
         }
       }
     );
+
+    const paramTab = searchParams.get('tab');
+    const validTabs: AcademyTab[] = ['explorer', 'learn', 'repertoire', 'trainer', 'analytics', 'traps', 'prep'];
+    if (paramTab && validTabs.includes(paramTab as AcademyTab)) {
+      setActiveTab(paramTab as AcademyTab);
+    }
 
     const paramEco = searchParams.get('eco');
     if (paramEco) {
@@ -337,12 +350,17 @@ export const OpeningsPage: React.FC = () => {
     }
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (item) =>
+      const normalizedMovesQuery = normalizeOpeningSearchMoves(searchQuery);
+      list = list.filter((item) => {
+        const lowerMoves = item.moves.toLowerCase();
+        const normalizedItemMoves = normalizeOpeningSearchMoves(item.moves);
+        return (
           item.name.toLowerCase().includes(q) ||
           item.eco.toLowerCase().includes(q) ||
-          item.moves.toLowerCase().includes(q)
-      );
+          lowerMoves.includes(q) ||
+          (normalizedMovesQuery.length > 0 && normalizedItemMoves.includes(normalizedMovesQuery))
+        );
+      });
     }
     return list;
   }, [searchQuery, selectedCategory]);
@@ -421,6 +439,12 @@ export const OpeningsPage: React.FC = () => {
     const queue = RepertoireService.buildTrainingQueue(rep, mode);
     setTrainerQueue(queue);
     setTrainerIndex(0);
+    setTrainerSessionCompleted(false);
+    setTrainerSessionStats({ completed: 0, correctMoves: 0, wrongAttempts: 0 });
+    setTrainerFeedback(null);
+    setTrainerHintStep(0);
+    setTrainerWrongSquares(null);
+    setTrainerCorrectSquares(null);
     setOrientation(rep.side === 'w' ? 'white' : 'black');
     if (queue[0]) {
       setTrainerFen(queue[0].fen);
@@ -433,7 +457,9 @@ export const OpeningsPage: React.FC = () => {
   const currentChallenge = trainerQueue[trainerIndex] || null;
 
   const handleTrainerMove = (from: Square, to: Square, promotion?: string) => {
-    if (!currentChallenge || !activeRep || trainerAnimating || trainerFeedback?.isCorrect) return;
+    if (!currentChallenge || !activeRep || trainerAnimating || trainerFeedback?.isCorrect || trainerSessionCompleted) {
+      return;
+    }
     try {
       const preFen = trainerFen || currentChallenge.fen;
       const test = new Chess(preFen);
@@ -456,6 +482,8 @@ export const OpeningsPage: React.FC = () => {
         });
         setMasteryMap((prev) => ({ ...prev, [updatedRec.key]: updatedRec }));
 
+        const isLastChallenge = trainerIndex >= trainerQueue.length - 1;
+
         // Check if repertoire stores an opponent reply next
         const oppReply = RepertoireService.getOpponentResponse(activeRep, afterUserFen);
         if (oppReply) {
@@ -477,15 +505,34 @@ export const OpeningsPage: React.FC = () => {
             } catch {
               // ignore
             }
+            setTrainerSessionStats((prev) => ({
+              ...prev,
+              completed: Math.min(trainerQueue.length, prev.completed + 1),
+              correctMoves: prev.correctMoves + 1,
+            }));
+            if (isLastChallenge) {
+              setTrainerSessionCompleted(true);
+            }
             oppReplyRef.current = null;
           }, 420);
         } else {
+          setTrainerSessionStats((prev) => ({
+            ...prev,
+            completed: Math.min(trainerQueue.length, prev.completed + 1),
+            correctMoves: prev.correctMoves + 1,
+          }));
+          if (isLastChallenge) {
+            setTrainerSessionCompleted(true);
+          }
           setTrainerFeedback({
             isCorrect: true,
-            text: `Correct (${mv.san})!${matched.comment ? ` Note: ${matched.comment}` : ''}`,
+            text: isLastChallenge
+              ? `Correct (${mv.san})! Training complete — all ${trainerQueue.length} repertoire position(s) finished.`
+              : `Correct (${mv.san})!${matched.comment ? ` Note: ${matched.comment}` : ''}`,
           });
         }
       } else {
+        setTrainerSessionStats((prev) => ({ ...prev, wrongAttempts: prev.wrongAttempts + 1 }));
         soundService.playMistake();
         setTrainerAnimating(true);
         setTrainerFen(test.fen());
@@ -617,7 +664,7 @@ export const OpeningsPage: React.FC = () => {
               lastMove={activeTab === 'trainer' ? undefined : lastMove}
               interactive={
                 activeTab === 'trainer'
-                  ? !trainerAnimating && !trainerFeedback?.isCorrect
+                  ? !trainerAnimating && !trainerSessionCompleted && !trainerFeedback?.isCorrect
                   : true
               }
               wrongMove={activeTab === 'trainer' ? trainerWrongSquares : null}
@@ -1143,21 +1190,27 @@ export const OpeningsPage: React.FC = () => {
                 </div>
 
                 <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-                  {filteredCatalog.slice(0, 80).map((op) => (
-                    <button
-                      key={`${op.eco}_${op.name}_${op.moves}`}
-                      type="button"
-                      onClick={() => loadSanLineToBoard(op.moves.split(' ').filter(Boolean))}
-                      className="w-full text-left p-2 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
-                    >
-                      <div className="min-w-0 truncate">
-                        <span className="font-mono font-bold text-emerald-400 mr-2">{op.eco}</span>
-                        <span className="font-semibold text-slate-200">{op.name}</span>
-                        <span className="text-slate-500 font-mono text-[10px] block truncate">{op.moves}</span>
-                      </div>
-                      <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
-                    </button>
-                  ))}
+                  {filteredCatalog.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 text-center text-xs text-slate-400">
+                      No matching openings found.
+                    </div>
+                  ) : (
+                    filteredCatalog.slice(0, 80).map((op) => (
+                      <button
+                        key={`${op.eco}_${op.name}_${op.moves}`}
+                        type="button"
+                        onClick={() => loadSanLineToBoard(op.moves.split(' ').filter(Boolean))}
+                        className="w-full text-left p-2 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-mono font-bold text-emerald-400 mr-2">{op.eco}</span>
+                          <span className="font-semibold text-slate-200">{op.name}</span>
+                          <span className="text-slate-500 font-mono text-[10px] block truncate">{op.moves}</span>
+                        </div>
+                        <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -1532,14 +1585,51 @@ export const OpeningsPage: React.FC = () => {
                 </div>
               </div>
 
-              {currentChallenge ? (
+              {trainerSessionCompleted && currentChallenge ? (
+                <div
+                  data-testid="trainer-complete-banner"
+                  className="p-4 rounded-xl bg-emerald-950/50 border border-emerald-500/40 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-emerald-300">Training Complete!</h3>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-mono text-[11px] font-bold">
+                      {trainerQueue.length} / {trainerQueue.length} Solved
+                    </span>
+                  </div>
+                  <p className="text-slate-200 leading-relaxed">
+                    You completed all {trainerQueue.length} position(s) in this{' '}
+                    <strong>{activeRep?.name}</strong> training session ({trainerSessionStats.correctMoves}{' '}
+                    correct move(s), {trainerSessionStats.wrongAttempts} incorrect attempt(s)).
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {activeRep && (
+                      <button
+                        type="button"
+                        onClick={() => startTrainingSession(activeRep, trainerMode)}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                      >
+                        Restart Session
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('repertoire')}
+                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      Return to Repertoire
+                    </button>
+                  </div>
+                </div>
+              ) : currentChallenge ? (
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                   <div>
                     <span className="text-[11px] font-mono text-slate-400">
                       After: {currentChallenge.sanPath.join(' ') || 'Starting position'}
                     </span>
                     <h3 className="text-sm font-bold text-white mt-0.5">
-                      Play your {currentChallenge.sideToMove === 'w' ? 'White' : 'Black'} repertoire move on the board!
+                      {trainerFeedback?.isCorrect
+                        ? 'Line Solved — Advance to the next position!'
+                        : `Play your ${currentChallenge.sideToMove === 'w' ? 'White' : 'Black'} repertoire move on the board!`}
                     </h3>
                   </div>
 

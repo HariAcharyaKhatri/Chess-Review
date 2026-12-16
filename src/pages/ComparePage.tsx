@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import { GameMetadata, GameAnalysisResult } from '../types/chess';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AnalysisSession, GameMetadata, GameAnalysisResult } from '../types/chess';
 import { GameAnalysisSummary, PlayerIdentity, ProfileSnapshot } from '../types/playerIntelligence';
 import { storageService } from '../storage/indexedDb';
 import { PlayerAnalytics } from '../services/playerAnalytics';
 import { PlayerCareerService } from '../services/playerCareerService';
 import { PlayerIdentityService } from '../services/playerIdentityService';
+import { PlayerSummaryService } from '../services/playerSummaryService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
 import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../components/RadarChart/radarGeometry';
@@ -34,16 +35,23 @@ import {
 } from 'recharts';
 
 export const ComparePage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const [games, setGames] = useState<GameMetadata[]>([]);
   const [summaries, setSummaries] = useState<GameAnalysisSummary[]>([]);
   const [players, setPlayers] = useState<PlayerIdentity[]>([]);
   const [snapshots, setSnapshots] = useState<ProfileSnapshot[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
-  const [compareMode, setCompareMode] = useState<'cohort' | 'period' | 'players'>('cohort');
+  const [batchSession, setBatchSession] = useState<AnalysisSession | null>(null);
+  const [compareScope, setCompareScope] = useState<'batch' | 'career'>('career');
+  const [routeWarning, setRouteWarning] = useState<string | null>(null);
+  const [compareMode, setCompareMode] = useState<'cohort' | 'period' | 'players'>(() => {
+    const m = searchParams.get('mode');
+    return m === 'players' || m === 'period' ? m : 'cohort';
+  });
 
-  // Mode 1: Oldest vs Recent Cohort
+  // Mode 1: Oldest vs Recent Cohort (default 10 matches first visible preset button [10, 25, 50, 100])
   const [username, setUsername] = useState('');
-  const [sampleSize, setSampleSize] = useState(25);
+  const [sampleSize, setSampleSize] = useState(10);
   const [activeTab, setActiveTab] = useState<'cards' | 'charts' | 'radar'>('cards');
 
   // Mode 2: Date Range / Snapshot Period Comparison
@@ -74,50 +82,152 @@ export const ComparePage: React.FC = () => {
       unsub();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, []);
+  }, [searchParams]);
 
   const loadData = async () => {
+    const paramSessionId = searchParams.get('sessionId');
+    const paramScope = searchParams.get('scope');
+    const paramMode = searchParams.get('mode');
+    const paramPlayers = searchParams.getAll('player').map((s) => s.trim()).filter(Boolean);
+    const paramPlayerIds = searchParams.getAll('playerId').map((s) => s.trim()).filter(Boolean);
+
     await storageService.migrateExistingResultsToSummaries();
-    const [loadedGames, loadedResults, loadedSummaries, loadedSnaps] = await Promise.all([
+    const [loadedGames, loadedResults, loadedSummaries, loadedSnaps, loadedSession] = await Promise.all([
       storageService.getAllGames(),
       storageService.getAllAnalysisResults(),
       storageService.getAllGameSummaries(),
       storageService.getAllProfileSnapshots(),
+      paramSessionId ? storageService.getSession(paramSessionId) : Promise.resolve(undefined),
     ]);
-    const discovered = await PlayerIdentityService.discoverLocalProfiles(loadedGames, loadedSummaries);
+    let discovered: Awaited<ReturnType<typeof PlayerIdentityService.discoverLocalProfiles>> = [];
+    try {
+      discovered = await PlayerIdentityService.discoverLocalProfiles(loadedGames, loadedSummaries);
+    } catch {
+      discovered = [];
+    }
 
     setGames(loadedGames);
     setSummaries(loadedSummaries);
     setPlayers(discovered);
     setSnapshots(loadedSnaps);
+    setBatchSession(loadedSession || null);
+    setCompareScope(loadedSession && paramScope !== 'career' ? 'batch' : 'career');
 
     const map = new Map<string, GameAnalysisResult>();
     loadedResults.forEach((r) => map.set(r.gameId, r));
+    if (loadedSession?.completedResults) {
+      Object.values(loadedSession.completedResults).forEach((r) => {
+        if (r?.gameId && !map.has(r.gameId)) map.set(r.gameId, r);
+      });
+    }
     setResultsMap(map);
 
-    if (loadedGames.length > 0 || loadedSummaries.length > 0) {
-      const counts: Record<string, number> = {};
-      loadedGames.forEach((g) => {
-        if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
-        if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
-      });
-      loadedSummaries.forEach((s) => {
-        if (!loadedGames.some((g) => g.id === s.gameId)) {
-          if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
-          if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
+    if (paramMode === 'players' || paramPlayers.length > 0 || paramPlayerIds.length > 0 || loadedSession) {
+      setCompareMode('players');
+    } else if (paramMode === 'period') {
+      setCompareMode('period');
+    }
+
+    const counts: Record<string, number> = {};
+    const canonicalByLower = new Map<string, string>();
+    const addName = (n?: string) => {
+      const clean = (n || '').trim();
+      if (!clean) return;
+      counts[clean] = (counts[clean] || 0) + 1;
+      if (!canonicalByLower.has(clean.toLowerCase())) {
+        canonicalByLower.set(clean.toLowerCase(), clean);
+      }
+    };
+    loadedGames.forEach((g) => {
+      addName(g.white);
+      addName(g.black);
+    });
+    loadedSummaries.forEach((s) => {
+      if (!loadedGames.some((g) => g.id === s.gameId)) {
+        addName(s.white);
+        addName(s.black);
+      }
+    });
+    loadedSession?.games.forEach((g) => {
+      addName(g.white);
+      addName(g.black);
+    });
+
+    const sortedNames = Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([n]) => n);
+
+    const hasExplicitPlayerRequest = paramPlayers.length > 0 || paramPlayerIds.length > 0;
+    if (paramSessionId && !loadedSession) {
+      setRouteWarning(`Requested batch session "${paramSessionId}" was not found in local storage.`);
+    } else if (hasExplicitPlayerRequest) {
+      const requestedResolved: string[] = [];
+      const missing: string[] = [];
+
+      for (const pid of paramPlayerIds) {
+        const idMatch = discovered.find((p) => p.playerId === pid);
+        if (idMatch) {
+          requestedResolved.push(idMatch.username);
+        } else {
+          missing.push(pid);
         }
-      });
-      const sortedNames = Object.entries(counts)
+      }
+      for (const rawName of paramPlayers) {
+        const matched = canonicalByLower.get(rawName.toLowerCase());
+        if (matched) {
+          if (!requestedResolved.includes(matched)) requestedResolved.push(matched);
+        } else {
+          missing.push(rawName);
+        }
+      }
+
+      if (missing.length > 0) {
+        setRouteWarning(
+          `Requested player(s) not found in local library: ${missing.join(', ')}. Showing only matching records.`
+        );
+      } else {
+        setRouteWarning(null);
+      }
+
+      if (requestedResolved.length > 0) {
+        setPlayerA(requestedResolved[0]);
+        setPlayerB(requestedResolved[1] || requestedResolved[0]);
+        setExtraPlayers(requestedResolved.slice(2, 5));
+        setUsername((prev) => prev || requestedResolved[0]);
+      } else {
+        setPlayerA('');
+        setPlayerB('');
+        setExtraPlayers([]);
+      }
+    } else if (loadedSession && loadedSession.games.length > 0) {
+      setRouteWarning(null);
+      const batchCounts: Record<string, number> = {};
+      for (const g of loadedSession.games) {
+        if (g.white) batchCounts[g.white] = (batchCounts[g.white] || 0) + 1;
+        if (g.black) batchCounts[g.black] = (batchCounts[g.black] || 0) + 1;
+      }
+      const batchParticipants = Object.entries(batchCounts)
         .sort((a, b) => b[1] - a[1])
         .map(([n]) => n);
+      if (batchParticipants[0]) {
+        setPlayerA(batchParticipants[0]);
+        setUsername((prev) => prev || batchParticipants[0]);
+      }
+      if (batchParticipants[1]) {
+        setPlayerB(batchParticipants[1]);
+      } else if (batchParticipants[0]) {
+        setPlayerB(batchParticipants[0]);
+      }
+    } else {
+      setRouteWarning(null);
       if (sortedNames[0]) {
-        setUsername(sortedNames[0]);
-        setPlayerA(sortedNames[0]);
+        setUsername((prev) => prev || sortedNames[0]);
+        setPlayerA((prev) => prev || sortedNames[0]);
       }
       if (sortedNames[1]) {
-        setPlayerB(sortedNames[1]);
+        setPlayerB((prev) => prev || sortedNames[1]);
       } else if (sortedNames[0]) {
-        setPlayerB(sortedNames[0]);
+        setPlayerB((prev) => prev || sortedNames[0]);
       }
     }
   };
@@ -216,18 +326,41 @@ export const ComparePage: React.FC = () => {
     };
   }, [username, summaries, games, periodAType, periodAFrom, periodATo, periodBFrom, periodBTo]);
 
+  const scopedComparisonData = useMemo(() => {
+    if (compareScope === 'batch' && batchSession) {
+      const batchIdSet = new Set(batchSession.gameIds);
+      const batchGamesMap = new Map<string, GameMetadata>();
+      games.filter((g) => batchIdSet.has(g.id)).forEach((g) => batchGamesMap.set(g.id, g));
+      batchSession.games.forEach((g) => {
+        if (!batchGamesMap.has(g.id)) batchGamesMap.set(g.id, g);
+      });
+      const batchGamesList = Array.from(batchGamesMap.values());
+      const batchSummaries = summaries.filter((s) => batchIdSet.has(s.gameId));
+      const existingSumIds = new Set(batchSummaries.map((s) => s.gameId));
+      const mergedSummaries = [...batchSummaries];
+      for (const g of batchGamesList) {
+        if (!existingSumIds.has(g.id) && resultsMap.has(g.id)) {
+          mergedSummaries.push(PlayerSummaryService.buildSummary(g, resultsMap.get(g.id)!));
+        }
+      }
+      return { scopedGames: batchGamesList, scopedSummaries: mergedSummaries };
+    }
+    return { scopedGames: games, scopedSummaries: summaries };
+  }, [compareScope, batchSession, games, summaries, resultsMap]);
+
   const playerVsPlayer = useMemo(() => {
     if (!playerA || !playerB) return null;
-    const aggA = PlayerCareerService.computeCareerAggregate(playerA, summaries, games);
-    const aggB = PlayerCareerService.computeCareerAggregate(playerB, summaries, games);
-    const radarA = RadarMetricsService.computeCareerRadar(summaries, aggA, [playerA]);
-    const radarB = RadarMetricsService.computeCareerRadar(summaries, aggB, [playerB]);
+    const { scopedGames, scopedSummaries } = scopedComparisonData;
+    const aggA = PlayerCareerService.computeCareerAggregate(playerA, scopedSummaries, scopedGames);
+    const aggB = PlayerCareerService.computeCareerAggregate(playerB, scopedSummaries, scopedGames);
+    const radarA = RadarMetricsService.computeCareerRadar(scopedSummaries, aggA, [playerA]);
+    const radarB = RadarMetricsService.computeCareerRadar(scopedSummaries, aggB, [playerB]);
     const idA = players.find((p) => p.username.toLowerCase() === playerA.toLowerCase());
     const idB = players.find((p) => p.username.toLowerCase() === playerB.toLowerCase());
 
     const lowA = playerA.trim().toLowerCase();
     const lowB = playerB.trim().toLowerCase();
-    const h2hGames = games.filter(
+    const h2hGames = scopedGames.filter(
       (g) =>
         (g.white.toLowerCase() === lowA && g.black.toLowerCase() === lowB) ||
         (g.white.toLowerCase() === lowB && g.black.toLowerCase() === lowA)
@@ -252,7 +385,7 @@ export const ComparePage: React.FC = () => {
       h2h: { total: h2hGames.length, winsA, winsB, draws },
       methodologyMismatch: Boolean(methA && methB && methA !== methB),
     };
-  }, [playerA, playerB, summaries, games, players]);
+  }, [playerA, playerB, scopedComparisonData, players]);
 
   const { cohortGames, cohortResultsMap } = useMemo(() => {
     const rawIds = new Set(games.map((g) => g.id));
@@ -312,27 +445,49 @@ export const ComparePage: React.FC = () => {
       ? PlayerAnalytics.compareOldestVsRecent(username, cohortGames, cohortResultsMap, sampleSize)
       : null;
 
+  const hasAnalyzedCohorts = Boolean(
+    comparison &&
+      comparison.oldestSample.analyzedGames > 0 &&
+      comparison.recentSample.analyzedGames > 0 &&
+      comparison.deltaAccuracy !== null
+  );
+  const isIdenticalSingleGameCohort = Boolean(
+    comparison &&
+      (comparison.totalPlayerGames < 2 ||
+        (comparison.oldestSample.gameCount === 1 && comparison.overlapCount === 1))
+  );
+
   const chartData = comparison
     ? [
-        {
-          metric: 'Accuracy (%)',
-          Oldest: comparison.oldestSample.avgAccuracy ?? 0,
-          Recent: comparison.recentSample.avgAccuracy ?? 0,
-        },
+        ...(hasAnalyzedCohorts
+          ? [
+              {
+                metric: 'Accuracy (%)',
+                Oldest: comparison.oldestSample.avgAccuracy,
+                Recent: comparison.recentSample.avgAccuracy,
+              },
+              {
+                metric: 'Avg CPL (cp)',
+                Oldest: comparison.oldestSample.avgAcpl,
+                Recent: comparison.recentSample.avgAcpl,
+              },
+              {
+                metric: 'Blunders/Game (x10)',
+                Oldest:
+                  comparison.oldestSample.blundersPerGame !== null
+                    ? comparison.oldestSample.blundersPerGame * 10
+                    : null,
+                Recent:
+                  comparison.recentSample.blundersPerGame !== null
+                    ? comparison.recentSample.blundersPerGame * 10
+                    : null,
+              },
+            ]
+          : []),
         {
           metric: 'Win Rate (%)',
           Oldest: comparison.oldestSample.winRate,
           Recent: comparison.recentSample.winRate,
-        },
-        {
-          metric: 'Avg CPL (cp)',
-          Oldest: comparison.oldestSample.avgAcpl ?? 0,
-          Recent: comparison.recentSample.avgAcpl ?? 0,
-        },
-        {
-          metric: 'Blunders/Game (x10)',
-          Oldest: (comparison.oldestSample.blundersPerGame ?? 0) * 10,
-          Recent: (comparison.recentSample.blundersPerGame ?? 0) * 10,
         },
       ]
     : [];
@@ -385,13 +540,40 @@ export const ComparePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Overlap alert if applicable */}
-      {comparison?.hasOverlap && (
+      {/* Overlap alert if applicable (strictly reports selected player game count, never global library size) */}
+      {compareMode === 'cohort' && comparison?.hasOverlap && (
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-amber-300 text-xs">
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
           <div>
-            <span className="font-bold">Cohort Overlap Notice:</span> You currently have {cohortGames.length} total games. The oldest {comparison.oldestSample.gameCount} and recent {comparison.recentSample.gameCount} samples share {comparison.overlapCount} overlapping games. Import more historical games to generate completely disjoint cohorts.
+            <span className="font-bold">Cohort Overlap Notice:</span>{' '}
+            <span data-testid="compare-player-game-count">
+              {username} currently has {comparison.totalPlayerGames} total{' '}
+              {comparison.totalPlayerGames === 1 ? 'game' : 'games'}
+            </span>
+            {comparison.totalPlayerGames < 2 ? (
+              <>
+                {' '}
+                (library total: {cohortGames.length}). At least 2 games are required for disjoint oldest vs
+                recent comparison; both panels currently reflect the same single game.
+              </>
+            ) : (
+              <>
+                . The oldest {comparison.oldestSample.gameCount} and recent {comparison.recentSample.gameCount}{' '}
+                samples share {comparison.overlapCount} overlapping game(s). Import more historical games to
+                generate disjoint cohorts.
+              </>
+            )}
           </div>
+        </div>
+      )}
+
+      {routeWarning && (
+        <div
+          role="alert"
+          className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-amber-200 text-xs"
+        >
+          <AlertCircle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+          <div>{routeWarning}</div>
         </div>
       )}
 
@@ -533,7 +715,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Average Accuracy</span>
-                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaAccuracy !== 0 && (
+                        {hasAnalyzedCohorts && comparison.deltaAccuracy !== null && comparison.deltaAccuracy !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaAccuracy > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -573,7 +755,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Centipawn Loss</span>
-                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaAcpl !== 0 && (
+                        {hasAnalyzedCohorts && comparison.deltaAcpl !== null && comparison.deltaAcpl !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaAcpl < 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -594,7 +776,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Blunders / Game</span>
-                        {comparison.recentSample.analyzedGames > 0 && comparison.oldestSample.analyzedGames > 0 && comparison.deltaBlunders !== 0 && (
+                        {hasAnalyzedCohorts && comparison.deltaBlunders !== null && comparison.deltaBlunders !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaBlunders < 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -613,56 +795,99 @@ export const ComparePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Growth Summary Highlights */}
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+              {/* Growth Summary Highlights (never fabricate 0% / ACPL gains without analysed cohorts) */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-3" data-testid="compare-takeaways">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <Award className="h-4 w-4 text-emerald-400" />
                   <span>Key Progression Takeaways</span>
                 </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
-                    <CheckCircle2 className={`h-5 w-5 ${comparison.deltaAccuracy >= 0 ? 'text-emerald-400' : 'text-slate-500'} shrink-0`} />
-                    <div>
-                      <div className="font-bold text-slate-200">
-                        {comparison.deltaAccuracy >= 0 ? 'Accuracy Gained' : 'Accuracy Change'}
-                      </div>
-                      <div className="text-slate-400 text-[11px]">
-                        {comparison.deltaAccuracy >= 0
-                          ? `Up by ${comparison.deltaAccuracy}% compared to early games.`
-                          : `Down by ${Math.abs(comparison.deltaAccuracy)}% across cohorts.`}
+                {!hasAnalyzedCohorts ? (
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800/80 text-xs text-slate-300">
+                    <strong>Analysis Required:</strong> Analyse games in both cohorts to compare accuracy,
+                    centipawn loss, and blunder rates.
+                  </div>
+                ) : isIdenticalSingleGameCohort ? (
+                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-800/80 text-xs text-slate-300">
+                    <strong>Single-Game Cohort:</strong> {username} currently has{' '}
+                    {comparison.totalPlayerGames} game in local storage, so both cohorts reflect the same
+                    game. Import and analyse additional games for comparison.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
+                      <CheckCircle2
+                        className={`h-5 w-5 ${
+                          (comparison.deltaAccuracy ?? 0) > 0 ? 'text-emerald-400' : 'text-slate-400'
+                        } shrink-0`}
+                      />
+                      <div>
+                        <div className="font-bold text-slate-200">
+                          {(comparison.deltaAccuracy ?? 0) > 0
+                            ? 'Accuracy Gained'
+                            : (comparison.deltaAccuracy ?? 0) < 0
+                            ? 'Accuracy Change'
+                            : 'Accuracy Unchanged'}
+                        </div>
+                        <div className="text-slate-400 text-[11px]">
+                          {(comparison.deltaAccuracy ?? 0) > 0
+                            ? `Up by ${comparison.deltaAccuracy}% compared to early games.`
+                            : (comparison.deltaAccuracy ?? 0) < 0
+                            ? `Down by ${Math.abs(comparison.deltaAccuracy!)}% across cohorts.`
+                            : 'No measurable difference (0.0%) between cohorts.'}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
-                    <CheckCircle2 className={`h-5 w-5 ${comparison.deltaAcpl <= 0 ? 'text-emerald-400' : 'text-slate-500'} shrink-0`} />
-                    <div>
-                      <div className="font-bold text-slate-200">
-                        {comparison.deltaAcpl <= 0 ? 'Tighter Moves' : 'Centipawn Loss'}
-                      </div>
-                      <div className="text-slate-400 text-[11px]">
-                        {comparison.deltaAcpl <= 0
-                          ? `ACPL improved by ${Math.abs(comparison.deltaAcpl)} cp per move.`
-                          : `ACPL drifted by ${comparison.deltaAcpl} cp per move.`}
+                    <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
+                      <CheckCircle2
+                        className={`h-5 w-5 ${
+                          (comparison.deltaAcpl ?? 0) < 0 ? 'text-emerald-400' : 'text-slate-400'
+                        } shrink-0`}
+                      />
+                      <div>
+                        <div className="font-bold text-slate-200">
+                          {(comparison.deltaAcpl ?? 0) < 0
+                            ? 'Tighter Moves'
+                            : (comparison.deltaAcpl ?? 0) > 0
+                            ? 'Centipawn Loss'
+                            : 'ACPL Unchanged'}
+                        </div>
+                        <div className="text-slate-400 text-[11px]">
+                          {(comparison.deltaAcpl ?? 0) < 0
+                            ? `ACPL improved by ${Math.abs(comparison.deltaAcpl!)} cp per move.`
+                            : (comparison.deltaAcpl ?? 0) > 0
+                            ? `ACPL drifted by +${comparison.deltaAcpl} cp per move.`
+                            : 'No measurable ACPL difference (0.0 cp) between cohorts.'}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
-                    <CheckCircle2 className={`h-5 w-5 ${comparison.deltaBlunders <= 0 ? 'text-emerald-400' : 'text-slate-500'} shrink-0`} />
-                    <div>
-                      <div className="font-bold text-slate-200">
-                        {comparison.deltaBlunders <= 0 ? 'Fewer Blunders' : 'Blunder Rate'}
-                      </div>
-                      <div className="text-slate-400 text-[11px]">
-                        {comparison.deltaBlunders <= 0
-                          ? `Blunders reduced by ${Math.abs(comparison.deltaBlunders)} per game.`
-                          : `Blunder rate increased by ${comparison.deltaBlunders} per game.`}
+                    <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80 flex items-center gap-3">
+                      <CheckCircle2
+                        className={`h-5 w-5 ${
+                          (comparison.deltaBlunders ?? 0) < 0 ? 'text-emerald-400' : 'text-slate-400'
+                        } shrink-0`}
+                      />
+                      <div>
+                        <div className="font-bold text-slate-200">
+                          {(comparison.deltaBlunders ?? 0) < 0
+                            ? 'Fewer Blunders'
+                            : (comparison.deltaBlunders ?? 0) > 0
+                            ? 'Blunder Rate'
+                            : 'Blunders Unchanged'}
+                        </div>
+                        <div className="text-slate-400 text-[11px]">
+                          {(comparison.deltaBlunders ?? 0) < 0
+                            ? `Blunders reduced by ${Math.abs(comparison.deltaBlunders!)} per game.`
+                            : (comparison.deltaBlunders ?? 0) > 0
+                            ? `Blunder rate increased by +${comparison.deltaBlunders} per game.`
+                            : 'No change in blunders per game between cohorts.'}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -853,12 +1078,50 @@ export const ComparePage: React.FC = () => {
       {/* Mode 3: Player vs Player */}
       {compareMode === 'players' && (
         <div className="space-y-5">
+          {batchSession && (
+            <div className="bg-surface border border-accent/35 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="font-bold text-ink">Comparison Scope: </span>
+                <span className="text-ink-secondary">
+                  {compareScope === 'batch'
+                    ? `Batch Session "${batchSession.title}" (${batchSession.games.length} games)`
+                    : 'Full Career Library'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCompareScope('batch')}
+                  className={`px-3 py-1 rounded-lg font-bold border cursor-pointer ${
+                    compareScope === 'batch'
+                      ? 'bg-emerald-600 text-white border-emerald-500'
+                      : 'bg-surface-subtle text-ink-secondary border-edge'
+                  }`}
+                >
+                  Batch Scope ({batchSession.games.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareScope('career')}
+                  className={`px-3 py-1 rounded-lg font-bold border cursor-pointer ${
+                    compareScope === 'career'
+                      ? 'bg-emerald-600 text-white border-emerald-500'
+                      : 'bg-surface-subtle text-ink-secondary border-edge'
+                  }`}
+                >
+                  Full Career Library
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
               <label className="text-slate-400 font-semibold block mb-1">Player A</label>
               <select
                 value={playerA}
                 onChange={(e) => setPlayerA(e.target.value)}
+                aria-label="Select Player A"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
               >
                 {detectedPlayers.map((p) => (
@@ -873,6 +1136,7 @@ export const ComparePage: React.FC = () => {
               <select
                 value={playerB}
                 onChange={(e) => setPlayerB(e.target.value)}
+                aria-label="Select Player B"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
               >
                 {detectedPlayers.map((p) => (
@@ -959,8 +1223,9 @@ export const ComparePage: React.FC = () => {
                     },
                   ];
                   extraPlayers.slice(0, 3).forEach((name, idx) => {
-                    const aggE = PlayerCareerService.computeCareerAggregate(name, summaries, games);
-                    const radE = RadarMetricsService.computeCareerRadar(summaries, aggE, [name]);
+                    const { scopedGames, scopedSummaries } = scopedComparisonData;
+                    const aggE = PlayerCareerService.computeCareerAggregate(name, scopedSummaries, scopedGames);
+                    const radE = RadarMetricsService.computeCareerRadar(scopedSummaries, aggE, [name]);
                     base.push({
                       id: `p_extra_${idx}_${name}`,
                       name: `${name} (${aggE.analysedGames}g)`,

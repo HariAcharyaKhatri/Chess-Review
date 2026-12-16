@@ -3,6 +3,7 @@ import { PgnParser } from '../chess/pgnParser';
 import { analyzeOpening, normalizeOpeningFenKey } from '../chess/openings';
 import { Repertoire } from './repertoireService';
 import { Chess } from 'chess.js';
+import { getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export type PlayingStylePreference =
   | 'tactical'
@@ -174,7 +175,7 @@ export class OpeningPerformanceService {
                 bucket.mistakes.push({
                   gameId: g.id,
                   title: `${g.white} vs ${g.black}`,
-                  moveNumber: Math.ceil(m.ply / 2),
+                  moveNumber: getMoveNumberFromAnalysis(m, res.moves[0]?.fenBefore || g.initialFen),
                   ply: m.ply,
                   san: m.san,
                   bestMoveSan: m.bestMoveSan || m.bestMove,

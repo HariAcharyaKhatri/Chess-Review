@@ -72,6 +72,7 @@ export const DrillsPage: React.FC = () => {
 
   // Active puzzle state
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [pinnedSolvedId, setPinnedSolvedId] = useState<string | null>(null);
   const [solutionStepIndex, setSolutionStepIndex] = useState(0);
   const [jumpInput, setJumpInput] = useState('');
   const [boardFen, setBoardFen] = useState<string>('');
@@ -172,14 +173,16 @@ export const DrillsPage: React.FC = () => {
 
       const prog = progressMap[p.id];
       if (statusFilter === 'solved' && !(prog && prog.solvedCount > 0)) return false;
-      if (statusFilter === 'unsolved' && prog && prog.solvedCount > 0) return false;
+      if (statusFilter === 'unsolved' && prog && prog.solvedCount > 0 && p.id !== pinnedSolvedId) {
+        return false;
+      }
       if (statusFilter === 'failed' && !(prog && prog.attempts > prog.solvedCount)) return false;
       if (statusFilter === 'due') {
         if (prog?.nextReviewAt && Date.parse(prog.nextReviewAt) > nowMs) return false;
       }
       return true;
     });
-  }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, themeFilter, statusFilter, progressMap]);
+  }, [allPuzzles, selectedGameId, difficultyFilter, sideFilter, themeFilter, statusFilter, progressMap, pinnedSolvedId]);
 
   const availableThemes = useMemo(() => {
     const s = new Set<string>();
@@ -218,13 +221,26 @@ export const DrillsPage: React.FC = () => {
     }
   }, [currentPuzzle?.id, selectedGameId, statusFilter, difficultyFilter, sideFilter, themeFilter]);
 
-  const handleSelectIndex = (idx: number) => {
+  const handleSelectIndex = (idx: number, targetPuzzleOverride?: typeof currentPuzzle) => {
     cancelSnapBack();
+    setPinnedSolvedId(null);
     setSolutionStepIndex(0);
-    const clamped = Math.max(0, Math.min(filteredPuzzles.length - 1, idx));
-    setCurrentIndex(clamped);
-    if (filteredPuzzles[clamped]) {
-      setBoardFen(filteredPuzzles[clamped].fen);
+    const listWithoutPinned = filteredPuzzles.filter((p) => p.id !== pinnedSolvedId);
+    let nextPuzzle = targetPuzzleOverride || null;
+    if (!nextPuzzle && filteredPuzzles[idx]) {
+      const candidate = filteredPuzzles[idx];
+      if (candidate.id !== pinnedSolvedId) {
+        nextPuzzle = candidate;
+      }
+    }
+    const targetIdx =
+      nextPuzzle && listWithoutPinned.length > 0
+        ? Math.max(0, listWithoutPinned.findIndex((p) => p.id === nextPuzzle!.id))
+        : Math.max(0, Math.min(Math.max(0, listWithoutPinned.length - 1), idx));
+    setCurrentIndex(targetIdx);
+    const chosen = listWithoutPinned[targetIdx] || null;
+    if (chosen) {
+      setBoardFen(chosen.fen);
       setFeedback(null);
       setHintLevel(0);
       setWasRevealed(false);
@@ -318,6 +334,7 @@ export const DrillsPage: React.FC = () => {
         }
 
         if (!wasRevealed) {
+          setPinnedSolvedId(currentPuzzle.id);
           const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, true);
           setProgressMap((prev) => ({ ...prev, [currentPuzzle.id]: updated }));
           const nextStreak = streak + 1;
@@ -473,6 +490,7 @@ export const DrillsPage: React.FC = () => {
           <select
             value={selectedGameId}
             onChange={(e) => {
+              setPinnedSolvedId(null);
               setSelectedGameId(e.target.value);
               setCurrentIndex(0);
             }}
@@ -494,6 +512,7 @@ export const DrillsPage: React.FC = () => {
           <select
             value={statusFilter}
             onChange={(e) => {
+              setPinnedSolvedId(null);
               setStatusFilter(e.target.value as any);
               setCurrentIndex(0);
             }}
@@ -626,6 +645,14 @@ export const DrillsPage: React.FC = () => {
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-500/20 text-rose-400 border border-rose-500/30">
                     -{currentPuzzle.centipawnLoss} cp
                   </span>
+                  {activeProg && activeProg.solvedCount > 0 && (
+                    <span
+                      data-testid="puzzle-solved-badge"
+                      className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                    >
+                      Solved
+                    </span>
+                  )}
                 </div>
               </div>
               <h2 className="text-base font-bold text-white">{currentPuzzle.sourceTitle}</h2>
@@ -747,7 +774,7 @@ export const DrillsPage: React.FC = () => {
               <button
                 type="button"
                 disabled={safeIndex === 0}
-                onClick={() => handleSelectIndex(safeIndex - 1)}
+                onClick={() => handleSelectIndex(safeIndex - 1, filteredPuzzles[safeIndex - 1])}
                 className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 disabled:opacity-40 text-xs font-semibold flex items-center gap-1 cursor-pointer"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -785,7 +812,7 @@ export const DrillsPage: React.FC = () => {
               <button
                 type="button"
                 disabled={safeIndex >= filteredPuzzles.length - 1}
-                onClick={() => handleSelectIndex(safeIndex + 1)}
+                onClick={() => handleSelectIndex(safeIndex + 1, filteredPuzzles[safeIndex + 1])}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
               >
                 <span>Next</span>

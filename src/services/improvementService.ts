@@ -1,5 +1,6 @@
 import { GameAnalysisResult, GameMetadata } from '../types/chess';
 import { analyzeOpening } from '../chess/openings';
+import { getMoveDisplayMeta, getMoveNumberFromAnalysis } from '../chess/fenUtils';
 
 export interface PracticePosition {
   id: string;
@@ -142,7 +143,8 @@ export class ImprovementService {
       let recMove = '';
 
       if (openingInfo.deviation) {
-        deviationNote = `Deviated on move ${Math.ceil(openingInfo.deviation.ply / 2)} with ${openingInfo.deviation.playedMove}. Theoretical standard: ${openingInfo.deviation.theoreticalMove}.`;
+        const devMoveNum = getMoveDisplayMeta(openingInfo.deviation.ply, game.initialFen || analysis.moves[0]?.fenBefore).moveNumber;
+        deviationNote = `Deviated on move ${devMoveNum} with ${openingInfo.deviation.playedMove}. Theoretical standard: ${openingInfo.deviation.theoreticalMove}.`;
         recMove = openingInfo.deviation.theoreticalMove;
       } else if (openingInfo.candidateContinuations.length > 0) {
         recMove = openingInfo.candidateContinuations[0].move;
@@ -159,7 +161,7 @@ export class ImprovementService {
 
     // Practice positions from actual mistakes
     const practicePositions: PracticePosition[] = mistakes.map((m, idx) => {
-      const moveNum = Math.floor((m.ply - 1) / 2) + 1;
+      const moveNum = getMoveNumberFromAnalysis(m, game.initialFen || analysis.moves[0]?.fenBefore);
       let theme = 'Tactical Oversight';
       if (m.centipawnLoss >= 300) theme = 'Severe Piece Blunder';
       else if (m.classification === 'missed_win') theme = 'Missed Winning Opportunity';

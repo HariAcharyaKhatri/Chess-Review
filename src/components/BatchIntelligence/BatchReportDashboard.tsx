@@ -16,7 +16,7 @@ import { PlayerCareerService } from '../../services/playerCareerService';
 import { RadarMetricsService } from '../../services/radarMetricsService';
 import { RadarChart } from '../RadarChart/RadarChart';
 import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../RadarChart/radarGeometry';
-import { buildPlayerRoute, buildReportRoute, buildReviewRoute } from '../../utils/routes';
+import { buildCompareRoute, buildPlayerRoute, buildReportRoute, buildReviewRoute } from '../../utils/routes';
 
 export type BatchAggregationMode =
   | 'both_separately'
@@ -63,6 +63,8 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
       {
         name: string;
         games: number;
+        finishedGames: number;
+        ongoingGames: number;
         wins: number;
         draws: number;
         losses: number;
@@ -91,6 +93,8 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
         map.set(key, {
           name,
           games: 0,
+          finishedGames: 0,
+          ongoingGames: 0,
           wins: 0,
           draws: 0,
           losses: 0,
@@ -123,13 +127,18 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
       wRec.games++;
       wRec.whiteGames++;
       if (wp.outcome === 'win') {
+        wRec.finishedGames++;
         wRec.wins++;
         wRec.points += 1;
       } else if (wp.outcome === 'draw') {
+        wRec.finishedGames++;
         wRec.draws++;
         wRec.points += 0.5;
       } else if (wp.outcome === 'loss') {
+        wRec.finishedGames++;
         wRec.losses++;
+      } else if (wp.outcome === 'ongoing') {
+        wRec.ongoingGames++;
       }
       if (result.whiteAccuracy !== null && Number.isFinite(result.whiteAccuracy)) {
         wRec.gameAccs.push(result.whiteAccuracy);
@@ -149,13 +158,18 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
       bRec.games++;
       bRec.blackGames++;
       if (bp.outcome === 'win') {
+        bRec.finishedGames++;
         bRec.wins++;
         bRec.points += 1;
       } else if (bp.outcome === 'draw') {
+        bRec.finishedGames++;
         bRec.draws++;
         bRec.points += 0.5;
       } else if (bp.outcome === 'loss') {
+        bRec.finishedGames++;
         bRec.losses++;
+      } else if (bp.outcome === 'ongoing') {
+        bRec.ongoingGames++;
       }
       if (result.blackAccuracy !== null && Number.isFinite(result.blackAccuracy)) {
         bRec.gameAccs.push(result.blackAccuracy);
@@ -343,7 +357,16 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
               <strong className="text-emerald-400 font-mono">{session.settings.depth}</strong> • Formula:{' '}
               <strong className="text-slate-200">{batchOverview.methodology?.formulaLabel || session.settings.accuracyMode}</strong>
               {participants.length >= 2 && (
-                <Link to="/compare" className="ml-2 text-accent hover:underline font-semibold">
+                <Link
+                  to={buildCompareRoute({
+                    mode: 'players',
+                    players: participants.slice(0, 5).map((p) => p.name),
+                    sessionId: session.id,
+                    scope: 'batch',
+                  })}
+                  data-testid="batch-compare-players-link"
+                  className="ml-2 text-accent hover:underline font-semibold"
+                >
                   Compare Players →
                 </Link>
               )}
@@ -445,8 +468,12 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({ sess
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="text-sm font-bold text-white">{p.name}</span>
-                    <span className="ml-2 text-[11px] font-mono text-slate-400">
-                      Score: {p.points}/{p.games} ({p.wins}W–{p.draws}D–{p.losses}L)
+                    <span className="ml-2 text-[11px] font-mono text-slate-400" data-testid="batch-participant-score">
+                      Score:{' '}
+                      {p.finishedGames > 0
+                        ? `${p.points}/${p.finishedGames} (${p.wins}W–${p.draws}D–${p.losses}L)`
+                        : 'No finished games'}
+                      {p.ongoingGames > 0 ? ` • ${p.ongoingGames} ongoing (*)` : ''}
                     </span>
                   </div>
                   <Link
