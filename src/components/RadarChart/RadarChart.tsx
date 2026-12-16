@@ -350,7 +350,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
   const scaleBadgeBg = isDarkTheme ? '#0f172a' : '#f8fafc';
 
   const outerWrapperClass = isFullscreen
-    ? 'fixed inset-0 z-50 bg-slate-950/95 p-4 sm:p-8 overflow-y-auto flex flex-col gap-4'
+    ? 'fixed inset-0 z-50 bg-slate-950 p-4 sm:p-8 overflow-y-auto flex flex-col gap-4'
     : 'bg-slate-900/95 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl';
 
   return (
