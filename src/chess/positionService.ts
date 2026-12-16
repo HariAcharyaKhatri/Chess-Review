@@ -100,7 +100,12 @@ export class PositionService {
    * Returns a 2D 8x8 board array from FEN.
    */
   static getBoard(fen: string): (BoardSquare | null)[][] {
-    const chess = new Chess(fen);
+    let chess: Chess;
+    try {
+      chess = new Chess(fen);
+    } catch {
+      chess = new Chess();
+    }
     const board = chess.board();
     const result: (BoardSquare | null)[][] = [];
 
@@ -432,12 +437,20 @@ export class PositionService {
         moveText += ` ${nag}`;
       }
 
-      const evalScore = m.evalAfter.score;
-      const evalStr = evalScore.type === 'mate'
-        ? `#${evalScore.value}`
-        : `${evalScore.value >= 0 ? '+' : ''}${(evalScore.value / 100).toFixed(2)}`;
+      const evalScore = m.evalAfter?.score;
+      const hasValidEval =
+        m.isEvaluated !== false &&
+        Boolean(evalScore) &&
+        Number.isFinite(evalScore.value);
+      const evalTag = hasValidEval
+        ? `[%eval ${
+            evalScore.type === 'mate'
+              ? `#${evalScore.value}`
+              : `${evalScore.value >= 0 ? '+' : ''}${(evalScore.value / 100).toFixed(2)}`
+          }] `
+        : '';
 
-      moveText += ` { [%eval ${evalStr}] ${m.commentary} } `;
+      moveText += ` { ${evalTag}${m.commentary} } `;
     });
 
     moveText += game.result;

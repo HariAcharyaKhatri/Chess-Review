@@ -118,6 +118,7 @@ export type StorageChangeType =
   | 'backup_restored'
   | 'settings_updated'
   | 'batch_completed'
+  | 'data_repaired'
   | 'data_cleared';
 
 export interface StorageChangeEvent {
@@ -152,9 +153,42 @@ export function isLegacyOrOutdatedAnalysis(result: GameAnalysisResult | undefine
   return false;
 }
 
+export interface DatabaseIntegrityReport {
+  checkedAt: string;
+  healthy: boolean;
+  counts: {
+    games: number;
+    analysisResults: number;
+    gameSummaries: number;
+    playerIdentities: number;
+    ratingSnapshots: number;
+  };
+  issues: {
+    orphanedAnalysisResults: string[];
+    missingSummaries: string[];
+    inconsistentRetentionSummaries: string[];
+    missingIdentityIds: string[];
+    nonFiniteMetrics: string[];
+    staleIdentityCounts: string[];
+  };
+  totalIssueCount: number;
+}
+
 class StorageService {
   private dbPromise: Promise<IDBPDatabase<ChessAppDB>> | null = null;
   private changeListeners = new Set<StorageChangeListener>();
+  private identityListCache: PlayerIdentity[] | null = null;
+
+  private invalidateIdentityCache(): void {
+    this.identityListCache = null;
+  }
+
+  private async getCachedIdentities(): Promise<PlayerIdentity[]> {
+    if (this.identityListCache) return this.identityListCache;
+    const db = await this.getDB();
+    this.identityListCache = await db.getAll('playerIdentities');
+    return this.identityListCache;
+  }
 
   subscribe(listener: StorageChangeListener): () => void {
     this.changeListeners.add(listener);
@@ -377,7 +411,7 @@ class StorageService {
 
     const db = await this.getDB();
     const game = options?.gameOverride || (await db.get('games', result.gameId));
-    const existingIdentities = game ? await db.getAll('playerIdentities') : [];
+    const existingIdentities = game ? await this.getCachedIdentities() : [];
 
     const ensureIdentityForSide = async (
       identitiesStore: any,
@@ -742,6 +776,11 @@ class StorageService {
   async savePlayerIdentity(player: PlayerIdentity): Promise<void> {
     const db = await this.getDB();
     await db.put('playerIdentities', player);
+    if (this.identityListCache) {
+      const idx = this.identityListCache.findIndex((p) => p.playerId === player.playerId);
+      if (idx >= 0) this.identityListCache[idx] = player;
+      else this.identityListCache.push(player);
+    }
     this.emitChange('identity_updated', { playerId: player.playerId });
   }
 
@@ -752,12 +791,15 @@ class StorageService {
 
   async getAllPlayerIdentities(): Promise<PlayerIdentity[]> {
     const db = await this.getDB();
-    return db.getAll('playerIdentities');
+    const all = await db.getAll('playerIdentities');
+    this.identityListCache = all;
+    return all;
   }
 
   async deletePlayerIdentity(playerId: string): Promise<void> {
     const db = await this.getDB();
     await db.delete('playerIdentities', playerId);
+    this.invalidateIdentityCache();
   }
 
   async saveRatingSnapshot(snapshot: PlayerRatingSnapshot): Promise<void> {
@@ -979,6 +1021,8 @@ class StorageService {
 
     if (mode === 'replace') {
       await this.clearAllData();
+    } else {
+      this.invalidateIdentityCache();
     }
 
     const incomingGames: GameMetadata[] = Array.isArray(data.games) ? data.games : [];
@@ -1149,6 +1193,7 @@ class StorageService {
       }
     }
 
+    this.invalidateIdentityCache();
     this.emitChange('backup_restored');
     return {
       gamesImported: incomingGames.length,
@@ -1216,7 +1261,272 @@ class StorageService {
     await tx.objectStore('syncCheckpoints').clear();
     await tx.objectStore('liveBroadcasts').clear();
     await tx.done;
+    this.invalidateIdentityCache();
     this.emitChange('data_cleared');
+  }
+
+  /**
+   * Non-destructive read-only integrity audit across all stores.
+   * Detects orphaned analysis results, missing summaries, stale retention flags,
+   * missing player identities, non-finite accuracies, and out-of-sync summary counters.
+   */
+  async auditDatabaseIntegrity(): Promise<DatabaseIntegrityReport> {
+    const db = await this.getDB();
+    const [games, results, summaries, identities, ratingSnapshots] = await Promise.all([
+      db.getAll('games'),
+      db.getAll('analysisResults'),
+      db.getAll('gameSummaries'),
+      db.getAll('playerIdentities'),
+      db.getAll('ratingSnapshots'),
+    ]);
+
+    const gameMap = new Map(games.map((g) => [g.id, g]));
+    const resultMap = new Map(results.map((r) => [r.gameId, r]));
+    const summaryMap = new Map(summaries.map((s) => [s.gameId, s]));
+    const identityMap = new Map(identities.map((p) => [p.playerId, p]));
+
+    const orphanedAnalysisResults: string[] = [];
+    const missingSummaries: string[] = [];
+    const inconsistentRetentionSummaries: string[] = [];
+    const missingIdentityIds = new Set<string>();
+    const nonFiniteMetrics: string[] = [];
+    const staleIdentityCounts: string[] = [];
+
+    for (const r of results) {
+      if (!gameMap.has(r.gameId)) {
+        orphanedAnalysisResults.push(r.gameId);
+      } else if (!summaryMap.has(r.gameId)) {
+        missingSummaries.push(r.gameId);
+      }
+      if (
+        (r.whiteAccuracy !== null && !Number.isFinite(r.whiteAccuracy)) ||
+        (r.blackAccuracy !== null && !Number.isFinite(r.blackAccuracy))
+      ) {
+        nonFiniteMetrics.push(`analysis:${r.gameId}`);
+      }
+    }
+
+    const summaryCountByPlayer = new Map<string, number>();
+    for (const s of summaries) {
+      const hasGame = gameMap.has(s.gameId);
+      const hasRes = resultMap.has(s.gameId);
+      if ((s.retentionMode === 'full' && (!hasGame || !hasRes)) || (s.hasRawPgn && !hasGame)) {
+        inconsistentRetentionSummaries.push(s.gameId);
+      }
+      if (s.whitePlayerId) {
+        summaryCountByPlayer.set(s.whitePlayerId, (summaryCountByPlayer.get(s.whitePlayerId) || 0) + 1);
+        if (!identityMap.has(s.whitePlayerId)) missingIdentityIds.add(s.whitePlayerId);
+      }
+      if (s.blackPlayerId) {
+        summaryCountByPlayer.set(s.blackPlayerId, (summaryCountByPlayer.get(s.blackPlayerId) || 0) + 1);
+        if (!identityMap.has(s.blackPlayerId)) missingIdentityIds.add(s.blackPlayerId);
+      }
+      if (
+        (s.whitePerformance?.accuracy !== null && !Number.isFinite(s.whitePerformance.accuracy)) ||
+        (s.blackPerformance?.accuracy !== null && !Number.isFinite(s.blackPerformance.accuracy))
+      ) {
+        nonFiniteMetrics.push(`summary:${s.gameId}`);
+      }
+    }
+
+    for (const id of identities) {
+      const actual = summaryCountByPlayer.get(id.playerId) || 0;
+      if (typeof id.summaryCount === 'number' && id.summaryCount !== actual && actual > 0) {
+        staleIdentityCounts.push(id.playerId);
+      }
+    }
+
+    const totalIssueCount =
+      orphanedAnalysisResults.length +
+      missingSummaries.length +
+      inconsistentRetentionSummaries.length +
+      missingIdentityIds.size +
+      nonFiniteMetrics.length +
+      staleIdentityCounts.length;
+
+    return {
+      checkedAt: new Date().toISOString(),
+      healthy: totalIssueCount === 0,
+      counts: {
+        games: games.length,
+        analysisResults: results.length,
+        gameSummaries: summaries.length,
+        playerIdentities: identities.length,
+        ratingSnapshots: ratingSnapshots.length,
+      },
+      issues: {
+        orphanedAnalysisResults,
+        missingSummaries,
+        inconsistentRetentionSummaries,
+        missingIdentityIds: Array.from(missingIdentityIds),
+        nonFiniteMetrics,
+        staleIdentityCounts,
+      },
+      totalIssueCount,
+    };
+  }
+
+  /**
+   * Non-destructive database repair & reconciliation:
+   * - Never deletes valid games or user analyses.
+   * - Backfills missing GameAnalysisSummary rows from existing games + analysisResults.
+   * - Reconciles retentionMode when raw PGNs were pruned cleanly.
+   * - Recreates missing PlayerIdentity stubs referenced by existing summaries.
+   * - Cleans non-finite NaN/Infinity accuracy values to null.
+   */
+  async repairDatabaseIntegrity(options?: { dryRun?: boolean }): Promise<{
+    dryRun: boolean;
+    before: DatabaseIntegrityReport;
+    after: DatabaseIntegrityReport;
+    actions: {
+      backfilledSummaries: number;
+      reconciledRetentionFlags: number;
+      recreatedIdentities: number;
+      sanitizedNonFinite: number;
+      reconciledIdentityCounters: number;
+    };
+  }> {
+    const dryRun = Boolean(options?.dryRun);
+    const before = await this.auditDatabaseIntegrity();
+    const actions = {
+      backfilledSummaries: 0,
+      reconciledRetentionFlags: 0,
+      recreatedIdentities: 0,
+      sanitizedNonFinite: 0,
+      reconciledIdentityCounters: 0,
+    };
+
+    if (before.healthy || dryRun) {
+      return { dryRun, before, after: before, actions };
+    }
+
+    const db = await this.getDB();
+    const [games, results, summaries, identities] = await Promise.all([
+      db.getAll('games'),
+      db.getAll('analysisResults'),
+      db.getAll('gameSummaries'),
+      db.getAll('playerIdentities'),
+    ]);
+
+    const gameMap = new Map(games.map((g) => [g.id, g]));
+    const resultMap = new Map(results.map((r) => [r.gameId, r]));
+    const summaryMap = new Map(summaries.map((s) => [s.gameId, s]));
+    const identityMap = new Map(identities.map((p) => [p.playerId, p]));
+
+    const tx = db.transaction(['analysisResults', 'gameSummaries', 'playerIdentities'], 'readwrite');
+
+    // 1. Clean non-finite accuracy values in analysisResults
+    for (const r of results) {
+      let dirty = false;
+      const cleanR = { ...r };
+      if (cleanR.whiteAccuracy !== null && !Number.isFinite(cleanR.whiteAccuracy)) {
+        cleanR.whiteAccuracy = null;
+        dirty = true;
+      }
+      if (cleanR.blackAccuracy !== null && !Number.isFinite(cleanR.blackAccuracy)) {
+        cleanR.blackAccuracy = null;
+        dirty = true;
+      }
+      if (dirty) {
+        await tx.objectStore('analysisResults').put(cleanR);
+        resultMap.set(cleanR.gameId, cleanR);
+        actions.sanitizedNonFinite++;
+      }
+    }
+
+    // 2. Backfill missing summaries for analysed games
+    for (const gameId of before.issues.missingSummaries) {
+      const g = gameMap.get(gameId);
+      const r = resultMap.get(gameId);
+      if (g && r) {
+        const rebuilt = PlayerSummaryService.buildSummary(g, r, 'full', true, true);
+        await tx.objectStore('gameSummaries').put(rebuilt);
+        summaryMap.set(gameId, rebuilt);
+        actions.backfilledSummaries++;
+      }
+    }
+
+    // 3. Reconcile summary retention flags and sanitize non-finite summary values
+    for (const s of summaryMap.values()) {
+      let dirty = false;
+      const next = { ...s };
+      const hasGame = gameMap.has(s.gameId);
+      const hasRes = resultMap.has(s.gameId);
+      if (next.retentionMode === 'full' && (!hasGame || !hasRes)) {
+        next.retentionMode = 'summary_only';
+        next.hasRawPgn = hasGame;
+        next.hasDetailedAnalysis = hasRes;
+        next.summaryUpdatedAt = new Date().toISOString();
+        dirty = true;
+        actions.reconciledRetentionFlags++;
+      }
+      if (next.whitePerformance?.accuracy !== null && !Number.isFinite(next.whitePerformance.accuracy)) {
+        next.whitePerformance = { ...next.whitePerformance, accuracy: null };
+        dirty = true;
+        actions.sanitizedNonFinite++;
+      }
+      if (next.blackPerformance?.accuracy !== null && !Number.isFinite(next.blackPerformance.accuracy)) {
+        next.blackPerformance = { ...next.blackPerformance, accuracy: null };
+        dirty = true;
+        actions.sanitizedNonFinite++;
+      }
+      if (dirty) {
+        await tx.objectStore('gameSummaries').put(next);
+        summaryMap.set(next.gameId, next);
+      }
+
+      // 4. Recreate missing PlayerIdentity records referenced by summaries
+      const checkSide = async (pid: string | undefined, name: string, platform: GameMetadata['platform']) => {
+        if (!pid || identityMap.has(pid)) return;
+        const clean = (name || '').trim();
+        if (!clean) return;
+        const stub: PlayerIdentity = {
+          playerId: pid,
+          canonicalKey: `${platform}:${clean.toLowerCase()}`,
+          platform,
+          username: clean,
+          usernameHistory: [],
+          firstRecordedAt: next.analyzedAt || new Date().toISOString(),
+          followed: false,
+          bookmarked: false,
+          linkedPlayerIds: [],
+          importedGameCount: 0,
+          analysedGameCount: 0,
+          summaryCount: 0,
+          currentRatings: {},
+        };
+        await tx.objectStore('playerIdentities').put(stub);
+        identityMap.set(pid, stub);
+        actions.recreatedIdentities++;
+      };
+      await checkSide(next.whitePlayerId, next.white, next.platform);
+      await checkSide(next.blackPlayerId, next.black, next.platform);
+    }
+
+    // 5. Reconcile summary counters on identities
+    const countsById = new Map<string, number>();
+    for (const s of summaryMap.values()) {
+      if (s.whitePlayerId) countsById.set(s.whitePlayerId, (countsById.get(s.whitePlayerId) || 0) + 1);
+      if (s.blackPlayerId) countsById.set(s.blackPlayerId, (countsById.get(s.blackPlayerId) || 0) + 1);
+    }
+    for (const id of identityMap.values()) {
+      const actual = countsById.get(id.playerId) || 0;
+      if (actual > 0 && id.summaryCount !== actual) {
+        const updated: PlayerIdentity = {
+          ...id,
+          summaryCount: actual,
+          analysedGameCount: Math.max(id.analysedGameCount || 0, actual),
+        };
+        await tx.objectStore('playerIdentities').put(updated);
+        actions.reconciledIdentityCounters++;
+      }
+    }
+
+    await tx.done;
+    this.invalidateIdentityCache();
+    this.emitChange('data_repaired');
+    const after = await this.auditDatabaseIntegrity();
+    return { dryRun: false, before, after, actions };
   }
 }
 

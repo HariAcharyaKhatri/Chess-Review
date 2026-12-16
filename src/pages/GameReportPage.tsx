@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult, MoveClassification } from '../types/chess';
 import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
+import { sortGamesChronologically } from '../utils/gameSorting';
 import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
 import { analyzeOpening } from '../chess/openings';
@@ -48,6 +49,7 @@ export const GameReportPage: React.FC = () => {
   const [openingEco, setOpeningEco] = useState<string>('ECO');
   const [reportTab, setReportTab] = useState<'summary' | 'turningPoints' | 'moves'>('summary');
   const [radarView, setRadarView] = useState<'both' | 'white' | 'black'>('both');
+  const [notFoundGameId, setNotFoundGameId] = useState<string | null>(null);
   const [retentionNotice, setRetentionNotice] = useState<string>('');
 
   // Move table pagination
@@ -55,39 +57,80 @@ export const GameReportPage: React.FC = () => {
   const MOVES_PER_PAGE = 20;
 
   useEffect(() => {
-    loadData();
-  }, [searchParams]);
+    void loadData();
+  }, [searchParams, routeGameId]);
 
   const loadData = async () => {
-    const loadedGames = await storageService.getAllGames();
+    const [loadedGamesRaw, allSummaries] = await Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllGameSummaries().catch(() => []),
+    ]);
+    const loadedGames = sortGamesChronologically(loadedGamesRaw, 'newest');
     setGames(loadedGames);
 
     const paramGameId = routeGameId || searchParams.get('gameId');
-    let target = loadedGames.find((g) => g.id === paramGameId);
-    if (!target && loadedGames.length > 0) {
-      target = loadedGames[0];
+    let target = paramGameId ? loadedGames.find((g) => g.id === paramGameId) : loadedGames[0];
+
+    if (paramGameId && !target) {
+      const matchedSummary = allSummaries.find((s) => s.gameId === paramGameId);
+      if (matchedSummary) {
+        target = {
+          id: matchedSummary.gameId,
+          platform: matchedSummary.platform,
+          url: matchedSummary.url,
+          white: matchedSummary.white,
+          black: matchedSummary.black,
+          whiteElo: matchedSummary.whiteElo,
+          blackElo: matchedSummary.blackElo,
+          result: matchedSummary.result,
+          date: matchedSummary.date,
+          endTime: matchedSummary.endTime,
+          timeClass: matchedSummary.timeClass,
+          timeControl: matchedSummary.timeControl,
+          timeControlDisplay: matchedSummary.timeControlDisplay,
+          eco: matchedSummary.eco,
+          openingName: matchedSummary.openingName,
+          pgn: '',
+          plyCount: matchedSummary.plyCount,
+        };
+        setRetentionNotice('Raw PGN was cleaned under summary retention; showing permanent analytical summary.');
+      } else {
+        setNotFoundGameId(paramGameId);
+        setActiveGame(null);
+        setAnalysisResult(null);
+        return;
+      }
     }
 
+    setNotFoundGameId(null);
     if (target) {
       setActiveGame(target);
       const res = await storageService.getAnalysisResult(target.id);
       setAnalysisResult(res || null);
       setMovePage(1);
 
-      try {
-        const parsed = PgnParser.parseGame(target.pgn);
-        const sanList = parsed.moves.map((m) => m.san);
-        const opRes = analyzeOpening(sanList);
-        if (opRes) {
-          setOpeningName(opRes.opening.name);
-          setOpeningEco(opRes.opening.eco);
-        } else if (target.openingName) {
-          setOpeningName(target.openingName);
-          setOpeningEco(target.eco || 'ECO');
+      if (target.pgn) {
+        try {
+          const parsed = PgnParser.parseGame(target.pgn);
+          const sanList = parsed.moves.map((m) => m.san);
+          const opRes = analyzeOpening(sanList);
+          if (opRes) {
+            setOpeningName(opRes.opening.name);
+            setOpeningEco(opRes.opening.eco);
+          } else if (target.openingName) {
+            setOpeningName(target.openingName);
+            setOpeningEco(target.eco || 'ECO');
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+      } else if (target.openingName) {
+        setOpeningName(target.openingName);
+        setOpeningEco(target.eco || 'ECO');
       }
+    } else {
+      setActiveGame(null);
+      setAnalysisResult(null);
     }
   };
 
@@ -188,6 +231,32 @@ export const GameReportPage: React.FC = () => {
       blackRadar: RadarMetricsService.computeSingleGameRadar(sum.blackPerformance, sum),
     };
   }, [activeGame, analysisResult]);
+
+  if (notFoundGameId) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
+        <AlertTriangle className="h-12 w-12 text-amber-400 mx-auto" />
+        <h2 className="text-xl font-bold text-white">Requested Game Report Not Found</h2>
+        <p className="text-sm text-slate-400">
+          No saved game or analytical summary exists for identifier <span className="font-mono">{notFoundGameId}</span>.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link
+            to="/import"
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-colors"
+          >
+            Open Game Library
+          </Link>
+          <Link
+            to="/analysis"
+            className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition-colors"
+          >
+            Go to Analysis
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!activeGame) {
     return (

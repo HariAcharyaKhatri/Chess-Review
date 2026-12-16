@@ -3,6 +3,13 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
+import {
+  isValidScore,
+  getPlayerWinProbability,
+  calculateCentipawnLoss,
+  computeSingleMoveAccuracy,
+  aggregateMetricsByMode,
+} from '../src/chess/accuracyCore.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -15,86 +22,6 @@ const CORPUS_PATH = path.join(ROOT, 'benchmarks', 'phase9-calibration-corpus.jso
 const OUTPUT_PATH = path.join(ROOT, 'benchmarks', 'phase9-calibration-100games.json');
 const TARGET_DEPTH = parseInt(process.env.BENCH_DEPTH || '10', 10);
 const THREADS = parseInt(process.env.BENCH_THREADS || '4', 10);
-
-function scoreToCp(score) {
-  if (!score || !Number.isFinite(score.value)) return 0;
-  if (score.type === 'cp') return Math.max(-2000, Math.min(2000, score.value));
-  if (score.value > 0) return Math.max(1000, 2500 - score.value * 50);
-  if (score.value < 0) return Math.min(-1000, -2500 - score.value * 50);
-  return Object.is(score.value, -0) ? -2500 : 2500;
-}
-
-function cpToWinProb(cp) {
-  const clamped = Math.max(-3000, Math.min(3000, cp));
-  const prob = 2 / (1 + Math.exp(-0.00368208 * clamped)) - 1;
-  return Math.max(0, Math.min(100, 50 + 50 * prob));
-}
-
-function playerWinProb(score, turn) {
-  const wp = cpToWinProb(scoreToCp(score));
-  return turn === 'w' ? wp : 100 - wp;
-}
-
-function calcCpl(scoreBefore, scoreAfter, turn) {
-  const b = scoreToCp(scoreBefore);
-  const a = scoreToCp(scoreAfter);
-  const pb = turn === 'w' ? b : -b;
-  const pa = turn === 'w' ? a : -a;
-  return Math.max(0, pb - pa);
-}
-
-function standardMoveAcc(wpB, wpA, cpl) {
-  const delta = Math.max(0, wpB - wpA);
-  if (delta <= 0.65 && cpl <= 12) return 100;
-  const eff = Math.max(0, delta - 0.55);
-  const wpAcc = 103.1668 * Math.exp(-0.04354 * eff) - 3.1668;
-  let cplAcc = 100;
-  if (wpB < 20 && cpl > 60) cplAcc = 100 * Math.exp(-0.0045 * cpl);
-  return Math.max(0, Math.min(100, Math.round(Math.min(wpAcc, cplAcc) * 10) / 10));
-}
-
-function balancedMoveAcc(wpB, wpA, cpl, evalB, evalA, turn) {
-  const delta = Math.max(0, wpB - wpA);
-  if (delta <= 0.35 && cpl <= 8) return 100;
-  const eff = Math.max(0, delta - 0.25);
-  const wpAcc = 103.1668 * Math.exp(-0.04354 * eff) - 3.1668;
-  let convAcc = 100;
-  if (wpB >= 80 && cpl >= 80) {
-    convAcc = 100 * Math.exp(-0.0014 * (cpl - 40));
-    if (evalB.type === 'mate' && ((turn === 'w' && evalB.value > 0) || (turn === 'b' && evalB.value < 0)) && evalA.type !== 'mate') {
-      convAcc *= 0.85;
-    }
-    convAcc = 0.4 * wpAcc + 0.6 * convAcc;
-  }
-  let lostAcc = 100;
-  if (wpB < 20 && cpl > 60) lostAcc = 100 * Math.exp(-0.0045 * cpl);
-  return Math.max(0, Math.min(100, Math.round(Math.min(wpAcc, convAcc, lostAcc) * 10) / 10));
-}
-
-function lichessMoveAcc(wpB, wpA) {
-  const delta = Math.max(0, wpB - wpA);
-  const raw = 103.1668 * Math.exp(-0.04354 * delta) - 3.1668;
-  return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
-}
-
-function aggregateWeighted(accs, wps, floorHarmonic = 1) {
-  if (accs.length === 0) return null;
-  if (accs.length === 1) return Math.round(accs[0] * 10) / 10;
-  const windowSize = Math.max(2, Math.min(8, Math.floor(accs.length / 2) || 2));
-  const weights = [];
-  for (let i = 0; i < accs.length; i++) {
-    const start = Math.max(0, i - Math.floor(windowSize / 2));
-    const end = Math.min(accs.length, start + windowSize);
-    const slice = wps.slice(start, end);
-    const mean = slice.reduce((s, v) => s + v, 0) / slice.length;
-    const stdev = Math.sqrt(slice.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / slice.length);
-    weights.push(Math.max(0.5, Math.min(12, stdev)));
-  }
-  const wSum = weights.reduce((s, w) => s + w, 0);
-  const wMean = accs.reduce((s, a, idx) => s + a * weights[idx], 0) / (wSum || 1);
-  const hMean = accs.length / accs.reduce((s, a) => s + 1 / Math.max(floorHarmonic, a), 0);
-  return Math.round(((wMean + hMean) / 2) * 10) / 10;
-}
 
 function pearson(xs, ys) {
   if (xs.length < 3 || xs.length !== ys.length) return null;
@@ -160,8 +87,8 @@ class NativeEngine {
     if (chess.isCheckmate()) return { bestMove: '', score: { type: 'mate', value: turn === 'w' ? -0 : 0 } };
     if (chess.isStalemate() || chess.isDraw()) return { bestMove: '', score: { type: 'cp', value: 0 } };
     return new Promise((res) => {
-      let bestScore = { type: 'cp', value: 0 };
-      let bestDepth = 0;
+      let bestScore = null;
+      let bestDepth = -1;
       const fn = (line) => {
         if (line.startsWith('info ') && line.includes(' score ')) {
           const dm = line.match(/\bdepth (\d+)/);
@@ -225,13 +152,16 @@ async function ensureCorpus() {
             const g = JSON.parse(line);
             if (g.variant !== 'standard' || !g.moves) continue;
             const sans = g.moves.trim().split(/\s+/);
-            const wElo = g.players?.white?.rating || 1500;
-            const bElo = g.players?.black?.rating || 1500;
+            const wElo = Number.isFinite(g.players?.white?.rating) ? g.players.white.rating : null;
+            const bElo = Number.isFinite(g.players?.black?.rating) ? g.players.black.rating : null;
+            const wName = g.players?.white?.user?.name;
+            const bName = g.players?.black?.user?.name;
+            if (!wName || !bName) continue;
             const resStr = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '1/2-1/2';
             addParsedGame(
               `li_${g.id}`,
-              g.players?.white?.user?.name || 'White',
-              g.players?.black?.user?.name || 'Black',
+              wName,
+              bName,
               wElo,
               bElo,
               g.speed || t.perf.key,
@@ -267,12 +197,15 @@ async function ensureCorpus() {
             c.loadPgn(blocks[i], { strict: false });
             const h = c.header();
             const hist = c.history();
-            const wElo = parseInt(h['WhiteElo'] || '2500', 10) || 2500;
-            const bElo = parseInt(h['BlackElo'] || '2500', 10) || 2500;
+            const wEloParsed = parseInt(h['WhiteElo'] || '', 10);
+            const bEloParsed = parseInt(h['BlackElo'] || '', 10);
+            const wElo = Number.isFinite(wEloParsed) ? wEloParsed : null;
+            const bElo = Number.isFinite(bEloParsed) ? bEloParsed : null;
+            if (!h['White'] || !h['Black']) continue;
             addParsedGame(
               `bc_${rId}_${i}`,
-              h['White'] || 'GM White',
-              h['Black'] || 'GM Black',
+              h['White'],
+              h['Black'],
               wElo,
               bElo,
               ev.tour?.info?.fideTC === 'rapid' ? 'rapid' : 'classical',
@@ -300,12 +233,13 @@ async function ensureCorpus() {
           try {
             const g = JSON.parse(line);
             if (g.variant !== 'standard' || !g.moves) continue;
+            if (!g.players?.white?.user?.name || !g.players?.black?.user?.name) continue;
             addParsedGame(
               `li_${g.id}`,
-              g.players?.white?.user?.name || 'W',
-              g.players?.black?.user?.name || 'B',
-              g.players?.white?.rating || 2700,
-              g.players?.black?.rating || 2700,
+              g.players.white.user.name,
+              g.players.black.user.name,
+              Number.isFinite(g.players?.white?.rating) ? g.players.white.rating : null,
+              Number.isFinite(g.players?.black?.rating) ? g.players.black.rating : null,
               g.speed || 'blitz',
               g.moves.trim().split(/\s+/),
               g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '1/2-1/2'
@@ -366,24 +300,26 @@ async function run() {
       const isForced = legalCount <= 1;
       if (isForced) continue;
 
+      if (!isValidScore(eb.score)) continue;
       const isBest = eb.bestMove.toLowerCase() === uci.toLowerCase();
       let playedScore = isBest ? eb.score : ea.score;
-      if (!isBest) {
-        const preWp = Math.max(0, playerWinProb(eb.score, turn) - playerWinProb(ea.score, turn));
-        const preCpl = calcCpl(eb.score, ea.score, turn);
+      if (!isBest && isValidScore(ea.score)) {
+        const preWp = Math.max(0, getPlayerWinProbability(eb.score, turn) - getPlayerWinProbability(ea.score, turn));
+        const preCpl = calculateCentipawnLoss(eb.score, ea.score, turn);
         if (preCpl >= 15 || preWp >= 2) {
           const r = await engine.evalPos(fenBefore, TARGET_DEPTH, uci);
-          playedScore = r.score;
+          if (isValidScore(r.score)) playedScore = r.score;
         }
       }
+      if (!isValidScore(playedScore)) continue;
 
-      const cpl = isBest ? 0 : calcCpl(eb.score, playedScore, turn);
-      const wpB = playerWinProb(eb.score, turn);
-      const wpA = isBest ? Math.max(wpB, playerWinProb(playedScore, turn)) : playerWinProb(playedScore, turn);
+      const cpl = isBest ? 0 : calculateCentipawnLoss(eb.score, playedScore, turn);
+      const wpB = getPlayerWinProbability(eb.score, turn);
+      const wpA = isBest ? Math.max(wpB, getPlayerWinProbability(playedScore, turn)) : getPlayerWinProbability(playedScore, turn);
 
-      const sAcc = isBest ? 100 : standardMoveAcc(wpB, wpA, cpl);
-      const bAcc = isBest ? 100 : balancedMoveAcc(wpB, wpA, cpl, eb.score, playedScore, turn);
-      const lAcc = isBest ? 100 : lichessMoveAcc(wpB, wpA);
+      const sAcc = computeSingleMoveAccuracy('standard', { winProbBefore: wpB, winProbAfter: wpA, centipawnLoss: cpl, evalBefore: eb.score, evalAfter: playedScore, turn, isBest });
+      const bAcc = computeSingleMoveAccuracy('balanced', { winProbBefore: wpB, winProbAfter: wpA, centipawnLoss: cpl, evalBefore: eb.score, evalAfter: playedScore, turn, isBest });
+      const lAcc = computeSingleMoveAccuracy('lichess', { winProbBefore: wpB, winProbAfter: wpA, centipawnLoss: cpl, evalBefore: eb.score, evalAfter: playedScore, turn, isBest });
 
       if (turn === 'w') {
         wStd.push(sAcc); wBal.push(bAcc); wLic.push(lAcc); wWp.push(wpB); wCpls.push(cpl);
@@ -392,11 +328,16 @@ async function run() {
       }
     }
 
-    const avg = (a) => (a.length > 0 ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10 : null);
-    const wStdG = avg(wStd), bStdG = avg(bStd);
-    const wBalG = aggregateWeighted(wBal, wWp, 10), bBalG = aggregateWeighted(bBal, bWp, 10);
-    const wLicG = aggregateWeighted(wLic, wWp, 1), bLicG = aggregateWeighted(bLic, bWp, 1);
-    const wAcpl = avg(wCpls), bAcpl = avg(bCpls);
+    const wStdAgg = aggregateMetricsByMode('standard', wStd, wCpls, wWp);
+    const bStdAgg = aggregateMetricsByMode('standard', bStd, bCpls, bWp);
+    const wBalAgg = aggregateMetricsByMode('balanced', wBal, wCpls, wWp);
+    const bBalAgg = aggregateMetricsByMode('balanced', bBal, bCpls, bWp);
+    const wLicAgg = aggregateMetricsByMode('lichess', wLic, wCpls, wWp);
+    const bLicAgg = aggregateMetricsByMode('lichess', bLic, bCpls, bWp);
+    const wStdG = wStdAgg.accuracy, bStdG = bStdAgg.accuracy;
+    const wBalG = wBalAgg.accuracy, bBalG = bBalAgg.accuracy;
+    const wLicG = wLicAgg.accuracy, bLicG = bLicAgg.accuracy;
+    const wAcpl = wStdAgg.acpl, bAcpl = bStdAgg.acpl;
 
     gameReports.push({
       id: g.id,

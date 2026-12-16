@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
+test-results
+playwright-report
 
 # Generated static worker/WASM/ONNX assets synced from npm packages (predev/prebuild)
 public/engines/stockfish-*.js

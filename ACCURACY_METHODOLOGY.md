@@ -1,6 +1,6 @@
 # Accuracy & Win-Probability Methodology
 
-Chess Review computes single-move accuracy and aggregate game accuracy transparently from Stockfish NNUE centipawn/mate evaluations normalized strictly to White's perspective.
+Chess Review computes single-move accuracy and aggregate game accuracy transparently from Stockfish 19 NNUE centipawn/mate evaluations normalized strictly to White's perspective inside the shared isomorphic core module [src/chess/accuracyCore.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/accuracyCore.mjs) (`v3.2-phase9_4`), consumed identically by both the browser application ([src/chess/accuracy.ts](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/accuracy.ts)) and offline Node.js calibration scripts.
 
 ## 1. Centipawn -> Win Probability Conversion
 Following Lichess's open winning-chance calibration (`WinPercent.scala`):
@@ -15,15 +15,19 @@ Forced mates (`score mate N`) map smoothly to bounded mate centipawn equivalents
 - `mate -N` -> `min(-1000, -2500 - 50 * N)`
 - Terminal checkmate (`mate 0` when Black is mated -> `+2500`; `mate -0` when White is mated -> `-2500`).
 
-## 2. Two Aggregation Modes (`accuracyMode`)
-Users can switch between two mathematically documented aggregation modes in Settings and Batch Analysis:
+## 2. Three Selectable Aggregation Modes (`accuracyMode`)
+Users can switch between three mathematically documented aggregation modes in Settings, Batch Analysis, and Review Studio (with live in-place formula recalculation via `AccuracyService.recalculateGameAccuracy()`):
 
-### A. `standard` Mode (Default)
+### A. `standard` Mode (Default — `v3.2-phase9_4-standard`)
 - Absorbs tiny WASM horizon jitter (`deltaWinProb <= 0.65` and `CPL <= 12` -> `100%`).
 - Uses winning-chance exponential decay (`103.1668 * exp(-0.04354 * effectiveDeltaWP) - 3.1668`) with a lost-position guard (`winProbBefore < 20%` and `CPL > 60`).
-- Aggregates valid non-null moves for White and Black **independently** as the arithmetic mean.
+- Aggregates valid non-null, non-forced moves for White and Black **independently** as the arithmetic mean.
 
-### B. `lichess` Mode (`accuracyVersion: 'v3-sf19-lichess'`)
+### B. `balanced` Mode (`v3.2-phase9_4-balanced`)
+- Combines stricter winning-chance decay (`deltaWinProb <= 0.35`, `CPL <= 8` -> `100%`) with a dominant-position conversion guard (`winProbBefore >= 80%` and `CPL >= 80` or missed forced mates).
+- Aggregates non-forced evaluated decisions via a `60 / 40` blend of win-probability volatility-weighted mean and a `10%`-floored harmonic mean (`0.6 * weightedMean + 0.4 * harmonicMean`) so decisive slips reduce inflation without letting a single 0% blunder collapse an entire game.
+
+### C. `lichess` Mode (`v3.2-phase9_4-lichess`)
 Implements Lichess's official two-part game aggregation (`AccuracyPercent.scala`):
 1. **Volatility-Weighted Mean:** Sliding windows across evaluated player moves compute the local Win% standard deviation clamped to `[0.5, 12]`, giving decisive tactical/turning-point positions higher weight than quiet draws.
 2. **Harmonic Mean:** Strongly penalizes severe blunders across the game (`clamped >= 1%` denominator).

@@ -47,6 +47,7 @@ export interface PlayerGamePerformance {
   outcome: 'win' | 'draw' | 'loss' | 'ongoing';
   accuracy: number | null;
   accuracySum: number;
+  accuracyStdDev?: number | null;
   acpl: number | null;
   totalCplSum: number;
   medianCpl: number | null;

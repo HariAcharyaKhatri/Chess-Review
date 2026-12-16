@@ -208,8 +208,17 @@ export const SessionAnalysisPage: React.FC = () => {
               </h3>
               <p className="text-xs text-slate-300">
                 {session.games.length === 1
-                  ? `Calculated game accuracy: ${session.gameAccuracies[session.games[0].id] || 0}%. All move evaluations and classifications are ready.`
-                  : `Successfully analyzed ${completedCount} games with a running average accuracy of ${session.runningAverageAccuracy || 0}%.`}
+                  ? (() => {
+                      const acc = session.gameAccuracies[session.games[0].id];
+                      return acc !== undefined && acc !== null
+                        ? `Analysis complete (combined session metric: ${acc}%). Open the report for independent White & Black accuracy.`
+                        : 'Game analysis completed. Open the report for independent White & Black accuracy.';
+                    })()
+                  : `Successfully analyzed ${completedCount} games${
+                      session.runningAverageAccuracy !== undefined && session.runningAverageAccuracy !== null
+                        ? ` (combined session mean: ${session.runningAverageAccuracy}%)`
+                        : ''
+                    }.`}
               </p>
             </div>
           </div>
@@ -295,7 +304,7 @@ export const SessionAnalysisPage: React.FC = () => {
             <div className="flex flex-col sm:flex-row gap-5 items-center">
               <div className="w-48 h-48 shrink-0">
                 <ChessBoard
-                  fen={session.currentPositionFen || currentGame.pgn ? session.currentPositionFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'}
+                  fen={session.currentPositionFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'}
                   theme={session.settings.boardTheme}
                   showBestMoveArrow={true}
                   bestMove={telemetry?.bestMove}

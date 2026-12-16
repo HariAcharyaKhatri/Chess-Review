@@ -240,6 +240,6 @@ describe('Phase 6: Puzzles, Skill Profile & Synchronized Recalculation', () => {
     expect(recalc.whiteBestMoveRate).toBe(100);
     expect(recalc.blackBestMoveRate).toBe(0);
     expect(recalc.phaseMetrics?.opening.blackAccuracy).toBe(recalc.blackAccuracy);
-    expect(recalc.blackPerformanceDetails?.method).toBe('experimental_move_quality_v3');
+    expect(recalc.blackPerformanceDetails?.method).toBe('empirical_move_quality_v4');
   });
 });

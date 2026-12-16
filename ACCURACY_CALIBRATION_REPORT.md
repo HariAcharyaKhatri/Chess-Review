@@ -77,3 +77,50 @@ Executed via `scripts/benchmark-phase9-100games.mjs` using native **Stockfish 19
 - **Pearson Correlation vs Player Elo (`N = 200`):** Balanced (`r = 0.262`), Standard (`r = 0.255`), Lichess-Inspired (`r = 0.191`). Balanced shows the strongest linear discrimination between beginner (`66.9%`) and advanced (`81.4%`) pools, while single-game variance remains wide in fast bullet pools (`Master/GM 2200+` contained fast Bullet samples pulling mean ACPL slightly above slow-blitz Advanced pools).
 - **Repeated-Analysis Stability (`li_HzBWQxdF`, 8 plies):** `88%` exact best-move agreement when transposition table hash carries between passes (100% deterministic when hash is cleared via `ucinewgame`).
 - **Remaining Limitation:** Single-game performance Elo estimates (`experimental_move_quality_v3`) remain explicitly flagged experimental until calibrated over classical multi-game tournament samples.
+
+---
+
+## 5. Phase 9.4 — Expanded 280-Game Multi-Platform Calibration & Mandatory Regression Benchmark
+
+To eliminate formula drift (`0.5/0.5` vs `0.6/0.4`), fabricated fallback ratings (`1500`/`2500`/`2700`), and Classical under-representation identified in the Phase 9.4 audit, [scripts/benchmark-phase9-100games.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/scripts/benchmark-phase9-100games.mjs) and [scripts/benchmark-phase9_4-calibration.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/scripts/benchmark-phase9_4-calibration.mjs) both import the identical production core [src/chess/accuracyCore.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/accuracyCore.mjs).
+
+### Corpus Composition (`benchmarks/phase9_4-calibration-corpus.json` & `benchmarks/phase9_4-calibration-280games.json`)
+- **Engine:** Native **Stockfish 19** (`nn-1a298aa575a0.nnue`), `Depth 10`, `Hash 32 MB`, `Threads 1`, `UCI_ShowWDL = true`.
+- **Sample Size:** **280 genuine distinct completed games** (`560` rated player-game samples, `17,472` analysed plies up to 80/game, `121,761,528` total nodes, `0` failed evaluations, `82s` wall time).
+- **Platform Separation (zero cross-system pooling into fake combined Elo):** Lichess (`320` samples), Chess.com (`166` samples), FIDE OTB (`74` samples including all 13 WCC 2026 Gukesh–Sindarov Classical rounds and Tata Steel Masters).
+- **Time Controls:** Bullet (`206`), Blitz (`144`), Rapid (`92`), Classical (`118`).
+
+### Accuracy & ACPL by Rating Tier (Unfabricated Real Ratings Only)
+| Rating Tier | Samples | Mean Real Elo | Mean Standard | Mean Balanced | Mean Lichess | Mean ACPL |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Beginner (`< 1000`) | 90 | 793.7 | 82.2% | 72.6% | 72.6% | 110.8 cp |
+| Intermediate (`1000–1599`) | 149 | 1265.2 | 83.1% | 74.0% | 74.2% | 112.0 cp |
+| Advanced (`1600–2199`) | 63 | 1847.8 | 89.3% | 82.5% | 84.5% | 68.1 cp |
+| Master (`2200–2499`) | 39 | 2421.9 | 91.9% | 87.2% | 87.3% | 39.5 cp |
+| Grandmaster (`2500+`) | 219 | 2839.6 | **94.3%** | **91.4%** | **91.3%** | **26.5 cp** |
+
+### Accuracy & Correlation by Time Control & Platform
+| Segment | Samples | Mean Standard | Mean Balanced | Mean Lichess | Mean ACPL | Balanced Pearson `r` vs Elo |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Bullet | 206 | 84.4% | 75.7% | 74.5% | 96.3 cp | — |
+| Rapid | 92 | 88.3% | 82.4% | 83.4% | 75.5 cp | — |
+| Blitz | 144 | 89.1% | 82.7% | 84.4% | 63.3 cp | — |
+| Classical | 118 | **95.9%** | **94.0%** | **94.3%** | **20.2 cp** | — |
+| Lichess Pool | 320 | 88.2% | 81.8% | 82.5% | 72.1 cp | `0.576` |
+| Chess.com Pool | 166 | 85.6% | 77.7% | 77.1% | 87.1 cp | `0.541` |
+| FIDE OTB Pool | 74 | 97.4% | 96.1% | 95.9% | 10.0 cp | `0.225` *(narrow 2600–2800 top-GM range)* |
+| **Overall Corpus** | **560** | — | — | — | — | **`0.620` (Balanced) vs `0.596` (Std) / `0.590` (Lic)** |
+
+### Mandatory Full-Ply Regression Games (`Depth >= 12`, `benchmarks/phase9_4-mandatory-regressions.json`)
+| Game | Time Control | Plies | White (Bal / Std / Lic / ACPL) | Black (Bal / Std / Lic / ACPL) |
+| :--- | :---: | :---: | :--- | :--- |
+| **`189028275404` (`Tarek-lotfy 752` vs `HariAcharyaKhatri 774`)** | Bullet | 66 | 68.7% / 78.8% / 79.6% (90.9 cp) | 90.7% / 96.7% / 92.0% (61.4 cp) |
+| **`Byrne vs Fischer (1956)` (Unrated historical OTB)** | Classical | 82 | 89.2% / 93.2% / 93.1% (32.3 cp) | **99.1% / 99.1% / 98.8% (7.6 cp)** |
+| **FIDE WCC 2026 (`Gukesh D` vs `Sindarov`, Rounds 1–13)** | Classical | 40–137 | 82.8%–99.2% Bal / 92.6%–99.6% Std | 92.3%–99.6% Bal / 94.4%–99.8% Std |
+| **`hariacharyakhatri` 6 Personal Bullet Games (`cc_1897*`)** | Bullet | 36–118 | 58.1%–84.2% Bal / 70.9%–90.1% Std | 68.9%–83.4% Bal / 78.3%–90.8% Std |
+
+### Engine Determinism: Cold Hash (`Clear Hash`) vs Warm Hash (`Depth 12`, Game `189028275404`)
+- **Cold Hash (`Clear Hash` before run):** White Balanced `68.7%`, Black Balanced `90.7%` (`666,791` nodes).
+- **Warm Hash Pass 1:** White Balanced `62.2%`, Black Balanced `91.1%` (`548,762` nodes; `ΔW = 6.5 pp`, `ΔB = 0.4 pp`).
+- **Warm Hash Pass 2:** White Balanced `60.9%`, Black Balanced `90.4%` (`485,209` nodes).  
+  Because persistent transposition-table entries alter pruning depth in Stockfish NNUE, `DeterministicEngine` clears hash before independent regression passes (`clearHashBefore: true`) to keep full-game comparisons strictly reproducible.

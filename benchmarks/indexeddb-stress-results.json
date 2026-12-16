@@ -1,0 +1,41 @@
+{
+  "generatedAt": "2026-12-16T10:01:16.007Z",
+  "results": [
+    {
+      "count": 100,
+      "writeMs": 6,
+      "readMs": 5,
+      "readBackCount": 100,
+      "dirRenderMs": 132,
+      "profileRenderMs": 107,
+      "heapUsedMb": 13.3
+    },
+    {
+      "count": 1000,
+      "writeMs": 40,
+      "readMs": 56,
+      "readBackCount": 1000,
+      "dirRenderMs": 20,
+      "profileRenderMs": 312,
+      "heapUsedMb": 18.2
+    },
+    {
+      "count": 5000,
+      "writeMs": 209,
+      "readMs": 248,
+      "readBackCount": 5000,
+      "dirRenderMs": 23,
+      "profileRenderMs": 1390,
+      "heapUsedMb": 42.7
+    },
+    {
+      "count": 10000,
+      "writeMs": 440,
+      "readMs": 481,
+      "readBackCount": 10000,
+      "dirRenderMs": 18,
+      "profileRenderMs": 2016,
+      "heapUsedMb": 70.4
+    }
+  ]
+}

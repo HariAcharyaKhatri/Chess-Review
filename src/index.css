@@ -16,8 +16,8 @@ html.dark {
   --text-muted: #9A9790;
   --border-subtle: #42403B;
   --border-strong: #57544D;
-  --accent: #81B64C;
-  --accent-hover: #95C662;
+  --accent: #4E7F26;
+  --accent-hover: #5E9432;
   --accent-foreground: #FFFFFF;
   --success: #81B64C;
   --warning: #F59E0B;
@@ -39,11 +39,11 @@ html:not(.dark) {
   --surface-selected: #E5F0DC;
   --text-primary: #292824;
   --text-secondary: #585651;
-  --text-muted: #706E68;
+  --text-muted: #585650;
   --border-subtle: #DAD9D3;
   --border-strong: #BEBDB6;
-  --accent: #527F2C;
-  --accent-hover: #436A23;
+  --accent: #44721F;
+  --accent-hover: #365B18;
   --accent-foreground: #FFFFFF;
   --success: #3F7A29;
   --warning: #B45309;
@@ -114,6 +114,17 @@ html.dark .border-slate-700\/80 {
   border-color: var(--border-subtle);
 }
 
+html.dark .text-slate-500 {
+  color: #9A9790;
+}
+
+.bg-emerald-600 {
+  background-color: #047857;
+}
+.hover\:bg-emerald-500:hover {
+  background-color: #059669;
+}
+
 /* Light Theme Compatibility Layer (covers legacy slate utility classes cleanly) */
 html:not(.dark) body {
   background-color: var(--app-background);
@@ -172,7 +183,7 @@ html:not(.dark) .border-slate-700\/80 {
   border-color: var(--border-subtle) !important;
 }
 
-html:not(.dark) .text-white:not(.bg-accent *):not(.bg-emerald-600 *):not(.bg-indigo-600 *):not(.bg-rose-600 *):not(.bg-cyan-600 *):not(.bg-red-600 *):not(.bg-orange-500 *):not(.bg-blue-500 *),
+html:not(.dark) .text-white:not(.bg-accent):not(.bg-accent *):not(.bg-emerald-600):not(.bg-emerald-600 *):not(.bg-indigo-600):not(.bg-indigo-600 *):not(.bg-rose-600):not(.bg-rose-600 *):not(.bg-cyan-600):not(.bg-cyan-600 *):not(.bg-red-600):not(.bg-red-600 *):not(.bg-orange-500):not(.bg-blue-500),
 html:not(.dark) .text-slate-100,
 html:not(.dark) .text-slate-200 {
   color: var(--text-primary) !important;

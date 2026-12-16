@@ -1119,6 +1119,7 @@ export const OpeningsPage: React.FC = () => {
                     <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                     <input
                       type="text"
+                      aria-label="Search openings by name, ECO code, or moves"
                       placeholder="Search 3,865 openings (name, ECO, moves)..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}

@@ -1,4 +1,5 @@
 import { GameAnalysisResult, GameMetadata, TimeClass } from '../types/chess';
+import { GameAnalysisSummary } from '../types/playerIntelligence';
 import { TacticalDetectionService } from './tacticalDetectionService';
 
 export interface SkillMetric {
@@ -52,34 +53,54 @@ export class SkillAssessmentService {
   static assessPlayer(
     games: GameMetadata[],
     results: GameAnalysisResult[],
-    options?: { playerName?: string; timeClass?: TimeClass | 'all' }
+    options?: {
+      playerName?: string;
+      playerNames?: string[];
+      playerId?: string;
+      timeClass?: TimeClass | 'all';
+      summaries?: GameAnalysisSummary[];
+    }
   ): PlayerSkillProfile {
     const timeFilter = options?.timeClass || 'all';
-    const playerTarget = options?.playerName?.trim().toLowerCase();
+    const targetNames = new Set<string>();
+    if (options?.playerName?.trim()) targetNames.add(options.playerName.trim().toLowerCase());
+    if (options?.playerNames) {
+      for (const n of options.playerNames) {
+        if (n.trim()) targetNames.add(n.trim().toLowerCase());
+      }
+    }
+    const targetPlayerId = options?.playerId;
+    const hasFilter = targetNames.size > 0 || Boolean(targetPlayerId);
     const resMap = new Map(results.map((r) => [r.gameId, r]));
 
     const filteredGames = games.filter((g) => {
       if (!resMap.has(g.id)) return false;
       if (timeFilter !== 'all' && g.timeClass !== timeFilter) return false;
-      if (
-        playerTarget &&
-        !g.white.toLowerCase().includes(playerTarget) &&
-        !g.black.toLowerCase().includes(playerTarget)
-      ) {
-        return false;
+      if (hasFilter) {
+        const wNorm = g.white.trim().toLowerCase();
+        const bNorm = g.black.trim().toLowerCase();
+        if (!targetNames.has(wNorm) && !targetNames.has(bNorm)) {
+          return false;
+        }
       }
       return true;
     });
 
-    const openingAccs: number[] = [];
-    const endgameAccs: number[] = [];
-    const conversionMoves: number[] = [];
-    const defensiveMoves: number[] = [];
-    const allMoveAccs: number[] = [];
+    const filteredGameIds = new Set(filteredGames.map((g) => g.id));
+    let openingSum = 0;
+    let openingN = 0;
+    let endgameSum = 0;
+    let endgameN = 0;
+    let conversionSum = 0;
+    let conversionN = 0;
+    let defensiveSum = 0;
+    let defensiveN = 0;
+    let allEvaluatedN = 0;
     let blunderCount = 0;
     let missedMateCount = 0;
     let missedForkCount = 0;
     let conversionSlipCount = 0;
+    let summaryOnlyGamesCount = 0;
 
     const examples: Record<string, Array<{ gameId: string; title: string; moveNumber: number; san: string; cpl: number }>> = {
       blunder: [],
@@ -91,20 +112,27 @@ export class SkillAssessmentService {
 
     for (const g of filteredGames) {
       const res = resMap.get(g.id)!;
-      const isWhite = playerTarget ? g.white.toLowerCase().includes(playerTarget) : true;
-      const isBlack = playerTarget ? g.black.toLowerCase().includes(playerTarget) : true;
+      const isWhite = hasFilter ? targetNames.has(g.white.trim().toLowerCase()) : true;
+      const isBlack = hasFilter ? targetNames.has(g.black.trim().toLowerCase()) : true;
 
       for (const m of res.moves) {
         if (m.turn === 'w' && !isWhite) continue;
         if (m.turn === 'b' && !isBlack) continue;
         if (!m.isEvaluated || m.accuracy === null || m.isForced) continue;
 
-        allMoveAccs.push(m.accuracy);
-        if (m.phase === 'opening') openingAccs.push(m.accuracy);
-        if (m.phase === 'endgame') endgameAccs.push(m.accuracy);
+        allEvaluatedN++;
+        if (m.phase === 'opening') {
+          openingSum += m.accuracy;
+          openingN++;
+        }
+        if (m.phase === 'endgame') {
+          endgameSum += m.accuracy;
+          endgameN++;
+        }
 
         if (m.winProbabilityBefore >= 80) {
-          conversionMoves.push(m.accuracy);
+          conversionSum += m.accuracy;
+          conversionN++;
           if (m.centipawnLoss >= 150) {
             conversionSlipCount++;
             examples.conversion_slip.push({
@@ -118,7 +146,8 @@ export class SkillAssessmentService {
         }
 
         if (m.winProbabilityBefore <= 35) {
-          defensiveMoves.push(m.accuracy);
+          defensiveSum += m.accuracy;
+          defensiveN++;
         }
 
         if (m.classification === 'blunder') {
@@ -179,17 +208,52 @@ export class SkillAssessmentService {
       }
     }
 
-    const avg = (arr: number[], minN: number): number | null =>
-      arr.length >= minN ? Math.round((arr.reduce((s, v) => s + v, 0) / arr.length) * 10) / 10 : null;
+    for (const s of options?.summaries || []) {
+      if (filteredGameIds.has(s.gameId)) continue;
+      if (timeFilter !== 'all' && s.timeClass !== timeFilter) continue;
 
-    const sufficientGames = filteredGames.length >= 2;
-    const openingScore = sufficientGames ? avg(openingAccs, 8) : null;
-    const endgameScore = sufficientGames ? avg(endgameAccs, 8) : null;
-    const conversionScore = sufficientGames ? avg(conversionMoves, 6) : null;
-    const defensiveResilienceScore = sufficientGames ? avg(defensiveMoves, 6) : null;
+      const perfs: typeof s.whitePerformance[] = [];
+      if (!hasFilter) {
+        perfs.push(s.whitePerformance, s.blackPerformance);
+      } else {
+        const matchW =
+          (targetPlayerId && s.whitePlayerId === targetPlayerId) ||
+          targetNames.has(s.white.trim().toLowerCase());
+        const matchB =
+          (targetPlayerId && s.blackPlayerId === targetPlayerId) ||
+          targetNames.has(s.black.trim().toLowerCase());
+        if (matchW) perfs.push(s.whitePerformance);
+        if (matchB) perfs.push(s.blackPerformance);
+      }
+      if (perfs.length === 0) continue;
+
+      summaryOnlyGamesCount++;
+      for (const perf of perfs) {
+        allEvaluatedN += perf.evaluatedMoveCount;
+        openingSum += perf.openingAccuracySum;
+        openingN += perf.openingEvaluatedCount;
+        endgameSum += perf.endgameAccuracySum;
+        endgameN += perf.endgameEvaluatedCount;
+        conversionSum += perf.winningPositionAccuracySum;
+        conversionN += perf.winningPositionMovesCount;
+        defensiveSum += perf.defensivePositionAccuracySum;
+        defensiveN += perf.defensivePositionMovesCount;
+        blunderCount += perf.classifications.blunder;
+      }
+    }
+
+    const totalGamesMatched = filteredGames.length + summaryOnlyGamesCount;
+    const meanFromSum = (sum: number, n: number, minN: number): number | null =>
+      n >= minN ? Math.round((sum / n) * 10) / 10 : null;
+
+    const sufficientGames = totalGamesMatched >= 2;
+    const openingScore = sufficientGames ? meanFromSum(openingSum, openingN, 8) : null;
+    const endgameScore = sufficientGames ? meanFromSum(endgameSum, endgameN, 8) : null;
+    const conversionScore = sufficientGames ? meanFromSum(conversionSum, conversionN, 6) : null;
+    const defensiveResilienceScore = sufficientGames ? meanFromSum(defensiveSum, defensiveN, 6) : null;
     const blunderAvoidanceScore =
-      sufficientGames && allMoveAccs.length >= 15
-        ? Math.max(0, Math.round((100 - (blunderCount / allMoveAccs.length) * 400) * 10) / 10)
+      sufficientGames && allEvaluatedN >= 15
+        ? Math.max(0, Math.round((100 - (blunderCount / allEvaluatedN) * 400) * 10) / 10)
         : null;
 
     const skills: SkillMetric[] = [
@@ -197,45 +261,45 @@ export class SkillAssessmentService {
         key: 'opening',
         label: 'Opening Knowledge',
         score: openingScore,
-        sampleSize: openingAccs.length,
+        sampleSize: openingN,
         methodology: 'Mean non-forced move accuracy during opening plies.',
-        evidence: `${openingAccs.length} evaluated opening moves across ${filteredGames.length} game(s).`,
+        evidence: `${openingN} evaluated opening moves across ${totalGamesMatched} game(s).`,
         limitations: 'Requires >= 2 games and >= 8 opening moves.',
       },
       {
         key: 'blunder_avoidance',
         label: 'Mistake Avoidance',
         score: blunderAvoidanceScore,
-        sampleSize: allMoveAccs.length,
+        sampleSize: allEvaluatedN,
         methodology: 'Blunder frequency per evaluated non-forced move.',
-        evidence: `${blunderCount} blunder(s) in ${allMoveAccs.length} evaluated moves.`,
+        evidence: `${blunderCount} blunder(s) in ${allEvaluatedN} evaluated moves.`,
         limitations: 'Requires >= 15 evaluated moves across >= 2 games.',
       },
       {
         key: 'conversion',
         label: 'Advantage Conversion',
         score: conversionScore,
-        sampleSize: conversionMoves.length,
+        sampleSize: conversionN,
         methodology: 'Mean move accuracy in winning positions (expected score >= 80%).',
-        evidence: `${conversionMoves.length} winning-position moves (${conversionSlipCount} conversion slips).`,
+        evidence: `${conversionN} winning-position moves (${conversionSlipCount} conversion slips).`,
         limitations: 'Requires >= 6 winning-position moves.',
       },
       {
         key: 'defense',
         label: 'Defensive Resilience',
         score: defensiveResilienceScore,
-        sampleSize: defensiveMoves.length,
+        sampleSize: defensiveN,
         methodology: 'Mean move accuracy in inferior positions (expected score <= 35%).',
-        evidence: `${defensiveMoves.length} defensive moves evaluated.`,
+        evidence: `${defensiveN} defensive moves evaluated.`,
         limitations: 'Requires >= 6 defensive moves.',
       },
       {
         key: 'endgame',
         label: 'Endgame Technique',
         score: endgameScore,
-        sampleSize: endgameAccs.length,
+        sampleSize: endgameN,
         methodology: 'Mean non-forced move accuracy in endgame plies.',
-        evidence: `${endgameAccs.length} evaluated endgame moves.`,
+        evidence: `${endgameN} evaluated endgame moves.`,
         limitations: 'Requires >= 8 endgame moves.',
       },
     ];
@@ -246,8 +310,8 @@ export class SkillAssessmentService {
         id: 'blunder',
         label: 'Tactical Blunders',
         count: blunderCount,
-        opportunityRatePct: allMoveAccs.length > 0 ? Math.round((blunderCount / allMoveAccs.length) * 1000) / 10 : null,
-        avgSeverityCp: Math.round(examples.blunder.reduce((s, e) => s + e.cpl, 0) / blunderCount),
+        opportunityRatePct: allEvaluatedN > 0 ? Math.round((blunderCount / allEvaluatedN) * 1000) / 10 : null,
+        avgSeverityCp: examples.blunder.length > 0 ? Math.round(examples.blunder.reduce((s, e) => s + e.cpl, 0) / examples.blunder.length) : 0,
         phase: 'all',
         examples: examples.blunder.slice(0, 5),
       });
@@ -280,7 +344,7 @@ export class SkillAssessmentService {
         label: 'Advantage Conversion Slips',
         count: conversionSlipCount,
         opportunityRatePct:
-          conversionMoves.length > 0 ? Math.round((conversionSlipCount / conversionMoves.length) * 1000) / 10 : null,
+          conversionN > 0 ? Math.round((conversionSlipCount / conversionN) * 1000) / 10 : null,
         avgSeverityCp: Math.round(examples.conversion_slip.reduce((s, e) => s + e.cpl, 0) / conversionSlipCount),
         phase: 'all',
         examples: examples.conversion_slip.slice(0, 5),
@@ -289,8 +353,8 @@ export class SkillAssessmentService {
 
     return {
       timeControlFilter: timeFilter,
-      gamesAnalysed: filteredGames.length,
-      evaluatedMoves: allMoveAccs.length,
+      gamesAnalysed: totalGamesMatched,
+      evaluatedMoves: allEvaluatedN,
       skills,
       recurringMistakes: recurringMistakes.sort((a, b) => b.count - a.count),
       conversionScore,

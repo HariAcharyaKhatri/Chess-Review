@@ -478,7 +478,7 @@ export const ReviewPage: React.FC = () => {
           centipawnLoss: activeVarMove.centipawnLoss ?? 0,
           winProbabilityBefore: activeVarMove.winProbabilityBefore ?? 50,
           winProbabilityAfter: activeVarMove.winProbabilityAfter ?? 50,
-          accuracy: activeVarMove.accuracy ?? 100,
+          accuracy: activeVarMove.accuracy ?? null,
           classification: activeVarMove.classification,
           commentary: activeVarMove.commentary || '',
           phase: activeVarMove.phase,
@@ -1016,7 +1016,7 @@ export const ReviewPage: React.FC = () => {
 
   const handleCopyPgn = () => {
     if (!activeGame) return;
-    navigator.clipboard.writeText(activeGame.pgn);
+    navigator.clipboard?.writeText(activeGame.pgn).catch(() => {});
     setIsPgnCopied(true);
     setTimeout(() => setIsPgnCopied(false), 2000);
   };
@@ -1196,7 +1196,7 @@ export const ReviewPage: React.FC = () => {
   }, [currentPly, analysisResult, parsedMainlineMoves, isExploring]);
 
   const handleCopyFen = () => {
-    navigator.clipboard.writeText(currentFen);
+    navigator.clipboard?.writeText(currentFen).catch(() => {});
     setIsFenCopied(true);
     setTimeout(() => setIsFenCopied(false), 2000);
   };

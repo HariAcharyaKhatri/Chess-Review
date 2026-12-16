@@ -393,6 +393,7 @@ export class ReviewPipeline {
       acpl: whiteMetrics.acpl,
       opponentElo: game.blackElo,
       evaluatedMoveCount: whiteNonForcedEvalCount,
+      accuracyMode,
     });
 
     const blackPerformanceDetails = AccuracyService.estimatePerformanceRatingDetails({
@@ -400,6 +401,7 @@ export class ReviewPipeline {
       acpl: blackMetrics.acpl,
       opponentElo: game.whiteElo,
       evaluatedMoveCount: blackNonForcedEvalCount,
+      accuracyMode,
     });
 
     const phaseMetrics = AccuracyService.calculatePhaseMetrics(analyzedMoves, accuracyMode);
@@ -412,7 +414,7 @@ export class ReviewPipeline {
       engineId: currentEngineId,
       engineBuild,
       nnueNetwork,
-      accuracyVersion: `v3.0-phase5-${accuracyMode}`,
+      accuracyVersion: AccuracyService.getAccuracyVersion(accuracyMode),
       accuracyMode,
       targetDepth: depth,
       achievedDepthAvg:

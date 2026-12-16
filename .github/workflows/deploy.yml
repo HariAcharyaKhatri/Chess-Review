@@ -36,6 +36,12 @@ jobs:
       - name: Build Application
         run: npm run build
 
+      - name: Install Playwright Chromium for E2E Regression
+        run: npx playwright install chromium
+
+      - name: Run Playwright E2E Regression Suite
+        run: npx playwright test --project=chromium
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

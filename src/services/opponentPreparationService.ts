@@ -94,8 +94,8 @@ export class OpponentPreparationService {
 
     const matchedGames = games.filter((g) => {
       if (timeFilter !== 'all' && g.timeClass !== timeFilter) return false;
-      const isW = g.white.toLowerCase() === targetLower || g.white.toLowerCase().includes(targetLower);
-      const isB = g.black.toLowerCase() === targetLower || g.black.toLowerCase().includes(targetLower);
+      const isW = g.white.trim().toLowerCase() === targetLower;
+      const isB = g.black.trim().toLowerCase() === targetLower;
       if (!isW && !isB) return false;
       if (sideFilter === 'w' && !isW) return false;
       if (sideFilter === 'b' && !isB) return false;
@@ -121,7 +121,7 @@ export class OpponentPreparationService {
 
     for (const g of matchedGames) {
       const oppSide: 'w' | 'b' =
-        g.white.toLowerCase().includes(targetLower) ? 'w' : 'b';
+        g.white.trim().toLowerCase() === targetLower ? 'w' : 'b';
       if (sideFilter !== 'all' && oppSide !== sideFilter) continue;
 
       let sans: string[] = [];

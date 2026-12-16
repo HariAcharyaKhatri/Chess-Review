@@ -1,0 +1,345 @@
+{
+  "generatedAt": "2026-12-16T10:03:44.378Z",
+  "reducedMotionActive": true,
+  "keyboardTabSequence": [
+    "BUTTON:Chess.com",
+    "BUTTON:Lichess",
+    "BUTTON:PGN Upload",
+    "INPUT:",
+    "BUTTON:Get Games",
+    "A:Game ReviewInteracti"
+  ],
+  "viewportMatrix": [
+    {
+      "name": "desktop-1920",
+      "width": 1920,
+      "height": 1080,
+      "routesTested": 8,
+      "overflowRoutes": []
+    },
+    {
+      "name": "laptop-1366",
+      "width": 1366,
+      "height": 768,
+      "routesTested": 8,
+      "overflowRoutes": []
+    },
+    {
+      "name": "laptop-1280",
+      "width": 1280,
+      "height": 720,
+      "routesTested": 8,
+      "overflowRoutes": []
+    },
+    {
+      "name": "tablet-768",
+      "width": 768,
+      "height": 1024,
+      "routesTested": 8,
+      "overflowRoutes": []
+    },
+    {
+      "name": "mobile-390",
+      "width": 390,
+      "height": 844,
+      "routesTested": 8,
+      "overflowRoutes": []
+    }
+  ],
+  "themeAudit": {
+    "dark": [
+      {
+        "route": "/",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 17,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/import",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 14,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/analysis",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 10,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/review",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/report",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/drills",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/openings",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 109,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/live",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 14,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/player",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 15,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/compare",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 12,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/settings",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 43,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/about",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 22,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      }
+    ],
+    "light": [
+      {
+        "route": "/",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 17,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/import",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 14,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/analysis",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 10,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/review",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/report",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/drills",
+        "h1Count": 0,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 3,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/openings",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 109,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/live",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 14,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/player",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 15,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/compare",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 12,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/settings",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 43,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      },
+      {
+        "route": "/about",
+        "h1Count": 1,
+        "hasMain": true,
+        "overflow": false,
+        "unlabeledControlsCount": 0,
+        "unlabeledSample": [],
+        "checkedContrast": 22,
+        "lowContrastCount": 0,
+        "lowContrastSamples": [],
+        "brokenImgs": 0
+      }
+    ]
+  },
+  "consoleErrors": [],
+  "pageErrors": []
+}

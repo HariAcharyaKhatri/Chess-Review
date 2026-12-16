@@ -166,7 +166,12 @@ export const AnalysisPage: React.FC = () => {
         throw new Error('No valid games selected for analysis');
       }
 
-      const inferredPlayer = gamesToAnalyse[0]?.white || undefined;
+      // Only hint a player identity if unanimous across all queued games; otherwise let SessionManager decide.
+      const firstW = gamesToAnalyse[0]?.white?.trim().toLowerCase();
+      const firstB = gamesToAnalyse[0]?.black?.trim().toLowerCase();
+      const allSameW = Boolean(firstW) && gamesToAnalyse.every((g) => g.white?.trim().toLowerCase() === firstW);
+      const allSameB = Boolean(firstB) && gamesToAnalyse.every((g) => g.black?.trim().toLowerCase() === firstB);
+      const inferredPlayer = allSameW ? gamesToAnalyse[0].white : allSameB ? gamesToAnalyse[0].black : undefined;
 
       const session = await sessionManager.createSession(
         gamesToAnalyse,
@@ -221,11 +226,16 @@ export const AnalysisPage: React.FC = () => {
     setSessionError(null);
     try {
       await storageService.saveSettings(settings);
+      const outFirstW = outdatedGames[0]?.white?.trim().toLowerCase();
+      const outFirstB = outdatedGames[0]?.black?.trim().toLowerCase();
+      const outSameW = Boolean(outFirstW) && outdatedGames.every((g) => g.white?.trim().toLowerCase() === outFirstW);
+      const outSameB = Boolean(outFirstB) && outdatedGames.every((g) => g.black?.trim().toLowerCase() === outFirstB);
+      const outInferred = outSameW ? outdatedGames[0].white : outSameB ? outdatedGames[0].black : undefined;
       const session = await sessionManager.createSession(
         outdatedGames,
         settings,
         `Upgrade Legacy SF10 -> Stockfish 19 (${outdatedGames.length} Games)`,
-        outdatedGames[0]?.white
+        outInferred
       );
       sessionManager.startSession(session.id);
       navigate(`/analysis/session/${encodeURIComponent(session.id)}`);

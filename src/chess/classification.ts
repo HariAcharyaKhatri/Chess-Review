@@ -69,11 +69,23 @@ export class ClassificationService {
       Boolean(context.uci && bestMove && context.uci.toLowerCase() === bestMove.toLowerCase()) ||
       Boolean(bestMoveSan && san === bestMoveSan);
 
-    // 4. Brilliant move check: tactical piece sacrifice that maintains/wins a strong position
+    const playerHasMateBefore =
+      evalBefore.type === 'mate' &&
+      (context.turn === 'w' ? evalBefore.value > 0 : evalBefore.value < 0);
+    const playerHasMateAfter =
+      evalAfter.type === 'mate' &&
+      (context.turn === 'w' ? evalAfter.value > 0 : evalAfter.value < 0);
+    const opponentHasMateAfter =
+      evalAfter.type === 'mate' &&
+      (context.turn === 'w' ? evalAfter.value < 0 : evalAfter.value > 0);
+
+    // 4. Brilliant move check: tactical piece sacrifice in a non-trivial position that secures an advantage or mate
+    const alreadyCompletelyWon = winProbBefore >= 92 && !(playerHasMateAfter && !playerHasMateBefore);
     if (
       (isEngineFirstChoice || centipawnLoss <= 10) &&
-      (context.isSacrifice &&
-        (winProbAfter >= 60 || (evalAfter.type === 'mate' && evalAfter.value > 0)))
+      !alreadyCompletelyWon &&
+      context.isSacrifice &&
+      (winProbAfter >= 60 || playerHasMateAfter)
     ) {
       return {
         classification: 'brilliant',
@@ -105,23 +117,16 @@ export class ClassificationService {
 
     // Non-best moves: determine error severity based on delta win probability and positions
     const deltaWinProb = Math.max(0, winProbBefore - winProbAfter);
-    const wasWinning = winProbBefore >= 75 || (evalBefore.type === 'mate' && evalBefore.value > 0);
-    const nowEqualOrLosing = winProbAfter <= 55 && (evalAfter.type !== 'mate' || evalAfter.value <= 0);
+    const wasWinning = winProbBefore >= 75 || playerHasMateBefore;
+    const nowEqualOrLosing = winProbAfter <= 55 && !playerHasMateAfter;
 
     const bestTxt = bestMoveSan ? ` Best was ${bestMoveSan}.` : '';
 
     // 7. Missed win: missed a forced mate or surrendered a winning advantage back to equal/losing
-    const playerHadForcedMate =
-      evalBefore.type === 'mate' &&
-      ((context.turn === 'w' && evalBefore.value > 0) || (context.turn === 'b' && evalBefore.value < 0));
-    const playerStillHasMate =
-      evalAfter.type === 'mate' &&
-      ((context.turn === 'w' && evalAfter.value > 0) || (context.turn === 'b' && evalAfter.value < 0));
-
-    if ((playerHadForcedMate && !playerStillHasMate) || (wasWinning && nowEqualOrLosing && (deltaWinProb >= 20 || centipawnLoss >= 180))) {
+    if ((playerHasMateBefore && !playerHasMateAfter) || (wasWinning && nowEqualOrLosing && (deltaWinProb >= 20 || centipawnLoss >= 180))) {
       return {
         classification: 'missed_win',
-        commentary: playerHadForcedMate
+        commentary: playerHasMateBefore
           ? `Missed win. A forced checkmate sequence was missed.${bestTxt}`
           : `Missed win. A winning tactical advantage was let slip.${bestTxt}`,
       };
@@ -155,7 +160,7 @@ export class ClassificationService {
 
     // 9. Blunder: massive drop in win probability or high damage error
     if (deltaWinProb >= 25 || (centipawnLoss >= 250 && winProbAfter <= 65)) {
-      const isMateThreat = evalAfter.type === 'mate' && evalAfter.value < 0;
+      const isMateThreat = opponentHasMateAfter;
       const commentary = isMateThreat
         ? `Blunder. ${san} allows a forced checkmating sequence.${bestTxt}`
         : `Blunder. ${san} severely damages the position, conceding critical material or initiative.${bestTxt}`;
@@ -221,6 +226,8 @@ export class ClassificationService {
         return { label: 'Mistake', bgClass: 'bg-orange-500/20 border-orange-500/50', textClass: 'text-orange-400', icon: '?' };
       case 'missed_win':
         return { label: 'Missed Win', bgClass: 'bg-rose-500/20 border-rose-500/50', textClass: 'text-rose-400', icon: '✖' };
+      case 'unevaluated':
+        return { label: 'Unavailable', bgClass: 'bg-slate-500/15 border-slate-500/35', textClass: 'text-slate-400', icon: '·' };
       case 'blunder':
       default:
         return { label: 'Blunder', bgClass: 'bg-red-500/20 border-red-500/50', textClass: 'text-red-400', icon: '??' };

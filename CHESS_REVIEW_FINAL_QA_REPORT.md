@@ -410,3 +410,24 @@ See [ACCURACY_METHODOLOGY.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_M
 - **Remaining Technical Debt & Honest Boundaries:**
   - The 100-game cross-rating empirical accuracy calibration benchmark and empirical calibration of `Est. Perf (Experimental)` remain incomplete (the estimator stays explicitly labelled experimental in UI/docs).
   - Non-Chromium desktop browsers (Firefox/Safari) and physical screen-reader (NVDA/VoiceOver) auditory walkthroughs were not automated in the Chromium sandbox for Phase 9.3 specifically.
+
+---
+
+## 20. Phase 9.4 — Complete Application Audit, Analytical Calibration, Performance Optimization & Cross-Browser E2E Hardening
+
+Phase 9.4 performed a comprehensive source-to-production QA audit starting from `f384d37` (`163` tests across `23` files).
+
+### Summary of Resolved Engineering Work
+1. **Shared Accuracy Core & 280-Game Calibration ([ACCURACY_CALIBRATION_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/ACCURACY_CALIBRATION_REPORT.md), [PERFORMANCE_ESTIMATION.md](file:///d:/HARI%20KHATRI/Chess%20Review/PERFORMANCE_ESTIMATION.md)):**
+   - Unified browser and benchmark scoring in [src/chess/accuracyCore.mjs](file:///d:/HARI%20KHATRI/Chess%20Review/src/chess/accuracyCore.mjs), fixing the `0.5/0.5` -> `0.6/0.4` Balanced mismatch and removing all fabricated fallback Elo ratings (`1500`/`2500`/`2700`).
+   - Executed Native Stockfish 19 NNUE (`nn-1a298aa575a0.nnue`) calibration over **280 genuine distinct games (`560` rated sides across Bullet, Blitz, Rapid, Classical; Lichess, Chess.com, FIDE OTB)** plus **21 full-ply mandatory regressions** (Game `189028275404`, `Byrne–Fischer 1956`, all 13 `Gukesh–Sindarov WCC 2026` games, and 6 personal `hariacharyakhatri` bullet games), achieving `0` failed evaluations and `Balanced r = 0.620` vs real Elo.
+   - Calibrated `empirical_move_quality_v4` on `n = 336` training sides and validated on `n = 224` held-out samples (`No-Opp MAE 498.3 / RMSE 614.3 / bias -2.6`; `With-Opp MAE 341.3 / RMSE 418.5 / bias +18.4 / r = 0.900`).
+2. **Classification, Perspective, PGN, Identity & Routing Bug Fixes ([BUG_REGISTER.md](file:///d:/HARI%20KHATRI/Chess%20Review/BUG_REGISTER.md)):**
+   - Fixed Black-turn sign bugs in `ClassificationService` (`brilliant`, `missed_win`, `blunder` mate-threat commentary), added explicit `unevaluated` neutral badge styling, and blocked trivial sacrifices in crushing (`>= 92%`) positions.
+   - Fixed `GameReportPage.tsx` silent fallback onto unrelated games, `PgnParser` UTF-8 BOM + adjacent `{eval} {note}` broadcast comments + `WhiteElo "?"`, `AnalysisPage` mixed-batch player inference, `HomePage` idempotency + sort + default limit `10`, `SkillAssessmentService` / `OpponentPreparationService` substring matching, `PositionService.getBoard()` / `generateAnnotatedPgn()` null guards, `SettingsPage` non-blocking feedback banners, and `LiveProvidersService` HTTPS/HTTP URL allowlist.
+3. **Bundle Code-Splitting, IndexedDB Scale & Integrity Recovery ([PERFORMANCE_BENCHMARK_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/PERFORMANCE_BENCHMARK_REPORT.md), [DATABASE_INTEGRITY_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/DATABASE_INTEGRITY_REPORT.md)):**
+   - Reduced entry bundle `index-*.js` from `866.92 kB` (`222.10 kB` gz) to **`164.05 kB` (`50.38 kB` gz)** (`-81.1%`), eliminated the duplicate `28.8 MB` ORT WASM copy from `dist/assets/`, benchmarked IndexedDB up to **10,000 `GameAnalysisSummary` records** in Chromium (`18 ms` Directory, `2,016 ms` Career+Radar Profile, `70.4 MB` heap), and implemented non-destructive `auditDatabaseIntegrity()` & `repairDatabaseIntegrity()`.
+4. **WCAG 2.2 AA Contrast, Accessibility & Cross-Browser E2E ([CROSS_BROWSER_TEST_REPORT.md](file:///d:/HARI%20KHATRI/Chess%20Review/CROSS_BROWSER_TEST_REPORT.md), [SECURITY_AND_PRIVACY_AUDIT.md](file:///d:/HARI%20KHATRI/Chess%20Review/SECURITY_AND_PRIVACY_AUDIT.md)):**
+   - Resolved all Dark and Light contrast findings (`0 / 12` routes failing AA contrast) and labeled all inputs (`0 / 12` unlabeled controls), with `0` horizontal overflow across `1920x1080`, `1366x768`, `1280x720`, `768x1024`, and `390x844`.
+   - Added Playwright E2E regression suite (`playwright.config.ts`, `e2e/chess-review.spec.ts`) integrated into GitHub Actions CI ([.github/workflows/deploy.yml](file:///d:/HARI%20KHATRI/Chess%20Review/.github/workflows/deploy.yml)), passing across **Chromium (`4/4`)**, **Microsoft Edge (`4/4`)**, and **Google Chrome (`4/4`)**, alongside **24/24 Vitest files (`170/170` tests)** and `0` TypeScript errors.
+   - Complete deliverables written in [FULL_APPLICATION_AUDIT.md](file:///d:/HARI%20KHATRI/Chess%20Review/FULL_APPLICATION_AUDIT.md) and [FUNCTIONALITY_TEST_MATRIX.md](file:///d:/HARI%20KHATRI/Chess%20Review/FUNCTIONALITY_TEST_MATRIX.md).

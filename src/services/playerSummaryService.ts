@@ -213,14 +213,34 @@ export class PlayerSummaryService {
         attackingCount++;
       }
 
-      // Positional: quiet non-capture moves in balanced middlegame/late opening
-      if (!m.san.includes('x') && !m.san.includes('+') && m.phase !== 'endgame' && m.ply > 8) {
+      // Positional: quiet non-book, non-capture moves in balanced middlegame/late opening
+      if (!m.isBook && !m.san.includes('x') && !m.san.includes('+') && m.phase !== 'endgame' && m.ply > 8) {
         positionalAccSum += m.accuracy;
         positionalCount++;
       }
 
-      // Calculation: non-trivial balanced positions (30%..70% winProb) with meaningful CPL consequences
-      if (m.winProbabilityBefore >= 25 && m.winProbabilityBefore <= 75 && m.phase !== 'opening') {
+      // Calculation Quality: concrete variation finding in narrow multi-PV (>= 65 cp gap)
+      // or non-book forcing positions (checks, promotions, deep captures, critical missed tactics)
+      const topLines = m.evalBefore?.topLines;
+      let hasNarrowMultiPvGap = false;
+      if (topLines && topLines.length >= 2) {
+        const cp1 = AccuracyService.scoreToCentipawns(topLines[0].score);
+        const cp2 = AccuracyService.scoreToCentipawns(topLines[1].score);
+        hasNarrowMultiPvGap = Math.abs(cp1 - cp2) >= 65;
+      }
+      const isForcingCalculation =
+        !m.isBook &&
+        m.ply > 8 &&
+        m.winProbabilityBefore >= 20 &&
+        m.winProbabilityBefore <= 80 &&
+        (hasNarrowMultiPvGap ||
+          m.san.includes('+') ||
+          m.san.includes('=') ||
+          m.classification === 'brilliant' ||
+          m.classification === 'great' ||
+          m.classification === 'missed_win' ||
+          ((m.evalBefore?.pv?.length ?? 0) >= 4 && m.san.includes('x')));
+      if (isForcingCalculation) {
         calculationAccSum += m.accuracy;
         calculationCount++;
       }
@@ -239,6 +259,13 @@ export class PlayerSummaryService {
     const acpl = isWhite ? result.whiteAcpl : result.blackAcpl;
     const evaluatedMoveCount = evalAccs.length;
     const accuracySum = Math.round(evalAccs.reduce((s, v) => s + v, 0) * 10) / 10;
+    const accuracyMean = evaluatedMoveCount > 0 ? accuracySum / evaluatedMoveCount : null;
+    const accuracyStdDev =
+      evaluatedMoveCount >= 2 && accuracyMean !== null
+        ? Math.round(
+            Math.sqrt(evalAccs.reduce((s, v) => s + Math.pow(v - accuracyMean, 2), 0) / evaluatedMoveCount) * 10
+          ) / 10
+        : null;
     const totalCplSum = Math.round(evalCpls.reduce((s, v) => s + v, 0) * 10) / 10;
 
     return {
@@ -255,6 +282,7 @@ export class PlayerSummaryService {
       outcome,
       accuracy,
       accuracySum,
+      accuracyStdDev,
       acpl,
       totalCplSum,
       medianCpl: medianOf(evalCpls),

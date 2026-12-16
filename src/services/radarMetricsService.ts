@@ -72,15 +72,17 @@ export class RadarMetricsService {
 
     const consistencyScore =
       perf.evaluatedMoveCount >= minDecisions && perf.accuracy !== null
-        ? round1(
-            Math.max(
-              0,
-              perf.accuracy -
-                ((perf.classifications.mistake * 4 + perf.classifications.blunder * 10) /
-                  Math.max(1, perf.evaluatedMoveCount)) *
-                  12
+        ? perf.accuracyStdDev !== undefined && perf.accuracyStdDev !== null
+          ? round1(Math.max(0, 100 - perf.accuracyStdDev * 2.2))
+          : round1(
+              Math.max(
+                0,
+                perf.accuracy -
+                  ((perf.classifications.mistake * 4 + perf.classifications.blunder * 10) /
+                    Math.max(1, perf.evaluatedMoveCount)) *
+                    12
+              )
             )
-          )
         : null;
 
     const blunderPenaltyWeighted =
@@ -191,8 +193,14 @@ export class RadarMetricsService {
         label: 'Consistency',
         score: consistencyScore,
         sampleSize: perf.evaluatedMoveCount,
-        formula: 'Game accuracy penalized by mistake/blunder density per evaluated decision.',
-        evidence: `${perf.evaluatedMoveCount} evaluated decisions (${perf.classifications.blunder} blunders, ${perf.classifications.mistake} mistakes).`,
+        formula:
+          perf.accuracyStdDev !== undefined && perf.accuracyStdDev !== null
+            ? 'Move-by-move stability score: 100 - 2.2 * stdev(move accuracy) across evaluated decisions.'
+            : 'Legacy fallback: game accuracy weighted by major error frequency.',
+        evidence:
+          perf.accuracyStdDev !== undefined && perf.accuracyStdDev !== null
+            ? `Move accuracy stdev ${perf.accuracyStdDev} across ${perf.evaluatedMoveCount} evaluated decisions.`
+            : `${perf.evaluatedMoveCount} evaluated decisions (${perf.classifications.blunder} blunders, ${perf.classifications.mistake} mistakes).`,
         scope,
         unavailableReason: perf.evaluatedMoveCount < minDecisions ? `Requires >= ${minDecisions} evaluated moves.` : undefined,
       },
@@ -201,10 +209,10 @@ export class RadarMetricsService {
         label: 'Calculation Quality',
         score: calcN >= minCalc ? round1(calcSum / calcN) : null,
         sampleSize: calcN,
-        formula: 'Mean move accuracy in sharp, non-opening positions with balanced/volatile stakes (winProb 25%–75%).',
-        evidence: `${calcN} critical balanced post-opening decision(s).`,
+        formula: 'Mean accuracy on non-book forcing sequences (checks, promotions, sharp multi-PV gaps >= 65 cp).',
+        evidence: `${calcN} concrete forcing calculation decision(s).`,
         scope,
-        unavailableReason: calcN < minCalc ? `Requires >= ${minCalc} critical post-opening moves.` : undefined,
+        unavailableReason: calcN < minCalc ? `Requires >= ${minCalc} forcing calculation moves.` : undefined,
       },
       {
         key: 'time_management',
@@ -291,11 +299,31 @@ export class RadarMetricsService {
     const minGamesForCareer = scope === 'batch_profile' ? 1 : 2;
     const minDecisions = scope === 'batch_profile' ? 8 : 15;
     const totalEval = aggregate.totalEvaluatedDecisions;
-    const blunderRate = totalEval > 0 ? (aggregate.classifications.blunder / totalEval) * 100 : 0;
-    const consistencyScore =
-      aggregate.analysedGames >= minGamesForCareer && totalEval >= minDecisions && aggregate.averageAccuracy !== null
-        ? round1(Math.max(0, aggregate.averageAccuracy - blunderRate * 1.8))
-        : null;
+    const moveStdDevs = perfs
+      .map((p) => p.accuracyStdDev)
+      .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+    const gameAccs = perfs
+      .map((p) => p.accuracy)
+      .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+    let consistencyScore: number | null = null;
+    if (aggregate.analysedGames >= minGamesForCareer && totalEval >= minDecisions && aggregate.averageAccuracy !== null) {
+      const avgMoveStd = moveStdDevs.length > 0 ? moveStdDevs.reduce((s, v) => s + v, 0) / moveStdDevs.length : null;
+      let gameStd: number | null = null;
+      if (gameAccs.length >= 2) {
+        const gMean = gameAccs.reduce((s, v) => s + v, 0) / gameAccs.length;
+        gameStd = Math.sqrt(gameAccs.reduce((s, v) => s + Math.pow(v - gMean, 2), 0) / gameAccs.length);
+      }
+      if (avgMoveStd !== null && gameStd !== null) {
+        const moveStab = Math.max(0, 100 - avgMoveStd * 2.2);
+        const gameStab = Math.max(0, 100 - gameStd * 2.5);
+        consistencyScore = round1(0.6 * moveStab + 0.4 * gameStab);
+      } else if (avgMoveStd !== null) {
+        consistencyScore = round1(Math.max(0, 100 - avgMoveStd * 2.2));
+      } else {
+        const blunderRate = totalEval > 0 ? (aggregate.classifications.blunder / totalEval) * 100 : 0;
+        consistencyScore = round1(Math.max(0, aggregate.averageAccuracy - blunderRate * 1.8));
+      }
+    }
 
     const errWeighted =
       aggregate.classifications.blunder * 3.5 +
@@ -398,7 +426,7 @@ export class RadarMetricsService {
         label: 'Consistency',
         score: consistencyScore,
         sampleSize: totalEval,
-        formula: 'Overall move accuracy weighted against blunder frequency per 100 decisions.',
+        formula: 'Stability of move accuracy and game-to-game accuracy (low stdev indicates reliable execution).',
         evidence: `${totalEval} evaluated decisions across ${aggregate.analysedGames} game(s).`,
         scope,
         unavailableReason:
@@ -409,12 +437,12 @@ export class RadarMetricsService {
       {
         key: 'calculation',
         label: 'Calculation Quality',
-        score: calcN >= 8 ? round1(calcSum / calcN) : null,
+        score: calcN >= 6 ? round1(calcSum / calcN) : null,
         sampleSize: calcN,
-        formula: 'Weighted accuracy in balanced critical post-opening positions (25%–75% win prob).',
-        evidence: `${calcN} critical post-opening decision(s).`,
+        formula: 'Weighted accuracy on non-book forcing sequences (checks, promotions, sharp multi-PV gaps >= 65 cp).',
+        evidence: `${calcN} concrete forcing calculation decision(s).`,
         scope,
-        unavailableReason: calcN < 8 ? 'Requires >= 8 balanced post-opening moves.' : undefined,
+        unavailableReason: calcN < 6 ? 'Requires >= 6 forcing calculation decisions.' : undefined,
       },
       {
         key: 'time_management',

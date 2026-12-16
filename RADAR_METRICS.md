@@ -25,7 +25,7 @@ Implemented in `src/services/radarMetricsService.ts`, `src/components/RadarChart
 | `defensive` | Defensive Ability | Mean move accuracy under pressure (`winProb <= 35%`) | 2 moves | 6 moves | 6 moves |
 | `positional` | Positional Decisions | Mean move accuracy on quiet non-capture, non-check middlegame moves | 3 moves | 10 moves | 10 moves |
 | `conversion` | Advantage Conversion | Mean move accuracy in winning positions (`winProb >= 80%`) | 2 moves | 6 moves | 6 moves |
-| `consistency` | Consistency | Mean accuracy penalized by mistake/blunder density per decision | 6 moves | 1 game & 8 moves | 2 games & 15 moves |
-| `calculation` | Calculation Quality | Mean move accuracy in sharp, balanced post-opening positions (`winProb` 25%–75%) | 2 moves | 8 moves | 8 moves |
+| `consistency` | Consistency | `100 - 2.2 * stdev(move accuracy)` across evaluated decisions (blended `60/40` with inter-game accuracy stability on career scope) | 6 moves | 1 game & 8 moves | 2 games & 15 moves |
+| `calculation` | Calculation Quality | Mean accuracy on non-book forcing sequences (`>= 65 cp` Multi-PV top-2 gap, checks, promotions, or critical tactical decisions) | 2 moves | 6 moves | 6 moves |
 | `time_management` | Time Management | `100` minus error-rate penalty in low-clock trouble (`<= 30s` remaining; requires `[%clk ...]`) | 5 clocked moves | 1 clocked game & 10 moves | 2 clocked games & 10 moves |
 | `mistake_avoidance` | Mistake Avoidance | `100` minus weighted density of blunders (`3.5`), mistakes (`1.8`), misses (`1.8`), inaccuracies (`0.6`) | 6 moves | 1 game & 8 moves | 2 games & 15 moves |

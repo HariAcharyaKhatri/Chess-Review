@@ -58,6 +58,7 @@ export const SettingsPage: React.FC = () => {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostics>(() => engineClient.getDiagnostics());
   const [maiaStatusMsg, setMaiaStatusMsg] = useState<string>(maiaHumanService.getProgress().message);
+  const [actionBanner, setActionBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     void loadSettingsAndStats();
@@ -129,15 +130,17 @@ export const SettingsPage: React.FC = () => {
 
   const handleProbeEngine = async () => {
     try {
+      setActionBanner(null);
       await engineClient.configureVariant(settings.engineVariant || 'auto', {
         targetDepth: settings.depth,
       });
       await engineClient.init();
       engineClient.applySettings(settings.threads, settings.hashMb);
       setDiagnostics(engineClient.getDiagnostics());
+      setActionBanner({ type: 'success', text: 'Stockfish engine initialized and ready.' });
     } catch (err: any) {
       setDiagnostics(engineClient.getDiagnostics());
-      alert('Engine probe warning: ' + (err?.message || err));
+      setActionBanner({ type: 'error', text: `Engine probe warning: ${err?.message || err}` });
     }
   };
 
@@ -186,13 +189,14 @@ export const SettingsPage: React.FC = () => {
           applyThemeMode(loaded.themeMode, true);
         }
         await loadSettingsAndStats();
-        alert(
-          `Backup restored (${replaceExisting ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
+        setActionBanner({
+          type: 'success',
+          text: `Backup restored (${replaceExisting ? 'Replace' : 'Merge'}): ${res.gamesImported} game(s), ${res.resultsImported} analysis result(s)${
             res.settingsRestored ? ', and settings restored' : ''
-          }.`
-        );
+          }.`,
+        });
       } catch (err: any) {
-        alert('Failed to import backup: ' + err.message);
+        setActionBanner({ type: 'error', text: `Failed to import backup: ${err.message}` });
       }
     };
     reader.readAsText(file);
@@ -230,6 +234,27 @@ export const SettingsPage: React.FC = () => {
             </span>
           )}
         </div>
+
+        {actionBanner && (
+          <div
+            role={actionBanner.type === 'error' ? 'alert' : 'status'}
+            className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 ${
+              actionBanner.type === 'error'
+                ? 'bg-danger/10 border-danger/40 text-danger'
+                : 'bg-surface-selected border-accent/40 text-accent'
+            }`}
+          >
+            <span>{actionBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setActionBanner(null)}
+              className="text-xs opacity-70 hover:opacity-100 px-1.5 cursor-pointer"
+              aria-label="Dismiss message"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {/* Category Filter Strip */}
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -797,8 +822,9 @@ export const SettingsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-surface-subtle p-4 rounded-xl border border-edge">
             <div>
-              <label className="text-ink font-semibold block mb-1.5">Default Retention Mode</label>
+              <label htmlFor="settings-retention-mode" className="text-ink font-semibold block mb-1.5">Default Retention Mode</label>
               <select
+                id="settings-retention-mode"
                 value={settings.retentionMode || 'full'}
                 onChange={(e) => {
                   const next = { ...settings, retentionMode: e.target.value as any };
@@ -813,9 +839,11 @@ export const SettingsPage: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="text-ink font-semibold block mb-1.5">Fair Play Participant Guard (Live Chess)</label>
+              <label htmlFor="settings-fair-play-user" className="text-ink font-semibold block mb-1.5">Fair Play Participant Guard (Live Chess)</label>
               <input
+                id="settings-fair-play-user"
                 type="text"
+                aria-label="Fair Play Participant Guard Username"
                 placeholder="Your Chess.com / Lichess username"
                 value={settings.fairPlayUsername || ''}
                 onChange={(e) => {

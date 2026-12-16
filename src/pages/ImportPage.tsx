@@ -397,6 +397,7 @@ export const ImportPage: React.FC = () => {
                     </div>
                     <textarea
                       rows={5}
+                      aria-label="Paste PGN text for single or multi-game import"
                       placeholder="[White &quot;Player 1&quot;]&#10;[Black &quot;Player 2&quot;]&#10;&#10;1. e4 e5 2. Nf3 Nc6..."
                       value={pgnInput}
                       onChange={(e) => setPgnInput(e.target.value)}

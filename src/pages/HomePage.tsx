@@ -14,6 +14,7 @@ import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
 import { storageService } from '../storage/indexedDb';
+import { sortGamesChronologically } from '../utils/gameSorting';
 import { GameMetadata } from '../types/chess';
 
 export const HomePage: React.FC = () => {
@@ -27,7 +28,7 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     storageService.getAllGames().then((games) => {
-      setRecentGames(games.slice(-5).reverse());
+      setRecentGames(sortGamesChronologically(games, 'newest').slice(0, 5));
     });
   }, []);
 
@@ -39,19 +40,19 @@ export const HomePage: React.FC = () => {
     try {
       if (platform === 'chesscom') {
         if (!username.trim()) throw new Error('Please enter a Chess.com username');
-        const games = await ChessComImporter.fetchGames(username, 3, 30);
+        const games = await ChessComImporter.fetchGames(username, 12, 10);
         if (games.length === 0) {
           throw new Error(`No recent games found for Chess.com user "${username}".`);
         }
-        await storageService.saveGames(games);
+        await storageService.saveGamesIdempotent(games);
         navigate(`/import`);
       } else if (platform === 'lichess') {
         if (!username.trim()) throw new Error('Please enter a Lichess username');
-        const games = await LichessImporter.fetchGames(username, 30);
+        const games = await LichessImporter.fetchGames(username, 10);
         if (games.length === 0) {
           throw new Error(`No games found for Lichess user "${username}".`);
         }
-        await storageService.saveGames(games);
+        await storageService.saveGamesIdempotent(games);
         navigate(`/import`);
       } else {
         if (!pgnInput.trim()) throw new Error('Please paste valid PGN text');
@@ -60,10 +61,11 @@ export const HomePage: React.FC = () => {
           throw new Error('Could not parse any valid chess games from the provided PGN.');
         }
         const games = parsedGames.map((p) => p.metadata);
-        await storageService.saveGames(games);
+        const saved = await storageService.saveGamesIdempotent(games);
 
         if (games.length === 1) {
-          navigate(`/review?gameId=${encodeURIComponent(games[0].id)}&autoReview=1`);
+          const targetId = saved.savedGames[0]?.id || games[0].id;
+          navigate(`/review?gameId=${encodeURIComponent(targetId)}&autoReview=1`);
         } else {
           navigate('/import');
         }
@@ -191,6 +193,7 @@ export const HomePage: React.FC = () => {
                     <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
                     <input
                       type="text"
+                      aria-label={platform === 'chesscom' ? 'Chess.com Username' : 'Lichess Username'}
                       placeholder={platform === 'chesscom' ? 'Enter Chess.com Username' : 'Enter Lichess Username'}
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}

@@ -1,20 +1,23 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react';
+import React, { Component, ErrorInfo, ReactNode, Suspense, lazy } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { HomePage } from './pages/HomePage';
-import { ImportPage } from './pages/ImportPage';
-import { AnalysisPage } from './pages/AnalysisPage';
-import { SessionAnalysisPage } from './pages/SessionAnalysisPage';
-import { ReviewPage } from './pages/ReviewPage';
-import { GameReportPage } from './pages/GameReportPage';
-import { DrillsPage } from './pages/DrillsPage';
-import { OpeningsPage } from './pages/OpeningsPage';
-import { LiveChessPage } from './pages/LiveChessPage';
-import { PlayerPage } from './pages/PlayerPage';
-import { ComparePage } from './pages/ComparePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AboutPage } from './pages/AboutPage';
+
+const ImportPage = lazy(() => import('./pages/ImportPage').then((m) => ({ default: m.ImportPage })));
+const AnalysisPage = lazy(() => import('./pages/AnalysisPage').then((m) => ({ default: m.AnalysisPage })));
+const SessionAnalysisPage = lazy(() =>
+  import('./pages/SessionAnalysisPage').then((m) => ({ default: m.SessionAnalysisPage }))
+);
+const ReviewPage = lazy(() => import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })));
+const GameReportPage = lazy(() => import('./pages/GameReportPage').then((m) => ({ default: m.GameReportPage })));
+const DrillsPage = lazy(() => import('./pages/DrillsPage').then((m) => ({ default: m.DrillsPage })));
+const OpeningsPage = lazy(() => import('./pages/OpeningsPage').then((m) => ({ default: m.OpeningsPage })));
+const LiveChessPage = lazy(() => import('./pages/LiveChessPage').then((m) => ({ default: m.LiveChessPage })));
+const PlayerPage = lazy(() => import('./pages/PlayerPage').then((m) => ({ default: m.PlayerPage })));
+const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -54,6 +57,13 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
   }
 }
 
+const RouteFallback: React.FC = () => (
+  <div className="max-w-4xl mx-auto px-4 py-16 text-center space-y-2" role="status" aria-live="polite">
+    <div className="inline-block h-6 w-6 rounded-full border-2 border-accent border-t-transparent animate-spin" />
+    <p className="text-xs text-ink-secondary">Loading Chess Review workspace…</p>
+  </div>
+);
+
 export const App: React.FC = () => {
   return (
     <HashRouter>
@@ -62,27 +72,29 @@ export const App: React.FC = () => {
         <div className="flex-1 flex flex-col min-w-0">
           <main className="flex-1 pb-20 md:pb-0">
             <AppErrorBoundary>
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/import" element={<ImportPage />} />
-                <Route path="/analysis" element={<AnalysisPage />} />
-                <Route path="/analysis/session/:sessionId" element={<SessionAnalysisPage />} />
-                <Route path="/review" element={<ReviewPage />} />
-                <Route path="/report" element={<GameReportPage />} />
-                <Route path="/report/:gameId" element={<GameReportPage />} />
-                <Route path="/drills" element={<DrillsPage />} />
-                <Route path="/openings" element={<OpeningsPage />} />
-                <Route path="/live" element={<LiveChessPage />} />
-                <Route path="/player" element={<PlayerPage />} />
-                <Route path="/players" element={<PlayerPage />} />
-                <Route path="/player/:playerId" element={<PlayerPage />} />
-                <Route path="/players/:playerId" element={<PlayerPage />} />
-                <Route path="/compare" element={<ComparePage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/about" element={<AboutPage />} />
-                <Route path="/guide" element={<AboutPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+              <Suspense fallback={<RouteFallback />}>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/import" element={<ImportPage />} />
+                  <Route path="/analysis" element={<AnalysisPage />} />
+                  <Route path="/analysis/session/:sessionId" element={<SessionAnalysisPage />} />
+                  <Route path="/review" element={<ReviewPage />} />
+                  <Route path="/report" element={<GameReportPage />} />
+                  <Route path="/report/:gameId" element={<GameReportPage />} />
+                  <Route path="/drills" element={<DrillsPage />} />
+                  <Route path="/openings" element={<OpeningsPage />} />
+                  <Route path="/live" element={<LiveChessPage />} />
+                  <Route path="/player" element={<PlayerPage />} />
+                  <Route path="/players" element={<PlayerPage />} />
+                  <Route path="/player/:playerId" element={<PlayerPage />} />
+                  <Route path="/players/:playerId" element={<PlayerPage />} />
+                  <Route path="/compare" element={<ComparePage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/about" element={<AboutPage />} />
+                  <Route path="/guide" element={<AboutPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
             </AppErrorBoundary>
           </main>
           <MobileBottomNav />

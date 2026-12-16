@@ -463,9 +463,18 @@ export class LiveProvidersService {
    * Fetches a continuous external PGN URL when allowed by the publisher's CORS headers.
    */
   static async fetchExternalPgnFeed(url: string): Promise<LiveGameSnapshot[]> {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url.trim());
+    } catch {
+      throw new Error('Invalid external PGN URL. Provide a valid https:// or http:// feed URL.');
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error(`Unsupported URL scheme "${parsedUrl.protocol}". Only https:// and http:// PGN feeds are permitted.`);
+    }
     let res: Response;
     try {
-      res = await fetch(url);
+      res = await fetch(parsedUrl.toString());
     } catch (err: any) {
       throw new Error(
         `Could not connect to external PGN feed (${err?.message || 'CORS or network restriction'}). You can paste live PGN updates manually instead.`

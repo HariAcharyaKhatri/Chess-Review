@@ -298,6 +298,8 @@ export class LiveSpectatorService {
     };
 
     const savedGame = await storageService.updateOngoingGame(gameMeta);
+    const engineSettings = await storageService.getSettings().catch(() => undefined);
+    const mode = engineSettings?.accuracyMode || 'standard';
 
     // Construct full GameAnalysisResult if sufficient evaluations exist in evalByFen
     let summary: GameAnalysisSummary | null = null;
@@ -306,6 +308,8 @@ export class LiveSpectatorService {
     const bAccs: Array<number | null> = [];
     const wCpls: Array<number | null> = [];
     const bCpls: Array<number | null> = [];
+    const wWps: Array<number | null> = [];
+    const bWps: Array<number | null> = [];
     const wClass: any = { brilliant: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, missed_win: 0, forced: 0, book: 0, unevaluated: 0 };
     const bClass: any = { brilliant: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0, missed_win: 0, forced: 0, book: 0, unevaluated: 0 };
 
@@ -343,7 +347,15 @@ export class LiveSpectatorService {
       const cpl = valid ? AccuracyService.calculateCentipawnLoss(eb.score, playedScore, turn) : 0;
       const wpB = valid ? AccuracyService.getPlayerWinProbability(eb.score, turn) : 50;
       const wpA = valid ? AccuracyService.getPlayerWinProbability(playedScore, turn) : 50;
-      const acc = valid ? (isBest || isForced ? 100 : AccuracyService.calculateMoveAccuracy(wpB, wpA, cpl)) : null;
+      const acc = valid
+        ? isBest || isForced
+          ? 100
+          : mode === 'lichess'
+          ? AccuracyService.calculateLichessMoveAccuracy(wpB, wpA)
+          : mode === 'balanced'
+          ? AccuracyService.calculateBalancedMoveAccuracy(wpB, wpA, cpl, eb.score, playedScore, turn)
+          : AccuracyService.calculateMoveAccuracy(wpB, wpA, cpl)
+        : null;
       const isBook = valid && i < 20 && isOpeningBookMove(snapshot.movesSan.slice(0, i + 1));
       const phase = PositionService.getGamePhase(fenBefore, ply);
 
@@ -400,24 +412,36 @@ export class LiveSpectatorService {
       if (turn === 'w') {
         wAccs.push(isForced ? null : acc);
         wCpls.push(isForced || acc === null ? null : cpl);
+        wWps.push(isForced || acc === null ? null : wpB);
         wClass[cls.classification]++;
       } else {
         bAccs.push(isForced ? null : acc);
         bCpls.push(isForced || acc === null ? null : cpl);
+        bWps.push(isForced || acc === null ? null : wpB);
         bClass[cls.classification]++;
       }
     }
 
     if (anyEvaluated) {
-      const wm = AccuracyService.calculateAggregateMetrics(wAccs, wCpls);
-      const bm = AccuracyService.calculateAggregateMetrics(bAccs, bCpls);
+      const wm =
+        mode === 'lichess'
+          ? AccuracyService.calculateLichessAggregateMetrics(wAccs, wCpls, wWps)
+          : mode === 'balanced'
+          ? AccuracyService.calculateBalancedAggregateMetrics(wAccs, wCpls, wWps)
+          : AccuracyService.calculateAggregateMetrics(wAccs, wCpls);
+      const bm =
+        mode === 'lichess'
+          ? AccuracyService.calculateLichessAggregateMetrics(bAccs, bCpls, bWps)
+          : mode === 'balanced'
+          ? AccuracyService.calculateBalancedAggregateMetrics(bAccs, bCpls, bWps)
+          : AccuracyService.calculateAggregateMetrics(bAccs, bCpls);
       const res: GameAnalysisResult = {
         gameId: savedGame.id,
         analyzedAt: new Date().toISOString(),
         engineVersion: engineClient.getVersion() || 'Stockfish 19 NNUE',
         engineId: engineClient.getEngineId() || 'stockfish-19-lite-single',
-        accuracyVersion: 'v3.0-live-finalized',
-        accuracyMode: 'standard',
+        accuracyVersion: AccuracyService.getAccuracyVersion(mode),
+        accuracyMode: mode,
         targetDepth: options?.depth ?? 10,
         isPartialGame: false,
         analyzedPlies: movesOut.length,
@@ -429,7 +453,7 @@ export class LiveSpectatorService {
         whiteClassifications: wClass,
         blackClassifications: bClass,
         totalPlies: movesOut.length,
-        phaseMetrics: AccuracyService.calculatePhaseMetrics(movesOut, 'standard'),
+        phaseMetrics: AccuracyService.calculatePhaseMetrics(movesOut, mode),
       };
       await storageService.saveAnalysisResult(res, { gameOverride: savedGame });
       summary = PlayerSummaryService.buildSummary(savedGame, res, 'full', true, true);

@@ -1039,7 +1039,13 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
         const profile = SkillAssessmentService.assessPlayer(
           activeScopeRawGames,
           Array.from(resultsMap.values()),
-          { playerName: resolvedIdentity.username, timeClass: scopeTimeClass }
+          {
+            playerName: resolvedIdentity.username,
+            playerNames: activeLinkedUsernames,
+            playerId: resolvedIdentity.playerId,
+            timeClass: scopeTimeClass,
+            summaries: activeScopeSummaries,
+          }
         );
         return (
           <div className="space-y-6">
@@ -1212,7 +1218,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               </p>
             </div>
             <Link
-              to="/openings"
+              to="/drills"
               className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-xs font-bold"
             >
               Practice Endgames →
@@ -1257,7 +1263,13 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
         const profile = SkillAssessmentService.assessPlayer(
           activeScopeRawGames,
           Array.from(resultsMap.values()),
-          { playerName: resolvedIdentity.username, timeClass: scopeTimeClass }
+          {
+            playerName: resolvedIdentity.username,
+            playerNames: activeLinkedUsernames,
+            playerId: resolvedIdentity.playerId,
+            timeClass: scopeTimeClass,
+            summaries: activeScopeSummaries,
+          }
         );
         const plan = SkillAssessmentService.generateTrainingPlan(profile, trainingMinutes);
         return (

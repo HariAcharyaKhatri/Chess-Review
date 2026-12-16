@@ -197,7 +197,7 @@ export class PgnParser {
    * Supports both [Event "..."] separated games and headerless games separated by result markers + blank lines.
    */
   static splitMultiPgn(pgnText: string): string[] {
-    const cleanText = pgnText.replace(/\r\n/g, '\n').trim();
+    const cleanText = pgnText.replace(/\uFEFF/g, '').replace(/\r\n/g, '\n').trim();
     if (!cleanText) return [];
 
     const games: string[] = [];
@@ -259,8 +259,11 @@ export class PgnParser {
    */
   static parseGame(pgnText: string, defaultId?: string): ParsedGame {
     const chess = new Chess();
+    // Merge adjacent brace comments (`{a} {b}`) common in FIDE/Lichess broadcast PGNs
+    // so chess.js parses both annotations and [%clk] timestamps cleanly without syntax errors.
+    const normalizedPgn = pgnText.replace(/\uFEFF/g, '').replace(/\}\s*\{/g, ' ');
     try {
-      chess.loadPgn(pgnText, { strict: false });
+      chess.loadPgn(normalizedPgn, { strict: false });
     } catch {
       throw new Error('Failed to parse PGN: syntax or move legality error');
     }
@@ -275,8 +278,10 @@ export class PgnParser {
 
     const whiteEloStr = headers['WhiteElo'];
     const blackEloStr = headers['BlackElo'];
-    const whiteElo = whiteEloStr ? parseInt(whiteEloStr, 10) : undefined;
-    const blackElo = blackEloStr ? parseInt(blackEloStr, 10) : undefined;
+    const whiteEloParsed = whiteEloStr ? parseInt(whiteEloStr, 10) : NaN;
+    const blackEloParsed = blackEloStr ? parseInt(blackEloStr, 10) : NaN;
+    const whiteElo = Number.isFinite(whiteEloParsed) && whiteEloParsed > 0 ? whiteEloParsed : undefined;
+    const blackElo = Number.isFinite(blackEloParsed) && blackEloParsed > 0 ? blackEloParsed : undefined;
     const whiteRatingDiffRaw = headers['WhiteRatingDiff'] ? parseInt(headers['WhiteRatingDiff'], 10) : undefined;
     const blackRatingDiffRaw = headers['BlackRatingDiff'] ? parseInt(headers['BlackRatingDiff'], 10) : undefined;
     const whiteRatingDiff = Number.isFinite(whiteRatingDiffRaw) ? whiteRatingDiffRaw : undefined;
