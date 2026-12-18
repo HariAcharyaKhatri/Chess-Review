@@ -670,4 +670,117 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('Phase 10 Turning Points Review Studio workflow, pre-move landing, Better Move exploration, graph sync, deep links, and viewports', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('#/');
+    await page.evaluate(async () => {
+      const req = indexedDB.open('chess_player_analytics_db', 3);
+      await new Promise<void>((resolve, reject) => {
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          for (const [name, key] of [
+            ['games', 'id'], ['analysisResults', 'gameId'], ['playerProfiles', 'username'],
+            ['settings', null], ['sessions', 'id'], ['benchmarks', 'date'],
+            ['playerIdentities', 'playerId'], ['ratingSnapshots', 'id'],
+            ['gameSummaries', 'gameId'], ['profileSnapshots', 'id'],
+            ['syncCheckpoints', 'playerId'], ['liveBroadcasts', 'id'],
+          ] as Array<[string, string | null]>) {
+            if (!db.objectStoreNames.contains(name)) {
+              db.createObjectStore(name, key ? { keyPath: key } : undefined);
+            }
+          }
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['games', 'analysisResults'], 'readwrite');
+          tx.objectStore('games').put({
+            id: 'p10_e2e_scholars',
+            platform: 'pgn_upload',
+            white: 'WhiteTest',
+            black: 'BlackTest',
+            result: '1-0',
+            date: '2026.12.18',
+            timeClass: 'rapid',
+            pgn: '1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0',
+            plyCount: 7,
+          });
+          tx.objectStore('analysisResults').put({
+            gameId: 'p10_e2e_scholars',
+            analyzedAt: '2026-12-18T12:00:00Z',
+            engineVersion: 'Stockfish 19 NNUE',
+            targetDepth: 15,
+            whiteAccuracy: 96.4,
+            blackAccuracy: 52.8,
+            whiteAcpl: 8,
+            blackAcpl: 190,
+            totalPlies: 7,
+            whiteClassifications: { brilliant: 0, great: 0, best: 3, excellent: 1, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0, missed_win: 0, forced: 0, unevaluated: 0 },
+            blackClassifications: { brilliant: 0, great: 0, best: 1, excellent: 1, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 1, missed_win: 0, forced: 0, unevaluated: 0 },
+            moves: [
+              { ply: 1, turn: 'w', san: 'e4', uci: 'e2e4', fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', evalBefore: { depth: 15, bestMove: 'e2e4', score: { type: 'cp', value: 25 }, pv: ['e2e4'] }, evalAfter: { depth: 15, bestMove: 'e7e5', score: { type: 'cp', value: 25 }, pv: ['e7e5'] }, wdlBefore: { white: 22, draw: 58, black: 20, source: 'stockfish_wdl' }, wdlAfter: { white: 22, draw: 58, black: 20, source: 'stockfish_wdl' }, bestMove: 'e2e4', bestMoveSan: 'e4', centipawnLoss: 0, winProbabilityBefore: 53, winProbabilityAfter: 53, accuracy: 100, isEvaluated: true, classification: 'best', commentary: '', phase: 'opening' },
+              { ply: 2, turn: 'b', san: 'e5', uci: 'e7e5', fenBefore: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', evalBefore: { depth: 15, bestMove: 'e7e5', score: { type: 'cp', value: 25 }, pv: ['e7e5'] }, evalAfter: { depth: 15, bestMove: 'f1c4', score: { type: 'cp', value: 28 }, pv: ['f1c4'] }, wdlBefore: { white: 22, draw: 58, black: 20, source: 'stockfish_wdl' }, wdlAfter: { white: 22, draw: 58, black: 20, source: 'stockfish_wdl' }, bestMove: 'e7e5', bestMoveSan: 'e5', centipawnLoss: 3, winProbabilityBefore: 47, winProbabilityAfter: 46.8, accuracy: 99, isEvaluated: true, classification: 'best', commentary: '', phase: 'opening' },
+              { ply: 3, turn: 'w', san: 'Bc4', uci: 'f1c4', fenBefore: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2', fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 2', evalBefore: { depth: 15, bestMove: 'f1c4', score: { type: 'cp', value: 28 }, pv: ['f1c4'] }, evalAfter: { depth: 15, bestMove: 'b8c6', score: { type: 'cp', value: 20 }, pv: ['b8c6'] }, wdlBefore: { white: 22, draw: 58, black: 20, source: 'stockfish_wdl' }, wdlAfter: { white: 21, draw: 58, black: 21, source: 'stockfish_wdl' }, bestMove: 'f1c4', bestMoveSan: 'Bc4', centipawnLoss: 8, winProbabilityBefore: 53, winProbabilityAfter: 52, accuracy: 98, isEvaluated: true, classification: 'excellent', commentary: '', phase: 'opening' },
+              { ply: 4, turn: 'b', san: 'Nc6', uci: 'b8c6', fenBefore: 'rnbqkbnr/pppp1ppp/8/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 2', fenAfter: 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR w KQkq - 2 3', evalBefore: { depth: 15, bestMove: 'b8c6', score: { type: 'cp', value: 20 }, pv: ['b8c6'] }, evalAfter: { depth: 15, bestMove: 'd1h5', score: { type: 'cp', value: 22 }, pv: ['d1h5'] }, wdlBefore: { white: 21, draw: 58, black: 21, source: 'stockfish_wdl' }, wdlAfter: { white: 22, draw: 57, black: 21, source: 'stockfish_wdl' }, bestMove: 'b8c6', bestMoveSan: 'Nc6', centipawnLoss: 2, winProbabilityBefore: 48, winProbabilityAfter: 47.8, accuracy: 99, isEvaluated: true, classification: 'best', commentary: '', phase: 'opening' },
+              { ply: 5, turn: 'w', san: 'Qh5', uci: 'd1h5', fenBefore: 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR w KQkq - 2 3', fenAfter: 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3', evalBefore: { depth: 15, bestMove: 'g1f3', score: { type: 'cp', value: 22 }, pv: ['g1f3', 'g8f6'] }, evalAfter: { depth: 15, bestMove: 'g7g6', score: { type: 'cp', value: -35 }, pv: ['g7g6', 'h5f3'] }, wdlBefore: { white: 22, draw: 57, black: 21, source: 'stockfish_wdl' }, wdlAfter: { white: 14, draw: 54, black: 32, source: 'stockfish_wdl' }, bestMove: 'g1f3', bestMoveSan: 'Nf3', centipawnLoss: 57, winProbabilityBefore: 52.2, winProbabilityAfter: 46, accuracy: 86, isEvaluated: true, classification: 'inaccuracy', commentary: '', phase: 'opening' },
+              { ply: 6, turn: 'b', san: 'Nf6', uci: 'g8f6', fenBefore: 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3', fenAfter: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', evalBefore: { depth: 15, bestMove: 'g7g6', score: { type: 'cp', value: -35 }, pv: ['g7g6', 'h5f3', 'g8f6'] }, evalAfter: { depth: 15, bestMove: 'h5f7', score: { type: 'mate', value: 1 }, pv: ['h5f7'] }, playedMoveScore: { type: 'mate', value: 1 }, wdlBefore: { white: 14, draw: 54, black: 32, source: 'stockfish_wdl' }, wdlAfter: { white: 100, draw: 0, black: 0, source: 'stockfish_wdl' }, bestMove: 'g7g6', bestMoveSan: 'g6', centipawnLoss: 960, winProbabilityBefore: 54, winProbabilityAfter: 0, accuracy: 0, isEvaluated: true, classification: 'blunder', commentary: '', phase: 'opening' },
+              { ply: 7, turn: 'w', san: 'Qxf7#', uci: 'h5f7', fenBefore: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', fenAfter: 'r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4', evalBefore: { depth: 15, bestMove: 'h5f7', score: { type: 'mate', value: 1 }, pv: ['h5f7'] }, evalAfter: { depth: 0, bestMove: '', score: { type: 'mate', value: 1 }, pv: [] }, wdlBefore: { white: 100, draw: 0, black: 0, source: 'stockfish_wdl' }, wdlAfter: { white: 100, draw: 0, black: 0, source: 'terminal' }, bestMove: 'h5f7', bestMoveSan: 'Qxf7#', centipawnLoss: 0, winProbabilityBefore: 100, winProbabilityAfter: 100, accuracy: 100, isEvaluated: true, classification: 'best', commentary: '', phase: 'opening' },
+            ],
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    });
+
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('#/review?gameId=p10_e2e_scholars');
+    await expect(page.getByTestId('turning-points-panel')).toBeVisible();
+    await expect(page.getByTestId('comparison-mode-label')).toContainText('Before 3... Nf6??');
+    await expect(page.getByTestId('turning-point-card-1')).toContainText('Biggest Turning Point');
+
+    // Verify Played Move -> Better Move -> Reset Position round-trip without mutating saved PGN
+    await page.getByTestId('btn-compare-played').click();
+    await expect(page.getByTestId('comparison-mode-label')).toContainText('Played 3... Nf6??');
+
+    await page.getByTestId('btn-compare-better').click();
+    await expect(page.getByTestId('comparison-mode-label')).toContainText('3... g6');
+
+    await page.getByRole('button', { name: 'Reset Position' }).click();
+    await expect(page.getByTestId('comparison-mode-label')).toContainText('Before 3... Nf6??');
+
+    // Verify timeline marker click jumps cleanly and Next Mistake stops at Review Complete
+    await page.getByTestId('timeline-tp-marker-2').first().click();
+    await expect(page.getByTestId('mistake-counter')).toContainText('Mistake 1 of 2');
+    await page.getByTestId('btn-next-mistake').click();
+    await expect(page.getByTestId('review-complete-badge')).toBeVisible();
+
+    // Verify mobile viewport has zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(mobileOverflow).toBe(false);
+
+    // Verify original PGN untouched in IndexedDB
+    const storedPgn = await page.evaluate(async () => {
+      const req = indexedDB.open('chess_player_analytics_db', 3);
+      return await new Promise<string>((resolve) => {
+        req.onsuccess = () => {
+          const tx = req.result.transaction('games', 'readonly');
+          const g = tx.objectStore('games').get('p10_e2e_scholars');
+          g.onsuccess = () => { req.result.close(); resolve(g.result?.pgn || ''); };
+        };
+      });
+    });
+    expect(storedPgn).toBe('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0');
+
+    // Verify explicit ?ply=2 deep link is preserved rather than overridden
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('#/review?gameId=p10_e2e_scholars&ply=2');
+    await expect(page.getByTestId('comparison-mode-label')).toContainText('Game continuation (ply 2)');
+
+    expect(errors).toEqual([]);
+  });
 });

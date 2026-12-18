@@ -30,15 +30,15 @@ import { HumanPredictionPanel } from '../components/HumanPrediction/HumanPredict
 import { MoveList } from '../components/MoveList/MoveList';
 import { AnalysisGraph } from '../components/AnalysisGraph/AnalysisGraph';
 import { AccuracyCard } from '../components/AccuracyCard/AccuracyCard';
-import { ReviewSummary } from '../components/ReviewSummary/ReviewSummary';
 import { AnalysisControls } from '../components/AnalysisControls/AnalysisControls';
+import { TurningPointsPanel } from '../components/Review/TurningPointsPanel';
+import { ComparisonViewMode } from '../components/Review/MoveComparison';
+import { analyzeTurningPoints, TurningPointItem } from '../chess/turningPointSelector';
 import { MistakeTrainerModal } from '../components/MistakeTrainer/MistakeTrainerModal';
 import { ImprovementPlanModal } from '../components/ImprovementPlan/ImprovementPlanModal';
 import { analyzeOpening, getOpeningGuidance, OpeningAnalysisResult } from '../chess/openings';
 import { ImprovementService, PersonalizedImprovementPlan } from '../services/improvementService';
-import { CoachService, CoachLevel, CoachPromptType } from '../services/coachService';
-import { CriticalMomentsService } from '../services/criticalMomentsService';
-import { ThreatAnalysisService } from '../services/threatAnalysisService';
+import { CoachLevel } from '../services/coachService';
 import { PlayerSummaryService } from '../services/playerSummaryService';
 import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
@@ -61,7 +61,6 @@ import {
   ListFilter,
   BarChart2,
   Lightbulb,
-  ExternalLink,
   ChevronRight,
   RotateCcw,
   Eye,
@@ -194,10 +193,12 @@ export const ReviewPage: React.FC = () => {
   const [liveTelemetry, setLiveTelemetry] = useState<EngineTelemetry | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
 
-  // Phase 6: Intelligent Coach & Threat Visualization
+  // Phase 6 & Phase 10: Intelligent Coach & Turning Points Comparison
   const [coachLevel, setCoachLevel] = useState<CoachLevel>('intermediate');
-  const [coachPromptReply, setCoachPromptReply] = useState<string | null>(null);
-  const [showPositionThreats, setShowPositionThreats] = useState<boolean>(false);
+  const [selectedTurningPointPly, setSelectedTurningPointPly] = useState<number | null>(null);
+  const [comparisonMode, setComparisonMode] = useState<ComparisonViewMode>('before');
+  const [isTurningPointBranch, setIsTurningPointBranch] = useState<boolean>(false);
+  const explicitNavRef = useRef<boolean>(false);
 
   const liveEvalCacheRef = useRef<Map<string, PositionEvaluation>>(new Map());
   const liveAbortRef = useRef<AbortController | null>(null);
@@ -300,19 +301,48 @@ export const ReviewPage: React.FC = () => {
       seedCacheFromResult(res);
 
       let resolvedPly = 0;
+      let resolvedTpPly: number | null = null;
+      const paramPlyRaw = searchParams.get('ply');
+      const sourceParam = searchParams.get('source');
+      const tabParam = searchParams.get('tab');
+      const hasExplicitTarget =
+        paramPlyRaw !== null ||
+        sourceParam === 'drill' ||
+        sourceParam === 'skill' ||
+        sourceParam === 'theory' ||
+        tabParam === 'opening';
+
       try {
         const parsed = PgnParser.parseGame(targetGame.pgn);
         const sanList = parsed.moves.map((m) => m.san);
         setOpeningAnalysis(analyzeOpening(sanList));
 
-        const paramPlyRaw = searchParams.get('ply');
         if (paramPlyRaw !== null) {
           const parsedPly = parseInt(paramPlyRaw, 10);
           if (Number.isFinite(parsedPly)) {
             resolvedPly = Math.max(0, Math.min(parsed.moves.length, parsedPly));
           }
         }
-        if (searchParams.get('source') === 'drill' && parsed.moves[resolvedPly]) {
+        if (hasExplicitTarget) {
+          explicitNavRef.current = true;
+          if (res && res.moves.length > 0) {
+            const tpData = analyzeTurningPoints(targetGame, res, coachLevel);
+            const matchedTp =
+              tpData.allMistakes.find((m) => m.preMovePly === resolvedPly || m.ply === resolvedPly) ||
+              tpData.featured[0] ||
+              null;
+            resolvedTpPly = matchedTp ? matchedTp.ply : null;
+          }
+        } else if (res && res.moves.length > 0) {
+          const tpData = analyzeTurningPoints(targetGame, res, coachLevel);
+          if (tpData.featured.length > 0) {
+            resolvedTpPly = tpData.featured[0].ply;
+            resolvedPly = tpData.featured[0].preMovePly;
+          }
+          explicitNavRef.current = false;
+        }
+
+        if (sourceParam === 'drill' && parsed.moves[resolvedPly]) {
           setOrientation(parsed.moves[resolvedPly].turn === 'b' ? 'black' : 'white');
         } else if (targetGame.black.toLowerCase().includes('hero')) {
           setOrientation('black');
@@ -321,6 +351,9 @@ export const ReviewPage: React.FC = () => {
         setOpeningAnalysis(undefined);
       }
 
+      setSelectedTurningPointPly(resolvedTpPly);
+      setComparisonMode('before');
+      setIsTurningPointBranch(false);
       setCurrentPly(resolvedPly);
 
       if (res) {
@@ -359,11 +392,25 @@ export const ReviewPage: React.FC = () => {
       setSearchParams({ gameId });
       const res = await storageService.getAnalysisResult(target.id);
       setAnalysisResult(res || null);
-      setCurrentPly(0);
       clearVariation();
+      setIsTurningPointBranch(false);
+      setComparisonMode('before');
+      explicitNavRef.current = false;
       setFullReviewError(null);
       setLiveEngineEnabled(!res);
       seedCacheFromResult(res);
+
+      let nextPly = 0;
+      let nextTpPly: number | null = null;
+      if (res && res.moves.length > 0) {
+        const tpData = analyzeTurningPoints(target, res, coachLevel);
+        if (tpData.featured.length > 0) {
+          nextTpPly = tpData.featured[0].ply;
+          nextPly = tpData.featured[0].preMovePly;
+        }
+      }
+      setSelectedTurningPointPly(nextTpPly);
+      setCurrentPly(nextPly);
 
       try {
         const parsed = PgnParser.parseGame(target.pgn);
@@ -448,6 +495,39 @@ export const ReviewPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [isTheoryAutoPlaying, isTheoryMode, theoryMovesList.length]);
 
+  // Phase 10: Deterministic Turning Points & Selected Mistake Memo (before board overlays)
+  const turningPointsAnalysis = useMemo(() => {
+    if (!activeGame) {
+      return analyzeTurningPoints(
+        {
+          id: '',
+          platform: 'manual',
+          white: 'White',
+          black: 'Black',
+          result: '*',
+          date: '',
+          timeClass: 'unknown',
+          pgn: '',
+          plyCount: 0,
+        },
+        null,
+        coachLevel
+      );
+    }
+    return analyzeTurningPoints(activeGame, activeAnalysisResult, coachLevel);
+  }, [activeGame, activeAnalysisResult, coachLevel]);
+
+  const selectedTurningPoint = useMemo(() => {
+    if (!turningPointsAnalysis.summary.hasMajorTurningPoints) return null;
+    if (selectedTurningPointPly !== null) {
+      const match = turningPointsAnalysis.allMistakes.find(
+        (m) => m.ply === selectedTurningPointPly
+      );
+      if (match) return match;
+    }
+    return turningPointsAnalysis.featured[0] || null;
+  }, [turningPointsAnalysis, selectedTurningPointPly]);
+
   // Reconstruct current FEN, activeMove, lastMove, bestMove, theoryMove, and badge
   let currentFen = gameInitialFen;
   let activeMove: MoveAnalysis | undefined;
@@ -487,8 +567,16 @@ export const ReviewPage: React.FC = () => {
       to: activeVarMove.uci.substring(2, 4),
     };
     bestMove = liveTelemetry?.bestMove || activeVarMove.evalAfter?.bestMove;
-    currentScoreForBar = liveTelemetry?.score || activeVarMove.evalAfter?.score;
-    currentWdlForBar = liveTelemetry?.wdl || activeVarMove.evalAfter?.wdl;
+    currentScoreForBar =
+      liveTelemetry?.score ||
+      activeVarMove.evalAfter?.score ||
+      (isTurningPointBranch ? selectedTurningPoint?.evalBefore : undefined);
+    currentWdlForBar =
+      liveTelemetry?.wdl ||
+      activeVarMove.evalAfter?.wdl ||
+      (isTurningPointBranch && selectedTurningPoint?.wdlBefore?.source !== 'unavailable'
+        ? selectedTurningPoint?.wdlBefore || undefined
+        : undefined);
     currentEngineEvalForHuman = activeVarMove.evalAfter;
 
     if (activeVarMove.classification) {
@@ -557,6 +645,53 @@ export const ReviewPage: React.FC = () => {
     currentScoreForBar = liveTelemetry?.score || cachedEval?.score;
     currentWdlForBar = liveTelemetry?.wdl || cachedEval?.wdl;
     currentEngineEvalForHuman = cachedEval;
+  }
+
+  // Phase 10: Derived Comparison Mode & Pre-Move / Better-Move Overlays
+  const derivedComparisonMode: ComparisonViewMode =
+    isExploring && isTurningPointBranch
+      ? 'better'
+      : selectedTurningPoint && currentPly === selectedTurningPoint.preMovePly
+      ? 'before'
+      : 'played';
+
+  const isViewingTpPreMove =
+    activeTab === 'insight' &&
+    !isExploring &&
+    !isTheoryMode &&
+    !activeDrill &&
+    selectedTurningPoint !== null &&
+    currentPly === selectedTurningPoint.preMovePly;
+
+  let comparisonPlayedErrorUci: string | undefined;
+  let comparisonCorrectMoveSquares: { from: string; to: string } | undefined;
+
+  if (isViewingTpPreMove && selectedTurningPoint) {
+    bestMove = liveTelemetry?.bestMove || selectedTurningPoint.bestUci;
+    comparisonPlayedErrorUci = selectedTurningPoint.playedUci;
+    currentScoreForBar = liveTelemetry?.score || selectedTurningPoint.evalBefore;
+    if (selectedTurningPoint.wdlBefore && selectedTurningPoint.wdlBefore.source !== 'unavailable') {
+      currentWdlForBar = selectedTurningPoint.wdlBefore;
+    }
+    if (activeAnalysisResult && selectedTurningPoint.ply > 0) {
+      const upcomingMoveObj = activeAnalysisResult.moves[selectedTurningPoint.ply - 1];
+      if (upcomingMoveObj) {
+        currentEngineEvalForHuman = upcomingMoveObj.evalBefore;
+      }
+    }
+  } else if (
+    activeTab === 'insight' &&
+    isExploring &&
+    isTurningPointBranch &&
+    activeVarMove &&
+    activeVarMove.uci.length >= 4
+  ) {
+    comparisonCorrectMoveSquares = {
+      from: activeVarMove.uci.slice(0, 2),
+      to: activeVarMove.uci.slice(2, 4),
+    };
+    const nextBetterStep = variationMoves[variationIndex + 1];
+    bestMove = liveTelemetry?.bestMove || nextBetterStep?.uci;
   }
 
   const materialBalance = useMemo(() => PositionService.getMaterialBalance(currentFen), [currentFen]);
@@ -679,7 +814,7 @@ export const ReviewPage: React.FC = () => {
 
   // Live Multi-PV Stockfish Engine evaluation effect
   useEffect(() => {
-    const shouldRunLive = (isExploring || liveEngineEnabled) && !isRunningFullReview && !gameFenError;
+    const shouldRunLive = ((isExploring && !isTurningPointBranch) || liveEngineEnabled) && !isRunningFullReview && !gameFenError;
     if (!shouldRunLive || !activeGame) {
       if (liveAbortRef.current) {
         liveAbortRef.current.abort();
@@ -943,7 +1078,8 @@ export const ReviewPage: React.FC = () => {
         soundService.playMove();
       }
 
-      // If user moves while previewing theory, exit theory preview cleanly into variation mode
+      // If user moves while previewing theory or Better Move branch, enter manual variation mode
+      setIsTurningPointBranch(false);
       if (isTheoryMode) {
         setTheoryReplayPly(null);
         setIsTheoryAutoPlaying(false);
@@ -1062,6 +1198,174 @@ export const ReviewPage: React.FC = () => {
     handleUserMove(from, to, promo);
   };
 
+  // Phase 10: Turning Points Navigation & Comparison Handlers
+  const handleSelectTurningPoint = useCallback(
+    (tp: TurningPointItem) => {
+      clearVariation();
+      setIsTurningPointBranch(false);
+      setSelectedTurningPointPly(tp.ply);
+      setComparisonMode('before');
+      setCurrentPly(tp.preMovePly);
+      explicitNavRef.current = true;
+    },
+    [clearVariation]
+  );
+
+  const handleCompareBeforeMove = useCallback(
+    (tp: TurningPointItem) => {
+      clearVariation();
+      setIsTurningPointBranch(false);
+      setSelectedTurningPointPly(tp.ply);
+      setComparisonMode('before');
+      setCurrentPly(tp.preMovePly);
+      explicitNavRef.current = true;
+    },
+    [clearVariation]
+  );
+
+  const handleComparePlayedMove = useCallback(
+    (tp: TurningPointItem) => {
+      clearVariation();
+      setIsTurningPointBranch(false);
+      setSelectedTurningPointPly(tp.ply);
+      setComparisonMode('played');
+      setCurrentPly(tp.ply);
+      explicitNavRef.current = true;
+    },
+    [clearVariation]
+  );
+
+  const handleStepPlayedMove = useCallback(
+    (delta: -1 | 1) => {
+      clearVariation();
+      setIsTurningPointBranch(false);
+      const nextPly = Math.max(0, Math.min(totalMainlinePlies, currentPly + delta));
+      setCurrentPly(nextPly);
+      if (selectedTurningPoint && nextPly === selectedTurningPoint.preMovePly) {
+        setComparisonMode('before');
+      } else {
+        setComparisonMode('played');
+      }
+      explicitNavRef.current = true;
+    },
+    [clearVariation, totalMainlinePlies, currentPly, selectedTurningPoint]
+  );
+
+  const handleCompareBetterMove = useCallback(
+    (tp: TurningPointItem) => {
+      if (tp.betterContinuation.length === 0) return;
+      const vars: VariationMove[] = tp.betterContinuation.map((step, idx) => ({
+        ply: tp.preMovePly + idx + 1,
+        turn: step.turn,
+        san: step.san,
+        uci: step.uci,
+        fenBefore: step.fenBefore,
+        fenAfter: step.fenAfter,
+        evalBefore: idx === 0 ? activeAnalysisResult?.moves[tp.ply - 1]?.evalBefore : undefined,
+        bestMove: idx === 0 ? tp.bestUci : undefined,
+        bestMoveSan: idx === 0 ? tp.bestSan : undefined,
+        isAnalyzing: false,
+      }));
+      setIsTurningPointBranch(true);
+      setSelectedTurningPointPly(tp.ply);
+      setComparisonMode('better');
+      setCurrentPly(tp.preMovePly);
+      setBranchBasePly(tp.preMovePly);
+      setVariationMoves(vars);
+      setVariationIndex(0);
+      explicitNavRef.current = true;
+    },
+    [activeAnalysisResult]
+  );
+
+  const handleStepBetterMove = useCallback(
+    (index: number) => {
+      if (index < 0 || index >= variationMoves.length) return;
+      setVariationIndex(index);
+      const step = variationMoves[index];
+      if (step && soundEnabled) {
+        soundService.playMove();
+      }
+    },
+    [variationMoves, soundEnabled]
+  );
+
+  const handleResetTurningPoint = useCallback(
+    (tp: TurningPointItem) => {
+      clearVariation();
+      setIsTurningPointBranch(false);
+      setSelectedTurningPointPly(tp.ply);
+      setComparisonMode('before');
+      setCurrentPly(tp.preMovePly);
+    },
+    [clearVariation]
+  );
+
+  const handleAnalyseDeeperForTp = useCallback(() => {
+    setIsTurningPointBranch(false);
+    setLiveEngineEnabled(true);
+  }, []);
+
+  // Phase 10 keyboard shortcuts: N = Next Mistake, P = Previous Mistake, Escape = Reset Comparison
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        !target ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+        target.isContentEditable
+      ) {
+        return;
+      }
+
+      const mistakes = turningPointsAnalysis.allMistakes;
+      if (e.key === 'n' || e.key === 'N') {
+        if (mistakes.length === 0 || isRunningFullReview) return;
+        e.preventDefault();
+        const curIdx = selectedTurningPoint
+          ? mistakes.findIndex((m) => m.ply === selectedTurningPoint.ply)
+          : -1;
+        if (curIdx === -1) {
+          handleSelectTurningPoint(mistakes[0]);
+        } else if (curIdx < mistakes.length - 1) {
+          handleSelectTurningPoint(mistakes[curIdx + 1]);
+        }
+      } else if (e.key === 'p' || e.key === 'P') {
+        if (mistakes.length === 0 || isRunningFullReview) return;
+        e.preventDefault();
+        const curIdx = selectedTurningPoint
+          ? mistakes.findIndex((m) => m.ply === selectedTurningPoint.ply)
+          : -1;
+        if (curIdx > 0) {
+          handleSelectTurningPoint(mistakes[curIdx - 1]);
+        } else if (curIdx === -1) {
+          handleSelectTurningPoint(mistakes[0]);
+        }
+      } else if (e.key === 'Escape') {
+        if (selectedTurningPoint && (comparisonMode !== 'before' || isExploring)) {
+          e.preventDefault();
+          handleResetTurningPoint(selectedTurningPoint);
+        } else if (isExploring) {
+          e.preventDefault();
+          clearVariation();
+          setIsTurningPointBranch(false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    turningPointsAnalysis.allMistakes,
+    selectedTurningPoint,
+    comparisonMode,
+    isExploring,
+    isRunningFullReview,
+    handleSelectTurningPoint,
+    handleResetTurningPoint,
+    clearVariation,
+  ]);
+
   // Run full Stockfish 19 Game Review directly inside ReviewPage (preserving prior results)
   const handleRunInPageReview = async (
     forceReanalyze: boolean = false,
@@ -1158,7 +1462,17 @@ export const ReviewPage: React.FC = () => {
       setAnalysisResult(saved);
       seedCacheFromResult(saved);
       setImprovementPlan(ImprovementService.generatePlan(targetGame, saved));
-      setCurrentPly(saved.moves.length > 0 ? 1 : 0);
+      const tpData = analyzeTurningPoints(targetGame, saved, coachLevel);
+      if (tpData.featured.length > 0 && searchParams.get('ply') === null) {
+        setSelectedTurningPointPly(tpData.featured[0].ply);
+        setComparisonMode('before');
+        setIsTurningPointBranch(false);
+        setCurrentPly(tpData.featured[0].preMovePly);
+      } else {
+        setSelectedTurningPointPly(null);
+        setComparisonMode('before');
+        setCurrentPly(0);
+      }
       setActiveTab('insight');
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
@@ -1592,11 +1906,11 @@ export const ReviewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main 12-Column Responsive Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch flex-1 min-h-0">
-        {/* LEFT COLUMN: Dominant Chessboard Studio */}
-        <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center justify-start min-h-0 min-w-0">
-          <div className="flex flex-col items-center gap-1.5 w-full max-w-[580px]">
+      {/* Main 12-Column Responsive Workspace (~60/40 Desktop Proportions) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start flex-1 min-h-0">
+        {/* LEFT COLUMN: Dominant Chessboard Studio + Desktop Timeline */}
+        <div className="lg:col-span-7 flex flex-col items-center justify-start min-h-0 min-w-0">
+          <div className="flex flex-col items-center gap-1.5 w-full max-w-[465px] 2xl:max-w-[550px]">
             {/* Mobile Horizontal Eval Bar */}
             <div className="w-full sm:hidden">
               <EvaluationBar score={currentScoreForBar} orientation={orientation} horizontal={true} />
@@ -1633,13 +1947,17 @@ export const ReviewPage: React.FC = () => {
                     lastMove={lastMove}
                     bestMove={showArrows ? bestMove : undefined}
                     playedErrorMove={
-                      showArrows &&
-                      showErrorArrow &&
-                      activeMove &&
-                      ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
-                        ? activeMove.uci
+                      showArrows && showErrorArrow
+                        ? isViewingTpPreMove && comparisonPlayedErrorUci
+                          ? comparisonPlayedErrorUci
+                          : !isExploring &&
+                            activeMove &&
+                            ['inaccuracy', 'mistake', 'blunder', 'missed_win'].includes(activeMove.classification)
+                          ? activeMove.uci
+                          : undefined
                         : undefined
                     }
+                    correctMove={comparisonCorrectMoveSquares || null}
                     theoryMove={showTheoryArrow && isTheoryMode ? theoryArrowUci : undefined}
                     humanMove={
                       showArrows && humanEnabled && showHumanArrow
@@ -1687,7 +2005,7 @@ export const ReviewPage: React.FC = () => {
                     onClick={() => setLiveEngineEnabled((v) => !v)}
                     disabled={isRunningFullReview}
                     className={`px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                      liveEngineEnabled || isExploring
+                      liveEngineEnabled || (isExploring && !isTurningPointBranch)
                         ? 'bg-surface-selected text-accent border border-accent/40 font-semibold'
                         : 'bg-surface-subtle text-ink-secondary hover:text-ink'
                     }`}
@@ -1899,12 +2217,38 @@ export const ReviewPage: React.FC = () => {
                   compact={true}
                 />
               )}
+
+              {activeAnalysisResult && (
+                <div className="hidden lg:block w-full pt-0.5">
+                  <AnalysisGraph
+                    moves={activeAnalysisResult.moves}
+                    currentPly={currentPly}
+                    onSelectPly={(ply) => {
+                      clearVariation();
+                      setIsTurningPointBranch(false);
+                      setCurrentPly(ply);
+                      const matchTp = turningPointsAnalysis.allMistakes.find(
+                        (m) => m.preMovePly === ply || m.ply === ply
+                      );
+                      if (matchTp) {
+                        setSelectedTurningPointPly(matchTp.ply);
+                        setComparisonMode(ply === matchTp.preMovePly ? 'before' : 'played');
+                      }
+                    }}
+                    turningPoints={turningPointsAnalysis.featured}
+                    activeTurningPointPly={selectedTurningPoint?.ply ?? null}
+                    onSelectTurningPoint={handleSelectTurningPoint}
+                    startingFen={gameInitialFen}
+                    compact={true}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* RIGHT COLUMN: Analysis Inspector */}
-        <div className="lg:col-span-6 xl:col-span-5 flex flex-col bg-surface border border-edge rounded-2xl overflow-hidden shadow-md min-h-[420px] min-w-0 lg:h-[calc(100vh-8.5rem)]">
+        <div className="lg:col-span-5 flex flex-col bg-surface border border-edge rounded-2xl overflow-hidden shadow-md min-h-[420px] min-w-0 lg:h-[calc(100vh-8.5rem)]">
           {/* Stockfish 19 WASM Download / Initialization Banner */}
           {(engineProgress.stage === 'checking_cache' ||
             engineProgress.stage === 'downloading_wasm' ||
@@ -2092,8 +2436,8 @@ export const ReviewPage: React.FC = () => {
             </div>
           )}
 
-          {/* Live Stockfish Multi-PV Engine Strip (Lichess / Chessis style!) */}
-          {(liveEngineEnabled || isExploring || variationMoves.length > 0) && !isRunningFullReview && (
+          {/* Live Stockfish Multi-PV Engine Strip (shown when user enables Live Engine or custom manual variation) */}
+          {(liveEngineEnabled || (isExploring && !isTurningPointBranch)) && !isRunningFullReview && (
             <div className="bg-slate-950/85 border-b border-indigo-500/30 px-3.5 py-2 space-y-1.5 shrink-0">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
@@ -2247,312 +2591,176 @@ export const ReviewPage: React.FC = () => {
             </div>
           )}
 
-          {/* Tab Bar */}
-          <div className="flex items-center border-b border-slate-800 bg-slate-950/70 p-1 gap-1 text-xs font-semibold shrink-0 overflow-x-auto scrollbar-none">
+          {/* Tab Bar: Review, Moves, Report, Human, Openings, Drills */}
+          <div className="flex items-center border-b border-edge bg-surface-subtle p-1 gap-1 text-xs font-semibold shrink-0 overflow-x-auto scrollbar-none">
             <button
+              type="button"
               onClick={() => setActiveTab('insight')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+              className={`flex-1 min-w-[66px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'insight'
-                  ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-surface text-success font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              <Lightbulb className="h-3.5 w-3.5" />
+              <Lightbulb className="h-3.5 w-3.5 shrink-0" />
               <span>Review</span>
             </button>
 
             <button
+              type="button"
+              onClick={() => setActiveTab('moves')}
+              className={`flex-1 min-w-[64px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                activeTab === 'moves'
+                  ? 'bg-surface text-success font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <ListFilter className="h-3.5 w-3.5 shrink-0" />
+              <span>Moves</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('report')}
+              className={`flex-1 min-w-[64px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+                activeTab === 'report'
+                  ? 'bg-surface text-success font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <BarChart2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Report</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setActiveTab('human');
                 if (!humanEnabled && !humanOptedOutRef.current) {
                   setHumanEnabled(true);
                 }
               }}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+              className={`flex-1 min-w-[64px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'human'
-                  ? 'bg-slate-800 text-purple-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-surface text-purple-500 dark:text-purple-400 font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              <Brain className="h-3.5 w-3.5" />
+              <Brain className="h-3.5 w-3.5 shrink-0" />
               <span>Human</span>
             </button>
 
             <button
-              onClick={() => setActiveTab('moves')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
-                activeTab === 'moves'
-                  ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <ListFilter className="h-3.5 w-3.5" />
-              <span>Moves</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('report')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
-                activeTab === 'report'
-                  ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <BarChart2 className="h-3.5 w-3.5" />
-              <span>Report</span>
-            </button>
-
-            <button
+              type="button"
               onClick={() => setActiveTab('opening')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`flex-1 min-w-[74px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'opening'
-                  ? 'bg-slate-800 text-emerald-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-surface text-success font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Theory</span>
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span>Openings</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('drills')}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`flex-1 min-w-[60px] min-h-[38px] py-1.5 px-2 text-center rounded-lg transition-colors flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
                 activeTab === 'drills'
-                  ? 'bg-slate-800 text-rose-400 font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-surface text-rose-500 dark:text-rose-400 font-bold shadow-sm border border-edge'
+                  : 'text-ink-muted hover:text-ink'
               }`}
             >
-              <Target className="h-3.5 w-3.5" />
+              <Target className="h-3.5 w-3.5 shrink-0" />
               <span>Drills</span>
             </button>
           </div>
 
           {/* Tab Content Panes */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
-            {/* TAB 1: REVIEW / INSIGHT */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+            {/* TAB 1: REVIEW — TURNING POINTS WORKSPACE */}
             {activeTab === 'insight' && (
               <div className="space-y-3">
-                {/* Quick Chess.com-style Accuracy Banner when analyzed */}
-                {activeAnalysisResult && !isExploring && (
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
-                      <div className="min-w-0">
-                        <span className="text-[10px] uppercase font-bold text-slate-500 block">White Accuracy</span>
-                        <span className="text-xs font-semibold text-slate-200 truncate block">
-                          {activeGame.white}
-                        </span>
-                      </div>
-                      <span className="text-lg font-extrabold font-mono text-emerald-400">
-                        {AccuracyService.formatAccuracy(activeAnalysisResult.whiteAccuracy)}
+                {isExploring && !isTurningPointBranch && activeVarMove && (
+                  <div className="rounded-xl bg-surface-subtle border border-edge p-3 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-ink">
+                        Exploring{' '}
+                        {getMoveDisplayMeta(activeVarMove.ply, gameInitialFen).prefix}{' '}
+                        {activeVarMove.san}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearVariation();
+                          setIsTurningPointBranch(false);
+                        }}
+                        className="text-[11px] font-semibold text-success hover:underline cursor-pointer"
+                      >
+                        Back to game
+                      </button>
                     </div>
-                    <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between">
-                      <div className="min-w-0">
-                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Black Accuracy</span>
-                        <span className="text-xs font-semibold text-slate-200 truncate block">
-                          {activeGame.black}
-                        </span>
-                      </div>
-                      <span className="text-lg font-extrabold font-mono text-teal-400">
-                        {AccuracyService.formatAccuracy(activeAnalysisResult.blackAccuracy)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {isExploring && activeVarMove?.isAnalyzing ? (
-                  <div className="bg-slate-950 border border-indigo-500/30 rounded-xl p-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
-                        <span className="font-mono font-bold text-white text-sm">
-                          Evaluating {getMoveDisplayMeta(activeVarMove.ply, gameInitialFen).moveNumber}
-                          {activeVarMove.turn === 'w' ? '.' : '...'}
-                          {activeVarMove.san}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-mono text-indigo-300">
-                        {liveTelemetry ? `Depth ${liveTelemetry.depth} • ${liveTelemetry.rawScoreString}` : 'Starting Stockfish...'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-400">
-                      Computing move classification, accuracy, and top engine responses...
+                    <p className="text-ink-secondary">
+                      {activeVarMove.isAnalyzing
+                        ? liveTelemetry
+                          ? `Evaluating at depth ${liveTelemetry.depth} (${liveTelemetry.rawScoreString})...`
+                          : 'Evaluating your variation with Stockfish...'
+                        : activeVarMove.commentary || 'Variation evaluated.'}
                     </p>
                   </div>
-                ) : (
-                  <ReviewSummary game={activeGame} activeMove={activeMove} isVariation={isExploring} />
                 )}
 
-                {/* Evaluation Advantage & WDL Curve inside Review Inspector (no board clipping!) */}
-                {activeAnalysisResult && (
-                  <AnalysisGraph
-                    moves={activeAnalysisResult.moves}
-                    currentPly={currentPly}
-                    initialFen={gameInitialFen}
-                    onSelectPly={(ply) => {
-                      clearVariation();
-                      setCurrentPly(ply);
-                    }}
-                    className="!h-24 sm:!h-28"
-                  />
-                )}
-
-                {/* Phase 6: Intelligent Position-Aware Coach & Threats */}
-                {activeMove && !isExploring && (() => {
-                  const coachExp = CoachService.explainMove(activeMove, coachLevel);
-                  const currentThreats = showPositionThreats
-                    ? ThreatAnalysisService.analyzeThreats(activeMove.fenAfter)
-                    : coachExp.opponentThreats;
-                  return (
-                    <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2.5 text-xs" data-testid="intelligent-coach-panel">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>Intelligent Coach</span>
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={coachLevel}
-                            onChange={(e) => {
-                              setCoachLevel(e.target.value as CoachLevel);
-                              setCoachPromptReply(null);
-                            }}
-                            aria-label="Coach explanation level"
-                            className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px]"
-                          >
-                            <option value="beginner">Beginner</option>
-                            <option value="intermediate">Intermediate</option>
-                            <option value="advanced">Advanced</option>
-                            <option value="expert">Expert</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => setShowPositionThreats((v) => !v)}
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
-                              showPositionThreats
-                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                            }`}
-                          >
-                            {showPositionThreats ? 'Hide Threats' : 'Show Threats'}
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-slate-200 leading-relaxed">{coachExp.whyGoodOrBad}</p>
-                      <p className="text-slate-400 text-[11px]">{coachExp.recommendedLine}</p>
-                      <p className="text-emerald-300/90 text-[11px] border-t border-slate-800/80 pt-1.5">
-                        <strong>Takeaway:</strong> {coachExp.lesson}
-                      </p>
-
-                      {showPositionThreats && (
-                        <div className="p-2 rounded-lg bg-rose-950/30 border border-rose-500/30 text-[11px] text-rose-200 space-y-1">
-                          <strong>
-                            {currentThreats.hasSideToMoveImmediateMate
-                              ? 'Immediate Checkmate Opportunity:'
-                              : 'Position Threats:'}
-                          </strong>{' '}
-                          {currentThreats.summary}
-                          {currentThreats.threats.slice(1, 3).map((t) => (
-                            <div key={t.id} className="text-rose-300/80">• {t.explanation}</div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {([
-                          ['why_bad', 'Why this rating?'],
-                          ['why_best_better', 'Why best?'],
-                          ['opponent_threat', 'Opponent threat?'],
-                          ['what_missed', 'What missed?'],
-                        ] as Array<[CoachPromptType, string]>).map(([promptKey, label]) => (
-                          <button
-                            key={promptKey}
-                            type="button"
-                            onClick={() => setCoachPromptReply(CoachService.answerPrompt(promptKey, activeMove, coachLevel))}
-                            className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] cursor-pointer"
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      {coachPromptReply && (
-                        <div className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200">
-                          {coachPromptReply}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Phase 6: Critical Moments & Game Story */}
-                {activeAnalysisResult && !isExploring && (() => {
-                  const story = CriticalMomentsService.analyzeGame(activeGame, activeAnalysisResult);
-                  if (story.criticalMoments.length === 0) return null;
-                  return (
-                    <div className="bg-surface-subtle border border-edge rounded-xl p-3 space-y-2 text-xs" data-testid="critical-moments-panel">
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-ink">Critical Moments</strong>
-                        <span className="text-xs text-ink-secondary">{story.headline}</span>
-                      </div>
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                        {story.criticalMoments.map((cm) => (
-                          <button
-                            key={cm.id}
-                            type="button"
-                            onClick={() => {
-                              clearVariation();
-                              setCurrentPly(cm.ply);
-                            }}
-                            className={`w-full text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer ${
-                              currentPly === cm.ply
-                                ? 'bg-surface-selected border-accent text-ink font-semibold'
-                                : 'bg-surface border-edge hover:bg-surface-hover text-ink'
-                            }`}
-                          >
-                            <div className="font-semibold text-xs text-ink">{cm.title}</div>
-                            <div className="text-xs text-ink-secondary truncate">{cm.summary}</div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {!isExploring && (
-                  <div className="px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">
-                    <GitBranch className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
-                    <span>
-                      <strong className="text-slate-200">Interactive Analysis:</strong> Drag or click any piece on the board (e.g. play <code className="text-emerald-400">d5</code>) to test variations with Multi-PV Stockfish.
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    onClick={() => setActiveTab('moves')}
-                    className="text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>View all moves</span>
-                    <ChevronRight className="h-3 w-3" />
-                  </button>
-                  {activeAnalysisResult && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('report')}
-                      className="text-indigo-300 hover:text-indigo-200 font-semibold flex items-center gap-1 cursor-pointer"
-                    >
-                      <BarChart2 className="h-3 w-3" />
-                      <span>Skill Radar</span>
-                    </button>
-                  )}
-                  <Link
-                    to={`/report?gameId=${encodeURIComponent(activeGame.id)}`}
-                    className="text-slate-400 hover:text-white flex items-center gap-1"
-                  >
-                    <span>Full game report</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </Link>
-                </div>
+                <TurningPointsPanel
+                  game={activeGame}
+                  analysisResult={activeAnalysisResult}
+                  turningPoints={turningPointsAnalysis}
+                  selectedTurningPoint={selectedTurningPoint}
+                  comparisonMode={derivedComparisonMode}
+                  activeMainlinePly={currentPly}
+                  totalMainlinePlies={totalMainlinePlies}
+                  activeVariationIndex={variationIndex}
+                  coachLevel={coachLevel}
+                  onChangeCoachLevel={setCoachLevel}
+                  isRunningFullReview={isRunningFullReview}
+                  fullReviewProgress={fullReviewProgress}
+                  isLiveSearching={isLiveSearching}
+                  onRunAnalysis={() => handleRunInPageReview(false)}
+                  onSelectTurningPoint={handleSelectTurningPoint}
+                  onSelectBeforeMove={handleCompareBeforeMove}
+                  onSelectPlayedMove={handleComparePlayedMove}
+                  onStepPlayedMove={handleStepPlayedMove}
+                  onSelectBetterMove={handleCompareBetterMove}
+                  onStepBetterMove={handleStepBetterMove}
+                  onResetPosition={handleResetTurningPoint}
+                  onAnalyseDeeper={handleAnalyseDeeperForTp}
+                  onOpenMovesTab={() => setActiveTab('moves')}
+                  activeWdl={currentWdlForBar}
+                  mobileTimelineSlot={
+                    activeAnalysisResult ? (
+                      <AnalysisGraph
+                        moves={activeAnalysisResult.moves}
+                        currentPly={currentPly}
+                        onSelectPly={(ply) => {
+                          clearVariation();
+                          setIsTurningPointBranch(false);
+                          setCurrentPly(ply);
+                          const matchTp = turningPointsAnalysis.allMistakes.find(
+                            (m) => m.preMovePly === ply || m.ply === ply
+                          );
+                          if (matchTp) {
+                            setSelectedTurningPointPly(matchTp.ply);
+                          }
+                        }}
+                        turningPoints={turningPointsAnalysis.featured}
+                        activeTurningPointPly={selectedTurningPoint?.ply ?? null}
+                        onSelectTurningPoint={handleSelectTurningPoint}
+                        startingFen={gameInitialFen}
+                        compact={true}
+                      />
+                    ) : undefined
+                  }
+                />
               </div>
             )}
 
@@ -2611,7 +2819,14 @@ export const ReviewPage: React.FC = () => {
                     initialFen={gameInitialFen}
                     onSelectPly={(ply) => {
                       clearVariation();
+                      setIsTurningPointBranch(false);
                       setCurrentPly(ply);
+                      const matchTp = turningPointsAnalysis.allMistakes.find(
+                        (m) => m.preMovePly === ply || m.ply === ply
+                      );
+                      if (matchTp) {
+                        setSelectedTurningPointPly(matchTp.ply);
+                      }
                     }}
                   />
                 ) : parsedMainlineMoves.length > 0 ? (
@@ -2634,6 +2849,7 @@ export const ReviewPage: React.FC = () => {
                             key={m.ply}
                             onClick={() => {
                               clearVariation();
+                              setIsTurningPointBranch(false);
                               setCurrentPly(m.ply);
                             }}
                             className={`text-left px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
