@@ -88,7 +88,13 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     expect(isLight).toBe(true);
     await page.getByRole('button', { name: /Dark Charcoal/i }).click();
 
-    // Check mobile viewport (390x844) layout overflow
+    // Check tablet (768x1024) and mobile (390x844) viewport layout overflow
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.goto('#/');
+    await page.waitForTimeout(150);
+    const tabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(tabletOverflow).toBe(false);
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('#/');
     await page.waitForTimeout(200);
@@ -135,11 +141,24 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
       { timeout: 120_000 }
     );
 
-    // Verify independent White & Black accuracy + keyboard navigation + Skill Radar
+    // Verify independent White & Black accuracy + keyboard navigation + WDL agreement after flip + Skill Radar
     await expect(page.locator('body')).toContainText(/E2EWhite/);
     await expect(page.locator('body')).toContainText(/E2EBlack/);
     await page.keyboard.press('ArrowRight');
+    const summaryWdlBefore = await page.getByTestId('review-summary-wdl').textContent();
+    const wdlBarBefore = await page.getByTestId('wdl-bar').textContent();
+    expect(summaryWdlBefore).toBeTruthy();
+    const summaryParts = (summaryWdlBefore || '').split('/').map(Number);
+    expect(summaryParts).toHaveLength(3);
+    expect(Math.round((summaryParts[0] + summaryParts[1] + summaryParts[2]) * 10)).toBe(1000);
+    const barPartsBefore = Array.from((wdlBarBefore || '').matchAll(/[WDB]\s+([\d.]+)%/g)).map((m) => Number(m[1]));
+    expect(barPartsBefore).toEqual(summaryParts);
+
     await page.keyboard.press('f');
+    const wdlBarAfterFlip = await page.getByTestId('wdl-bar').textContent();
+    const barPartsAfterFlip = Array.from((wdlBarAfterFlip || '').matchAll(/[WDB]\s+([\d.]+)%/g)).map((m) => Number(m[1]));
+    expect(barPartsAfterFlip).toEqual(summaryParts);
+    expect(await page.getByTestId('review-summary-wdl').textContent()).toBe(summaryWdlBefore);
 
     const radarBtn = page.getByRole('button', { name: /skill radar|ability profile/i }).first();
     if (await radarBtn.isVisible()) {
@@ -252,6 +271,14 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     // Verify Open Source Position opens exact puzzle ply in Review Studio
     await page.getByTestId('open-puzzle-position-btn').click();
     await expect(page).toHaveURL(/#\/review\?gameId=e2e_drill_game.*ply=/);
+
+    // Reload Drills page and verify solved count + Streak persisted in storage
+    await page.goto('#/drills');
+    await page.reload();
+    await expect(page.locator('body')).toContainText('1 mastered');
+    await expect(page.locator('body')).toContainText(/Streak:\s*1/);
+    await page.getByLabel('Filter by puzzle status').selectOption('solved');
+    await expect(page.getByTestId('puzzle-solved-badge')).toBeVisible();
 
     // Openings Academy: create repertoire and confirm persistence across reload
     await page.goto('#/openings');
@@ -504,6 +531,142 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     // Restore Dark Charcoal
     await page.goto('#/settings');
     await page.getByRole('button', { name: /Dark Charcoal/i }).click();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('7. Post-release Combined Patch: Duplicate & Replacement File PGNs, Home Direct Review, Stats Scope Reload, Date/Snapshot Compare & Tablet', async ({ page }) => {
+    const errors = attachErrorListeners(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+
+    // A. Duplicate PGN preview + Clear Selection leaves IndexedDB clean across reload; invalid replacement clears actions
+    await page.goto('#/import');
+    const dupGame = '[Event "DupTest"]\n[White "DupE2EW"]\n[Black "DupE2EB"]\n[Result "*"]\n\n1. d4 d5 *';
+    const brokenGame = '[Event "BrokenTest"]\n[Result "*"]\n\n1. e5 *';
+    await page.locator('textarea').fill([dupGame, brokenGame, dupGame].join('\n\n'));
+    await page.getByRole('button', { name: 'Parse & Preview PGN' }).click();
+    await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
+    await expect(page.locator('body')).toContainText(/1 repeated PGN entr/);
+    await expect(page.getByTestId('pending-pgn-preview')).toContainText('Selected: 1/1');
+    await page.getByRole('button', { name: 'Clear Selection' }).click();
+    await page.reload();
+    await expect(page.locator('body')).not.toContainText('DupE2EW');
+
+    // Valid .pgn upload followed by invalid .pgn upload clears old import buttons immediately
+    const fileInput = page.locator('input[accept=".pgn"]');
+    await fileInput.setInputFiles({
+      name: 'valid.pgn',
+      mimeType: 'application/x-chess-pgn',
+      buffer: Buffer.from('[Event "FileTest"]\n[White "FileValidW"]\n[Black "FileValidB"]\n[Result "*"]\n\n1. e4 e5 *'),
+    });
+    await expect(page.getByRole('button', { name: 'Import Selected (1)' })).toBeVisible();
+    await fileInput.setInputFiles({
+      name: 'invalid.pgn',
+      mimeType: 'application/x-chess-pgn',
+      buffer: Buffer.from('[Event "BadFile"]\n[Result "*"]\n\n1. e5 *'),
+    });
+    await expect(page.locator('body')).toContainText(/Failed to parse PGN/i);
+    await expect(page.getByRole('button', { name: /^Import Selected/ })).not.toBeVisible();
+
+    // B. Home direct PGN analysis still works cleanly (Checklist #03)
+    await page.goto('#/');
+    await page.getByRole('button', { name: 'PGN Upload' }).click();
+    await page.locator('textarea').fill('[Event "Home Direct"]\n[White "HomeDirectW"]\n[Black "HomeDirectB"]\n[Result "*"]\n\n1. e4 e5 *');
+    await page.getByRole('button', { name: 'Parse PGN Games' }).click();
+    await expect(page).toHaveURL(/#\/review\?gameId=.*autoReview=1/);
+    await expect(page.locator('body')).toContainText('HomeDirectW');
+    await page.waitForFunction(
+      () => !document.body.innerText.includes('Reviewing Game') && !document.body.innerText.includes('Starting Stockfish'),
+      { timeout: 60_000 }
+    );
+
+    // C. PlayerProfileView Complete Career scope + tab switch + reload persistence (sessionId stays absent)
+    await page.evaluate(async () => {
+      const req = indexedDB.open('chess_player_analytics_db', 3);
+      await new Promise<void>((resolve, reject) => {
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['playerIdentities', 'sessions', 'profileSnapshots', 'games'], 'readwrite');
+          tx.objectStore('playerIdentities').put({
+            playerId: 'local:scope_e2e',
+            canonicalKey: 'local:scope_e2e',
+            platform: 'local',
+            username: 'ScopeE2E',
+            usernameHistory: [],
+            firstRecordedAt: '2026-12-01',
+            linkedPlayerIds: [],
+            importedGameCount: 1,
+            analysedGameCount: 0,
+            currentRatings: {},
+          });
+          tx.objectStore('sessions').put({
+            id: 'e2e_batch_1',
+            title: 'E2E Scope Session',
+            platform: 'pgn_upload',
+            createdAt: '2026-12-10T00:00:00Z',
+            updatedAt: '2026-12-10T00:00:00Z',
+            status: 'completed',
+            gameIds: [],
+            games: [],
+            completedGameIds: [],
+            currentGameIndex: 0,
+            currentPly: 0,
+            totalPliesInCurrentGame: 0,
+            gameAccuracies: {},
+            completedResults: {},
+            settings: {
+              preset: 'balanced', depth: 12, threads: 1, hashMb: 32,
+              sessionTimeLimitMinutes: 0, boardTheme: 'green', soundEnabled: false,
+            },
+          });
+          tx.objectStore('games').put({
+            id: 'snap_e2e_g', platform: 'pgn_upload', white: 'SnapW', black: 'SnapB',
+            result: '0-1', date: '2026.12.16', timeClass: 'unknown', pgn: '1. f3 e5 2. g4 Qh4# 0-1', plyCount: 4,
+          });
+          tx.objectStore('profileSnapshots').put({
+            id: 'snap_a_w', playerId: 'local:SnapW', label: 'Review: SnapW vs SnapB (1g)',
+            createdAt: '2026-12-16T10:00:00.000Z', reason: 'analysis_session',
+            gameIdsIncluded: ['snap_e2e_g'], analysedCount: 1, methodologyKey: 'none',
+            aggregate: { playerName: 'SnapW', analysedGames: 1 }, radarMetrics: [],
+          });
+          tx.objectStore('profileSnapshots').put({
+            id: 'snap_b_b', playerId: 'local:SnapB', label: 'Review: SnapW vs SnapB (1g)',
+            createdAt: '2026-12-16T10:00:00.000Z', reason: 'analysis_session',
+            gameIdsIncluded: ['snap_e2e_g'], analysedCount: 1, methodologyKey: 'none',
+            aggregate: { playerName: 'SnapB', analysedGames: 1 }, radarMetrics: [],
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    });
+
+    await page.goto('#/player/local%3Ascope_e2e?tab=overview&sessionId=e2e_batch_1&username=ScopeE2E');
+    await page.getByRole('button', { name: 'Scope Filter' }).click();
+    await expect(page.getByLabel('Profile scope mode')).toHaveValue('batch');
+    await page.getByRole('button', { name: 'Reset to Complete Career' }).click();
+    await page.getByRole('button', { name: /^Games$/ }).click();
+    await page.reload();
+    await expect(page).toHaveURL(/tab=games/);
+    await expect(page).toHaveURL(/username=ScopeE2E/);
+    await expect(page).not.toHaveURL(/sessionId=/);
+    await page.getByRole('button', { name: 'Scope Filter' }).click();
+    await expect(page.getByLabel('Profile scope mode')).toHaveValue('career');
+
+    // D. Compare Snapshots player identification + Date Range presets + Tablet 768x1024 overflow check
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await page.goto('#/compare');
+    await page.getByRole('button', { name: 'Date Range & Snapshots' }).click();
+    await expect(page.locator('#compare-snapshot-a')).toContainText('SnapW · Review: SnapW vs SnapB');
+    await expect(page.locator('#compare-snapshot-a')).toContainText('SnapB · Review: SnapW vs SnapB');
+    await page.locator('#compare-snapshot-a').selectOption('snap_a_w');
+    await page.locator('#compare-snapshot-b').selectOption('snap_b_b');
+    const legend = page.getByRole('group', { name: 'Player series legend' });
+    await expect(legend).toContainText('SnapW ·');
+    await expect(legend).toContainText('SnapB ·');
+    const compareTabletOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(compareTabletOverflow).toBe(false);
 
     expect(errors).toEqual([]);
   });

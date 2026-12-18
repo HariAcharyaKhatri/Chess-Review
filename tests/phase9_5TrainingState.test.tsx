@@ -19,6 +19,25 @@ describe('Phase 9.5 — CR-951 Solved Unsolved-Filter, CR-953 Preview No-Write, 
     localStorage.clear();
   });
 
+  it('clears old import actions when a replacement PGN file is invalid', async () => {
+    vi.spyOn(storageService, 'getAllGames').mockResolvedValue([]);
+    vi.spyOn(storageService, 'getAllAnalysisResults').mockResolvedValue([]);
+    const save = vi.spyOn(storageService, 'saveGamesIdempotent');
+    const { container } = render(<MemoryRouter><ImportPage /></MemoryRouter>);
+    const fileInput = container.querySelector('input[accept=".pgn"]')!;
+    const file = (moves: string, name: string) =>
+      new File(['[Event "Replacement preview test"]\n[Result "*"]\n\n' + moves], name);
+
+    fireEvent.change(fileInput, { target: { files: [file('1. e4 e5 *', 'valid.pgn')] } });
+    expect(await screen.findByRole('button', { name: 'Import Selected (1)' })).toBeInTheDocument();
+
+    fireEvent.change(fileInput, { target: { files: [file('1. e5 *', 'invalid.pgn')] } });
+    expect((await screen.findAllByText(/Failed to parse PGN/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /^Import Selected/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Import & Analyse Selected/ })).not.toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('CR-951: Solving a puzzle under Unsolved filter keeps card visible, persists solve, and advances cleanly to p2 on Next', async () => {
     const g: GameMetadata = {
       id: 'drill_game_1',
@@ -118,6 +137,29 @@ describe('Phase 9.5 — CR-951 Solved Unsolved-Filter, CR-953 Preview No-Write, 
         screen.getByText((_c, el) => el?.tagName === 'P' && /In the game, .*Kf1/i.test(el.textContent || ''))
       ).toBeInTheDocument()
     );
+
+    // Solve puzzle 2 (the last remaining unsolved puzzle: d1 -> d8 Rd8#)
+    const grid2 = screen.getByTestId('chessboard-grid');
+    fireEvent.click(grid2.querySelector('[data-square="d1"]')!);
+    fireEvent.click(grid2.querySelector('[data-square="d8"]')!);
+
+    await waitFor(() => expect(screen.getByTestId('puzzle-feedback').textContent).toMatch(/Correct!/i));
+    expect(screen.getByTestId('puzzle-solved-badge')).toBeInTheDocument();
+    expect(screen.getByTestId('open-puzzle-position-btn')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Done$/i })).toBeInTheDocument();
+
+    // Reload DrillsPage and confirm saved solves + streak=2 persisted across reload
+    const savedStreak = JSON.parse(localStorage.getItem('chess_review_drill_streak_v1') || '{}');
+    expect(savedStreak.streak).toBe(2);
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={['/drills']}>
+        <Routes>
+          <Route path="/drills" element={<DrillsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
   });
 
   it('CR-953 Fixture D: Parse & Preview PGN writes ZERO games to IndexedDB until explicit Import Selected confirmation', async () => {

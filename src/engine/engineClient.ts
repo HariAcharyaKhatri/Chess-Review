@@ -847,27 +847,71 @@ export class EngineClient {
   /**
    * Waits for the engine to confirm it is idle and ready for the next task.
    */
-  public async waitUntilReady(timeoutMs: number = 3000): Promise<void> {
-    if (!this.worker || this.status === 'error') return;
-    return new Promise<void>((resolve) => {
-      let resolved = false;
-      const timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
+  public async waitUntilReady(
+    timeoutMs: number = 3000,
+    requireReady = false,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw new DOMException('Engine reset cancelled', 'AbortError');
+    }
+    if (!this.worker || this.status === 'error') {
+      if (requireReady) throw new Error(this.lastError || 'Stockfish engine is unavailable');
+      return;
+    }
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
           this.readyResolve = null;
-          resolve();
+          reject(new DOMException('Engine reset cancelled', 'AbortError'));
+        }
+      };
+      const cleanupAbort = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          cleanupAbort();
+          this.readyResolve = null;
+          if (requireReady) reject(new Error('Stockfish did not acknowledge game reset'));
+          else resolve();
         }
       }, timeoutMs);
 
       this.readyResolve = () => {
-        if (!resolved) {
-          resolved = true;
+        if (!settled) {
+          settled = true;
           clearTimeout(timer);
+          cleanupAbort();
           resolve();
         }
       };
       this.worker?.postMessage('isready');
     });
+  }
+
+  /** Discards search state from the previous game without reloading the worker. */
+  public async resetGameSearchState(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      throw new DOMException('Engine reset cancelled', 'AbortError');
+    }
+    await this.init();
+    if (signal?.aborted) {
+      throw new DOMException('Engine reset cancelled', 'AbortError');
+    }
+    if (this.isEvaluating || this.isStopping) await this.stopAndWait();
+    if (signal?.aborted) {
+      throw new DOMException('Engine reset cancelled', 'AbortError');
+    }
+    this.worker?.postMessage('ucinewgame');
+    await this.waitUntilReady(3000, true, signal);
   }
 
   /**

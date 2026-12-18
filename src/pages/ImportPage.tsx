@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { GameMetadata, GameAnalysisResult } from '../types/chess';
 import { storageService } from '../storage/indexedDb';
@@ -36,11 +36,26 @@ const SAMPLE_PGN = `[Event "Tata Steel Masters"]
 
 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. O-O d6 6. c3 a6 7. Bb3 Ba7 8. Nbd2 O-O 9. h3 h6 10. Re1 Re8 11. Nf1 Be6 12. Bxe6 Rxe6 13. Ng3 d5 14. Qc2 Qd7 15. b4 Rd8 16. Bb2 dxe4 17. dxe4 Qd3 18. Qb3 Qb5 19. a4 Qb6 20. Qc2 a5 21. b5 Nb8 22. c4 Nbd7 23. Rad1 Ree8 24. Ba3 Qe6 25. Nf5 Bc5 26. Bxc5 Nxc5 27. Rxd8 Rxd8 28. Qc3 Nfd7 29. Qxa5 b6 30. Qa7 Qxc4 31. Qxc7 Re8 32. Nd6 Qe6 33. Nxe8 Qxe8 34. Rd1 1/2-1/2`;
 
+function getUniquePgnPreview(games: GameMetadata[]) {
+  const byId = new Map<string, GameMetadata>();
+  for (const game of games) {
+    if (!byId.has(game.id)) byId.set(game.id, game);
+  }
+  const repeated = games.length - byId.size;
+  return {
+    games: Array.from(byId.values()),
+    notice: repeated > 0
+      ? ` ${repeated} repeated PGN ${repeated === 1 ? 'entry' : 'entries'} omitted from preview.`
+      : '',
+  };
+}
+
 export const ImportPage: React.FC = () => {
   const navigate = useNavigate();
   const [platform, setPlatform] = useState<'chesscom' | 'lichess' | 'pgn' | 'fen'>('pgn');
   const [username, setUsername] = useState('');
   const [pgnInput, setPgnInput] = useState('');
+  const latestPgnUpload = useRef(0);
   const [fenInput, setFenInput] = useState('');
   const [gameLimit, setGameLimit] = useState(10);
   const [isFetching, setIsFetching] = useState(false);
@@ -169,9 +184,14 @@ export const ImportPage: React.FC = () => {
   };
 
   const handleLoadSample = async () => {
+    latestPgnUpload.current += 1;
     setError(null);
     setImportReport(null);
     setRetrievedGames([]);
+    setPendingPreviewGames([]);
+    setSelectedPendingIds(new Set());
+    setPreviewGame(null);
+    setIsPreviewPendingSave(false);
     setPlatform('pgn');
     setPgnInput(SAMPLE_PGN);
     try {
@@ -188,9 +208,12 @@ export const ImportPage: React.FC = () => {
 
   const handleFetch = async (e: React.FormEvent) => {
     e.preventDefault();
+    latestPgnUpload.current += 1;
     setError(null);
     setSuccessMessage(null);
     setImportReport(null);
+    setPendingPreviewGames([]);
+    setSelectedPendingIds(new Set());
     setPreviewGame(null);
     setIsPreviewPendingSave(false);
     setIsFetching(true);
@@ -267,7 +290,8 @@ export const ImportPage: React.FC = () => {
             parseErrors[0]?.reason || 'Could not parse any valid chess games from the provided PGN.'
           );
         }
-        fetched = detailed.validGames.map((p) => p.metadata);
+        const preview = getUniquePgnPreview(detailed.validGames.map((p) => p.metadata));
+        fetched = preview.games;
         const existingIds = new Set(importedGames.map((g) => g.id));
         const duplicatePreviewCount = fetched.filter((g) => existingIds.has(g.id)).length;
         setRetrievedGames([]);
@@ -288,7 +312,7 @@ export const ImportPage: React.FC = () => {
           errors: parseErrors,
         });
         setSuccessMessage(
-          `Parsed ${fetched.length} game(s) for preview (not yet saved to library). Click Import Selected or launch analysis below.`
+          `Parsed ${fetched.length} game(s) for preview (not yet saved to library). Click Import Selected or launch analysis below.${preview.notice}`
         );
         return;
       }
@@ -319,15 +343,24 @@ export const ImportPage: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const upload = ++latestPgnUpload.current;
 
+    // Once another file is chosen, the previous selection must no longer be importable.
+    setPendingPreviewGames([]);
+    setSelectedPendingIds(new Set());
+    setIsPreviewPendingSave(false);
+    setError(null);
+    setSuccessMessage(null);
+    setImportReport(null);
+    setRetrievedGames([]);
+    setPreviewGame(null);
     const reader = new FileReader();
-    reader.onload = async (event) => {
+    reader.onerror = () => {
+      if (upload === latestPgnUpload.current) setError('Could not read the selected PGN file.');
+    };
+    reader.onload = (event) => {
+      if (upload !== latestPgnUpload.current) return;
       try {
-        setError(null);
-        setSuccessMessage(null);
-        setImportReport(null);
-        setRetrievedGames([]);
-        setPreviewGame(null);
         const text = event.target?.result as string;
         setPgnInput(text);
         const detailed = PgnParser.parseMultiPgnDetailed(text);
@@ -343,7 +376,7 @@ export const ImportPage: React.FC = () => {
           setError(detailed.errors[0]?.reason || 'No valid games found in uploaded PGN file.');
           return;
         }
-        const parsedGames = detailed.validGames.map((p) => p.metadata);
+        const { games: parsedGames, notice } = getUniquePgnPreview(detailed.validGames.map((p) => p.metadata));
         const existingIds = new Set(importedGames.map((g) => g.id));
         const duplicatePreviewCount = parsedGames.filter((g) => existingIds.has(g.id)).length;
         setPendingPreviewGames(parsedGames);
@@ -361,7 +394,7 @@ export const ImportPage: React.FC = () => {
         setSuccessMessage(
           `Parsed ${parsedGames.length} game(s) from "${file.name}" for preview (not yet saved).${
             detailed.errors.length > 0 ? ` ${detailed.errors.length} invalid.` : ''
-          }`
+          }${notice}`
         );
       } catch (err: any) {
         setError(err.message || 'Error parsing uploaded PGN');

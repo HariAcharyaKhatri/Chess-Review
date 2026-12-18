@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -134,14 +134,20 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
   const [scopeDateTo, setScopeDateTo] = useState('');
   const [trainingMinutes, setTrainingMinutes] = useState<5 | 10 | 15 | 30 | 60>(15);
 
+  const prevParamSessionRef = useRef(searchParams.get('sessionId') || '');
+
   useEffect(() => {
     const paramTab = searchParams.get('tab');
     if (paramTab) setActiveTab(normalizeProfileTab(paramTab));
-    const paramSession = searchParams.get('sessionId');
+    const paramSession = searchParams.get('sessionId') || '';
     if (paramSession) {
       setScopeMode('batch');
       setSelectedSessionId(paramSession);
+    } else if (prevParamSessionRef.current) {
+      setSelectedSessionId('');
+      setScopeMode((prev) => (prev === 'batch' ? 'career' : prev));
     }
+    prevParamSessionRef.current = paramSession;
   }, [searchParams]);
 
   // Strict resolution: NEVER substitute an unrelated player if requested ID/username is invalid
@@ -173,6 +179,15 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
     recordPlayerViewed(resolvedIdentity.playerId);
     void storageService.getRatingSnapshotsByPlayer(resolvedIdentity.playerId).then(setRatingSnapshots);
   }, [resolvedIdentity?.playerId]);
+
+  const changeBatchSession = (sessionId: string) => {
+    setSelectedSessionId(sessionId);
+    if ((searchParams.get('sessionId') || '') === sessionId) return;
+    const next = new URLSearchParams(searchParams);
+    if (sessionId) next.set('sessionId', sessionId);
+    else next.delete('sessionId');
+    setSearchParams(next, { replace: true });
+  };
 
   const selectTab = (tab: DedicatedProfileTab) => {
     setActiveTab(tab);
@@ -627,7 +642,11 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
             <span className="font-bold text-ink-secondary uppercase tracking-wider">Scope:</span>
             <select
               value={scopeMode}
-              onChange={(e) => setScopeMode(e.target.value as any)}
+              onChange={(e) => {
+                const mode = e.target.value as typeof scopeMode;
+                setScopeMode(mode);
+                if (mode !== 'batch') changeBatchSession('');
+              }}
               aria-label="Profile scope mode"
               className="px-3 py-1.5 rounded-lg bg-surface-subtle border border-edge text-ink"
             >
@@ -655,7 +674,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
             {scopeMode === 'batch' && (
               <select
                 value={selectedSessionId}
-                onChange={(e) => setSelectedSessionId(e.target.value)}
+                onChange={(e) => changeBatchSession(e.target.value)}
                 aria-label="Filter by batch analysis session"
                 className="px-3 py-1.5 rounded-lg bg-surface-subtle border border-edge text-ink max-w-[240px]"
               >
@@ -702,7 +721,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                 onClick={() => {
                   setScopeMode('career');
                   setSelectedEventFilter('all');
-                  setSelectedSessionId('');
+                  changeBatchSession('');
                   setScopeTimeClass('all');
                   setScopeDateFrom('');
                   setScopeDateTo('');

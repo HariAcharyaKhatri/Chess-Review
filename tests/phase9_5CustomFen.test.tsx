@@ -126,8 +126,22 @@ describe('Phase 9.5 — CR-967 Custom FEN & Corrupted Position Integrity', () =>
     expect(formatMoveLabel(2, 'Kd7', w42)).toBe('42... Kd7');
     expect(formatMoveLabel(3, 'Kf2', w42)).toBe('43. Kf2');
 
-    const b27 = '4k3/8/8/8/4P3/8/8/4K3 b - - 0 27';
-    expect(formatMoveLabel(1, 'Ke7', b27)).toBe('27... Ke7');
-    expect(formatMoveLabel(2, 'Kf2', b27)).toBe('28. Kf2');
+    const b42 = '4k3/8/8/8/8/8/4P3/4K3 b - - 0 42';
+    expect(formatMoveLabel(1, 'Kf7', b42)).toBe('42... Kf7');
+    expect(formatMoveLabel(2, 'Kf2', b42)).toBe('43. Kf2');
+
+    // Checklist #16: White FEN 42.Kf2 Kf7 43.e4 * round-trips SetUp, complete FEN, and move numbering
+    const whitePgn = '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 42"]\n[Result "*"]\n\n42.Kf2 Kf7 43.e4 *';
+    const parsedW42 = PgnParser.parseGame(whitePgn, 'checklist_w42');
+    expect(parsedW42.metadata.initialFen).toBe('4k3/8/8/8/8/8/4P3/4K3 w - - 0 42');
+    expect(parsedW42.moves.map((m) => m.san)).toEqual(['Kf2', 'Kf7', 'e4']);
+
+    // Checklist #18: Black FEN 42...Kf7 43.Kf2 * parses cleanly with move 42 Black then move 43 White
+    const blackPgn = '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 b - - 0 42"]\n[Result "*"]\n\n42...Kf7 43.Kf2 *';
+    const parsedB42 = PgnParser.parseGame(blackPgn, 'checklist_b42');
+    expect(parsedB42.metadata.initialFen).toBe('4k3/8/8/8/8/8/4P3/4K3 b - - 0 42');
+    expect(parsedB42.moves.map((m) => m.san)).toEqual(['Kf7', 'Kf2']);
+    expect(formatMoveLabel(1, parsedB42.moves[0].san, parsedB42.metadata.initialFen)).toBe('42... Kf7');
+    expect(formatMoveLabel(2, parsedB42.moves[1].san, parsedB42.metadata.initialFen)).toBe('43. Kf2');
   });
 });

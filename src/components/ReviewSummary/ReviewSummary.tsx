@@ -209,7 +209,7 @@ export const ReviewSummary: React.FC<ReviewSummaryProps> = ({
         >
           {activeMove.wdlAfter ? (
             (() => {
-              const formattedWdl = formatWdlDisplay(activeMove.wdlAfter, 0);
+              const formattedWdl = formatWdlDisplay(activeMove.wdlAfter, 1);
               return (
                 <>
                   WDL:{' '}

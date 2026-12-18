@@ -767,7 +767,13 @@ class StorageService {
 
     for (const g of games) {
       if (!g.pgn) continue;
-      const parsedGame = PgnParser.parseGame(g.pgn, g.platform);
+      let parsedGame: ReturnType<typeof PgnParser.parseGame>;
+      try {
+        parsedGame = PgnParser.parseGame(g.pgn, g.platform);
+      } catch {
+        // Older versions could save positions the current parser rejects.
+        continue;
+      }
       if (!parsedGame) continue;
       const parsed = parsedGame.metadata;
       const changes: Array<{ field: string; before: string; after: string }> = [];

@@ -3,6 +3,7 @@ import { GameMetadata, GameAnalysisResult } from '../types/chess';
 import {
   extractAllPgnHeaders,
   getMoveDisplayMeta,
+  parseFullmoveAndTurnFromFen,
   resolveGameInitialFen,
 } from './fenUtils';
 
@@ -358,7 +359,6 @@ export class PositionService {
    * Determines game phase (opening, middlegame, endgame) based on ply count and piece density.
    */
   static getGamePhase(fen: string, ply: number): 'opening' | 'middlegame' | 'endgame' {
-    if (ply <= 16) return 'opening';
     try {
       const chess = new Chess(fen);
       const board = chess.board();
@@ -375,10 +375,12 @@ export class PositionService {
         }
       }
 
-      // Endgame: Queens traded and <= 4 minor/rook pieces, or <= 3 pieces total
-      if (queens === 0 && nonPawnPieces <= 6) return 'endgame';
-      if (nonPawnPieces <= 3) return 'endgame';
-      return 'middlegame';
+      // An imported position can be an endgame even on its first recorded ply.
+      if ((queens === 0 && nonPawnPieces <= 6) || nonPawnPieces <= 3) return 'endgame';
+
+      const { fullmoveNumber, turn } = parseFullmoveAndTurnFromFen(fen);
+      const boardPly = (fullmoveNumber - 1) * 2 + (turn === 'w' ? 1 : 2);
+      return Math.max(ply, boardPly) <= 16 ? 'opening' : 'middlegame';
     } catch {
       if (ply <= 20) return 'opening';
       if (ply > 60) return 'endgame';

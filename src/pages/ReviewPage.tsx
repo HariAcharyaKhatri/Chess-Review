@@ -1115,7 +1115,13 @@ export const ReviewPage: React.FC = () => {
       }
       await engineClient.init();
       engineClient.applySettings(settings.threads, settings.hashMb);
-      await engineClient.waitUntilReady(3000);
+      const reusableAnalysis = existingForIncremental || (!forceReanalyze ? analysisResult || undefined : undefined);
+      // Full analyses should not depend on searches from a previous run.
+      if (reusableAnalysis) {
+        await engineClient.waitUntilReady(3000, false, abortController.signal);
+      } else {
+        await engineClient.resetGameSearchState(abortController.signal);
+      }
 
       const totalPlies = targetGame.plyCount || parsedMainlineMoves.length || 40;
       setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish 19...' });
@@ -1126,7 +1132,7 @@ export const ReviewPage: React.FC = () => {
         depthPriority: true,
         accuracyMode: settings.accuracyMode || 'standard',
         multipv: settings.multipv || 1,
-        existingAnalysis: existingForIncremental || (!forceReanalyze ? analysisResult || undefined : undefined),
+        existingAnalysis: reusableAnalysis,
         signal: abortController.signal,
         onPositionStart: (ply, total, san) => {
           setFullReviewProgress((prev) => ({

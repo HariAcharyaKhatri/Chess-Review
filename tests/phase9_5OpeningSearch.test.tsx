@@ -38,6 +38,12 @@ describe('Phase 9.5 — CR-961 Opening Search Move Number Normalization', () => 
       expect(screen.getAllByText(/Ruy Lopez|Spanish Game/i).length).toBeGreaterThan(0)
     );
 
+    // Checklist #11: Also match numbered Queen's Gambit query
+    fireEvent.change(searchInput, { target: { value: '1. d4 d5 2. c4' } });
+    await waitFor(() =>
+      expect(screen.getAllByText(/Queen's Gambit/i).length).toBeGreaterThan(0)
+    );
+
     // Works with ECO and name too
     fireEvent.change(searchInput, { target: { value: 'C65' } });
     await waitFor(() => expect(screen.getAllByText(/C65/i).length).toBeGreaterThan(0));

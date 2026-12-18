@@ -223,3 +223,69 @@ describe('EngineClient Handshake & Recovery (CR-02)', () => {
     client.destroy();
   });
 });
+
+describe('EngineClient game search reset', () => {
+  it('starts a new UCI game on the same worker and waits for readyok', async () => {
+    let acknowledge = true;
+    const mockWorker = {
+      onmessage: (_e: { data: string }) => {},
+      postMessage: vi.fn((command: string) => {
+        if (command === 'uci') queueMicrotask(() => mockWorker.onmessage({ data: 'uciok' }));
+        if (command === 'isready' && acknowledge) {
+          queueMicrotask(() => mockWorker.onmessage({ data: 'readyok' }));
+        }
+      }),
+      terminate: vi.fn(),
+    };
+    const factory = vi.fn(async () => ({ worker: mockWorker as unknown as Worker, workerUrl: 'blob:mock' }));
+    const client = new EngineClient(factory);
+    try {
+      await client.init();
+      mockWorker.postMessage.mockClear();
+      acknowledge = false;
+      const finished = vi.fn();
+      const reset = client.resetGameSearchState().then(finished);
+      await Promise.resolve();
+      expect(mockWorker.postMessage.mock.calls).toEqual([['ucinewgame'], ['isready']]);
+      expect(finished).not.toHaveBeenCalled();
+      mockWorker.onmessage({ data: 'readyok' });
+      await reset;
+      expect(finished).toHaveBeenCalledOnce();
+      expect(factory).toHaveBeenCalledOnce();
+    } finally {
+      client.destroy();
+    }
+  });
+
+  it('rejects missing readyok acknowledgement and aborts immediately when cancelled', async () => {
+    let allowReady = true;
+    const mockWorker = {
+      onmessage: (_e: { data: string }) => {},
+      postMessage: vi.fn((command: string) => {
+        if (command === 'uci') queueMicrotask(() => mockWorker.onmessage({ data: 'uciok' }));
+        if (command === 'isready' && allowReady) {
+          queueMicrotask(() => mockWorker.onmessage({ data: 'readyok' }));
+        }
+      }),
+      terminate: vi.fn(),
+    };
+    const factory = vi.fn(async () => ({ worker: mockWorker as unknown as Worker, workerUrl: 'blob:mock' }));
+    const client = new EngineClient(factory);
+    try {
+      await client.init();
+      allowReady = false;
+
+      // Missing readyok acknowledgement rejects with explicit reset error
+      await expect(client.waitUntilReady(20, true)).rejects.toThrow('Stockfish did not acknowledge game reset');
+
+      // AbortSignal cancels resetGameSearchState cleanly with AbortError without waiting for timeout
+      const controller = new AbortController();
+      const pending = client.resetGameSearchState(controller.signal);
+      await Promise.resolve();
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      client.destroy();
+    }
+  });
+});

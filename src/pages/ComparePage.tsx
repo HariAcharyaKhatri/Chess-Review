@@ -34,6 +34,15 @@ import {
   Legend,
 } from 'recharts';
 
+function snapshotDisplayName(snapshot: ProfileSnapshot): string {
+  const player = snapshot.aggregate?.playerName?.trim() || snapshot.playerId;
+  const created = new Date(snapshot.createdAt);
+  const timestamp = Number.isFinite(created.getTime())
+    ? created.toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
+    : '';
+  return [player, snapshot.label, timestamp].filter(Boolean).join(' · ');
+}
+
 export const ComparePage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [games, setGames] = useState<GameMetadata[]>([]);
@@ -232,14 +241,39 @@ export const ComparePage: React.FC = () => {
     }
   };
 
+  const scopedComparisonData = useMemo(() => {
+    if (compareScope === 'batch' && batchSession) {
+      const batchIdSet = new Set(batchSession.gameIds);
+      const batchGamesMap = new Map<string, GameMetadata>();
+      games.filter((g) => batchIdSet.has(g.id)).forEach((g) => batchGamesMap.set(g.id, g));
+      batchSession.games.forEach((g) => {
+        if (!batchGamesMap.has(g.id)) batchGamesMap.set(g.id, g);
+      });
+      const batchGamesList = Array.from(batchGamesMap.values());
+      const batchSummaries = summaries.filter((s) => batchIdSet.has(s.gameId));
+      const existingSumIds = new Set(batchSummaries.map((s) => s.gameId));
+      const mergedSummaries = [...batchSummaries];
+      for (const g of batchGamesList) {
+        if (!existingSumIds.has(g.id) && resultsMap.has(g.id)) {
+          mergedSummaries.push(PlayerSummaryService.buildSummary(g, resultsMap.get(g.id)!));
+        }
+      }
+      return { scopedGames: batchGamesList, scopedSummaries: mergedSummaries };
+    }
+    return { scopedGames: games, scopedSummaries: summaries };
+  }, [compareScope, batchSession, games, summaries, resultsMap]);
+
   const detectedPlayers = useMemo(() => {
+    const useBatchList = compareMode === 'players' && compareScope === 'batch' && batchSession;
+    const sourceGames = useBatchList ? scopedComparisonData.scopedGames : games;
+    const sourceSummaries = useBatchList ? scopedComparisonData.scopedSummaries : summaries;
     const counts: Record<string, number> = {};
-    games.forEach((g) => {
+    sourceGames.forEach((g) => {
       if (g.white) counts[g.white] = (counts[g.white] || 0) + 1;
       if (g.black) counts[g.black] = (counts[g.black] || 0) + 1;
     });
-    summaries.forEach((s) => {
-      if (!games.some((g) => g.id === s.gameId)) {
+    sourceSummaries.forEach((s) => {
+      if (!sourceGames.some((g) => g.id === s.gameId)) {
         if (s.white) counts[s.white] = (counts[s.white] || 0) + 1;
         if (s.black) counts[s.black] = (counts[s.black] || 0) + 1;
       }
@@ -247,7 +281,7 @@ export const ComparePage: React.FC = () => {
     return Object.entries(counts)
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
-  }, [games, summaries]);
+  }, [compareMode, compareScope, batchSession, scopedComparisonData, games, summaries]);
 
   const oldestRecentRadars = useMemo(() => {
     if (!username || summaries.length === 0) return null;
@@ -283,16 +317,14 @@ export const ComparePage: React.FC = () => {
     let fB = periodBFrom;
     let tB = periodBTo;
 
-    if (periodAType === 'prev_week') {
-      const d7 = new Date(now.getTime() - 7 * 86400000);
-      const d14 = new Date(now.getTime() - 14 * 86400000);
-      fA = iso(d14); tA = iso(d7);
-      fB = iso(d7); tB = iso(now);
-    } else if (periodAType === 'prev_month') {
-      const d30 = new Date(now.getTime() - 30 * 86400000);
-      const d60 = new Date(now.getTime() - 60 * 86400000);
-      fA = iso(d60); tA = iso(d30);
-      fB = iso(d30); tB = iso(now);
+    if (periodAType !== 'custom') {
+      const days = periodAType === 'prev_week' ? 7 : 30;
+      const dateDaysAgo = (offset: number) => iso(new Date(now.getTime() - offset * 86400000));
+      // Date filters include both endpoints; use consecutive whole UTC days.
+      fA = dateDaysAgo(2 * days - 1);
+      tA = dateDaysAgo(days);
+      fB = dateDaysAgo(days - 1);
+      tB = iso(now);
     }
 
     const aggA = PlayerCareerService.computeCareerAggregate(username, summaries, games, {
@@ -325,28 +357,6 @@ export const ComparePage: React.FC = () => {
       radarB: RadarMetricsService.computeCareerRadar(sumsB, aggB, [username]),
     };
   }, [username, summaries, games, periodAType, periodAFrom, periodATo, periodBFrom, periodBTo]);
-
-  const scopedComparisonData = useMemo(() => {
-    if (compareScope === 'batch' && batchSession) {
-      const batchIdSet = new Set(batchSession.gameIds);
-      const batchGamesMap = new Map<string, GameMetadata>();
-      games.filter((g) => batchIdSet.has(g.id)).forEach((g) => batchGamesMap.set(g.id, g));
-      batchSession.games.forEach((g) => {
-        if (!batchGamesMap.has(g.id)) batchGamesMap.set(g.id, g);
-      });
-      const batchGamesList = Array.from(batchGamesMap.values());
-      const batchSummaries = summaries.filter((s) => batchIdSet.has(s.gameId));
-      const existingSumIds = new Set(batchSummaries.map((s) => s.gameId));
-      const mergedSummaries = [...batchSummaries];
-      for (const g of batchGamesList) {
-        if (!existingSumIds.has(g.id) && resultsMap.has(g.id)) {
-          mergedSummaries.push(PlayerSummaryService.buildSummary(g, resultsMap.get(g.id)!));
-        }
-      }
-      return { scopedGames: batchGamesList, scopedSummaries: mergedSummaries };
-    }
-    return { scopedGames: games, scopedSummaries: summaries };
-  }, [compareScope, batchSession, games, summaries, resultsMap]);
 
   const playerVsPlayer = useMemo(() => {
     if (!playerA || !playerB) return null;
@@ -1016,20 +1026,20 @@ export const ComparePage: React.FC = () => {
             {snapshots.length >= 2 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950 p-3 rounded-xl border border-slate-800">
                 <div>
-                  <label className="text-slate-400 block mb-1">Saved Snapshot A (Before)</label>
-                  <select value={snapAId} onChange={(e) => setSnapAId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+                  <label htmlFor="compare-snapshot-a" className="text-slate-400 block mb-1">Saved Snapshot A (Before)</label>
+                  <select id="compare-snapshot-a" value={snapAId} onChange={(e) => setSnapAId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
                     <option value="">Select snapshot...</option>
                     {snapshots.map((s) => (
-                      <option key={s.id} value={s.id}>{s.label} ({s.analysedCount} analysed)</option>
+                      <option key={s.id} value={s.id}>{snapshotDisplayName(s)} ({s.analysedCount} analysed)</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-400 block mb-1">Saved Snapshot B (After)</label>
-                  <select value={snapBId} onChange={(e) => setSnapBId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+                  <label htmlFor="compare-snapshot-b" className="text-slate-400 block mb-1">Saved Snapshot B (After)</label>
+                  <select id="compare-snapshot-b" value={snapBId} onChange={(e) => setSnapBId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
                     <option value="">Select snapshot...</option>
                     {snapshots.map((s) => (
-                      <option key={s.id} value={s.id}>{s.label} ({s.analysedCount} analysed)</option>
+                      <option key={s.id} value={s.id}>{snapshotDisplayName(s)} ({s.analysedCount} analysed)</option>
                     ))}
                   </select>
                 </div>
@@ -1047,12 +1057,12 @@ export const ComparePage: React.FC = () => {
             if (snapA && snapB) {
               return (
                 <RadarChart
-                  title={`Snapshot Comparison: ${snapA.label} vs ${snapB.label}`}
+                  title="Snapshot Comparison"
                   scopeLabel="Saved Profile Snapshots"
-                  primaryName={`${snapA.label} (${snapA.analysedCount}g)`}
+                  primaryName={snapshotDisplayName(snapA)}
                   primaryColor="#8b5cf6"
                   primaryMetrics={snapA.radarMetrics}
-                  secondaryName={`${snapB.label} (${snapB.analysedCount}g)`}
+                  secondaryName={snapshotDisplayName(snapB)}
                   secondaryColor="#10b981"
                   secondaryMetrics={snapB.radarMetrics}
                 />

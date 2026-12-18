@@ -76,13 +76,34 @@ describe('Phase 9.5 — CR-954 WDL Rounding & Percentage Totals Strictly Equal 1
     expect(displayed).not.toBe('7/93/1');
     const parts = displayed.split('/').map(Number);
     expect(parts.length).toBe(3);
-    expect(parts[0] + parts[1] + parts[2]).toBe(100);
+    expect(Math.round((parts[0] + parts[1] + parts[2]) * 10)).toBe(1000);
 
     cleanup();
     render(<WdlBar engineWdl={trickyWdl} depth={12} />);
     const barText = screen.getByTestId('wdl-bar').textContent || '';
     const matches = Array.from(barText.matchAll(/[WDB]\s+([\d.]+)%/g)).map((m) => Number(m[1]));
     expect(matches.length).toBe(3);
+    expect(matches).toEqual(parts);
     expect(Math.round((matches[0] + matches[1] + matches[2]) * 10)).toBe(1000);
+
+    // Checklist #04: 7% / 92.5% / 0.5% sample agrees identically between card and bar and sums to 100%
+    cleanup();
+    const wdl70 = UciParser.normalizeWdlToWhite([70, 925, 5], 'w', 'stockfish_wdl');
+    const move70: MoveAnalysis = {
+      ...move,
+      wdlAfter: wdl70,
+      evalAfter: { ...move.evalAfter, wdl: wdl70 },
+    };
+    render(
+      <>
+        <ReviewSummary game={game} activeMove={move70} />
+        <WdlBar engineWdl={wdl70} depth={12} />
+      </>
+    );
+    expect(screen.getByTestId('review-summary-wdl').textContent).toBe('7/92.5/0.5');
+    const bar70 = screen.getByTestId('wdl-bar').textContent || '';
+    const parts70 = Array.from(bar70.matchAll(/[WDB]\s+([\d.]+)%/g)).map((m) => Number(m[1]));
+    expect(parts70).toEqual([7, 92.5, 0.5]);
+    expect(parts70[0] + parts70[1] + parts70[2]).toBe(100);
   });
 });

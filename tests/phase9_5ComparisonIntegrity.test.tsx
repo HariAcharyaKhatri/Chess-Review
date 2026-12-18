@@ -160,5 +160,12 @@ describe('Phase 9.5 — CR-955 Unanalysed Delta Guard, CR-956 Player Count Scope
     expect(selectA.value).toBe('Gukesh D');
     expect(selectB.value).toBe('Sindarov, Javokhir');
     expect(screen.getByText(/Gukesh D vs Sindarov, Javokhir — Multi-Player Skill Comparison Radar/i)).toBeInTheDocument();
+
+    // Checklist #12: When Batch Scope is active, selector dropdowns offer batch participants instead of unrelated global players
+    const optionsA = Array.from(selectA.options).map((o) => o.value);
+    expect(optionsA).toContain('Gukesh D');
+    expect(optionsA).toContain('Sindarov, Javokhir');
+    expect(optionsA).not.toContain('Hikaru');
+    expect(optionsA).not.toContain('DrNykterstein');
   });
 });

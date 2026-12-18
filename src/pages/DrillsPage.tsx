@@ -30,6 +30,29 @@ import {
 
 const ACTIVE_PUZZLE_STORAGE_KEY = 'chess_review_active_puzzle_id';
 const DRILLS_CONTEXT_KEY = 'chess_review_drills_context_v1';
+const DRILLS_STREAK_STORAGE_KEY = 'chess_review_drill_streak_v1';
+
+function loadSavedStreak(): { streak: number; maxStreak: number } {
+  try {
+    const raw = localStorage.getItem(DRILLS_STREAK_STORAGE_KEY);
+    if (!raw) return { streak: 0, maxStreak: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      streak: typeof parsed?.streak === 'number' && parsed.streak >= 0 ? parsed.streak : 0,
+      maxStreak: typeof parsed?.maxStreak === 'number' && parsed.maxStreak >= 0 ? parsed.maxStreak : 0,
+    };
+  } catch {
+    return { streak: 0, maxStreak: 0 };
+  }
+}
+
+function saveStreak(streak: number, maxStreak: number): void {
+  try {
+    localStorage.setItem(DRILLS_STREAK_STORAGE_KEY, JSON.stringify({ streak, maxStreak }));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface SavedDrillsContext {
   selectedGameId?: string;
@@ -84,8 +107,9 @@ export const DrillsPage: React.FC = () => {
   const [correctMoveSquares, setCorrectMoveSquares] = useState<{ from: string; to: string } | null>(null);
   const [isAnimatingSnapBack, setIsAnimatingSnapBack] = useState<boolean>(false);
 
-  const [streak, setStreak] = useState(0);
-  const [maxStreak, setMaxStreak] = useState(0);
+  const initialStreak = useMemo(() => loadSavedStreak(), []);
+  const [streak, setStreak] = useState(initialStreak.streak);
+  const [maxStreak, setMaxStreak] = useState(initialStreak.maxStreak);
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
 
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -338,8 +362,10 @@ export const DrillsPage: React.FC = () => {
           const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, true);
           setProgressMap((prev) => ({ ...prev, [currentPuzzle.id]: updated }));
           const nextStreak = streak + 1;
+          const nextMax = Math.max(maxStreak, nextStreak);
           setStreak(nextStreak);
-          if (nextStreak > maxStreak) setMaxStreak(nextStreak);
+          if (nextStreak > maxStreak) setMaxStreak(nextMax);
+          saveStreak(nextStreak, nextMax);
         }
 
         const pvLine = currentPuzzle.supportingPv.join(' ');
@@ -356,6 +382,7 @@ export const DrillsPage: React.FC = () => {
         setWrongMoveSquares({ from, to });
         setCorrectMoveSquares(null);
         setStreak(0);
+        saveStreak(0, maxStreak);
 
         const updated = PuzzleGenerationService.recordAttempt(currentPuzzle.id, false);
         setProgressMap((prev) => ({ ...prev, [currentPuzzle.id]: updated }));
@@ -529,6 +556,7 @@ export const DrillsPage: React.FC = () => {
           <select
             value={difficultyFilter}
             onChange={(e) => {
+              setPinnedSolvedId(null);
               setDifficultyFilter(e.target.value as any);
               setCurrentIndex(0);
             }}
@@ -544,6 +572,7 @@ export const DrillsPage: React.FC = () => {
           <select
             value={sideFilter}
             onChange={(e) => {
+              setPinnedSolvedId(null);
               setSideFilter(e.target.value as any);
               setCurrentIndex(0);
             }}
@@ -558,6 +587,7 @@ export const DrillsPage: React.FC = () => {
           <select
             value={themeFilter}
             onChange={(e) => {
+              setPinnedSolvedId(null);
               setThemeFilter(e.target.value);
               setCurrentIndex(0);
             }}
@@ -809,15 +839,28 @@ export const DrillsPage: React.FC = () => {
                 </button>
               </form>
 
-              <button
-                type="button"
-                disabled={safeIndex >= filteredPuzzles.length - 1}
-                onClick={() => handleSelectIndex(safeIndex + 1, filteredPuzzles[safeIndex + 1])}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
+              {feedback?.isCorrect && safeIndex >= filteredPuzzles.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinnedSolvedId(null);
+                    setFeedback(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
+                >
+                  <span>Done</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={safeIndex >= filteredPuzzles.length - 1}
+                  onClick={() => handleSelectIndex(safeIndex + 1, filteredPuzzles[safeIndex + 1])}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-40 font-bold text-xs flex items-center gap-1 cursor-pointer shadow-md"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
         </div>

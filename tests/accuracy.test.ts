@@ -205,6 +205,16 @@ describe('AccuracyService', () => {
     expect(beginnerPerf).toBeLessThan(1200);
   });
 
+  it('uses the board material and FEN move number for a custom starting position', () => {
+    const pawnEndgame = '4k3/8/8/8/8/8/4P3/4K3 b - - 0 42';
+    const unnumberedPawnEndgame = pawnEndgame.replace(/42$/, '1');
+    expect(PositionService.getGamePhase(pawnEndgame, 1)).toBe('endgame');
+    expect(PositionService.getGamePhase(unnumberedPawnEndgame, 1)).toBe('endgame');
+
+    const densePosition = 'r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 17';
+    expect(PositionService.getGamePhase(densePosition, 1)).toBe('middlegame');
+  });
+
   it('correctly classifies game phases and generates annotated PGN', () => {
     const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
     expect(PositionService.getGamePhase(startFen, 4)).toBe('opening');
