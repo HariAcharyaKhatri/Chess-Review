@@ -1,3 +1,4 @@
+import { Chess, Square } from 'chess.js';
 import {
   GameMetadata,
   GameAnalysisResult,
@@ -20,6 +21,7 @@ export interface AnalysisPipelineOptions {
   depth: number;
   movetimeMs?: number;
   depthPriority?: boolean;
+  isBatch?: boolean;
   accuracyMode?: AccuracyMode;
   multipv?: number;
   existingAnalysis?: GameAnalysisResult;
@@ -46,6 +48,7 @@ export class ReviewPipeline {
       depth,
       movetimeMs = 0,
       depthPriority = true,
+      isBatch = false,
       accuracyMode = 'standard',
       multipv = 1,
       existingAnalysis,
@@ -204,16 +207,31 @@ export class ReviewPipeline {
       }
 
       const bestMoveUci = evalBefore.bestMove || '';
-      const bestMoveSan = bestMoveUci
-        ? PositionService.uciToSan(move.fenBefore, bestMoveUci) || bestMoveUci
-        : '';
+      let bestMoveSan = bestMoveUci;
+      let legalMoveCount = 2;
+      try {
+        // Single Chess instance per ply for both forced-move check and bestMove UCI->SAN conversion
+        const preChess = new Chess(move.fenBefore);
+        legalMoveCount = preChess.moves().length;
+        if (bestMoveUci && bestMoveUci.length >= 4 && bestMoveUci !== '(none)') {
+          const bm = preChess.move({
+            from: bestMoveUci.substring(0, 2) as Square,
+            to: bestMoveUci.substring(2, 4) as Square,
+            promotion: bestMoveUci.length > 4 ? bestMoveUci.substring(4, 5) : undefined,
+          });
+          if (bm) bestMoveSan = bm.san;
+        }
+      } catch {
+        bestMoveSan = bestMoveUci
+          ? PositionService.uciToSan(move.fenBefore, bestMoveUci) || bestMoveUci
+          : '';
+      }
 
       const isBestMove =
         Boolean(move.uci && bestMoveUci && move.uci.toLowerCase() === bestMoveUci.toLowerCase()) ||
         Boolean(bestMoveSan && move.san === bestMoveSan);
 
-      const allLegalMoves = PositionService.getAllLegalMoves(move.fenBefore);
-      const isForced = allLegalMoves.length === 1;
+      const isForced = legalMoveCount === 1;
 
       // Root-position comparison: reuse bestMove or Multi-PV line when available;
       // otherwise run targeted root searchmoves for the played move when supported.
@@ -250,11 +268,11 @@ export class ReviewPipeline {
           const isMateTransition =
             evalBefore?.score?.type === 'mate' || evalAfter?.score?.type === 'mate';
 
-          if (
-            !evalAfter.isTerminal &&
-            move.uci &&
-            (prelimCpl >= 15 || prelimDeltaWp >= 2 || isMateTransition)
-          ) {
+          const needsRootSearch = isBatch
+            ? isMateTransition || prelimCpl >= 120 || prelimDeltaWp >= 12
+            : prelimCpl >= 15 || prelimDeltaWp >= 2 || isMateTransition;
+
+          if (!evalAfter.isTerminal && move.uci && needsRootSearch) {
             try {
               const rootPlayed = await activeEngine.evaluatePosition(move.fenBefore, {
                 depth,
@@ -333,7 +351,7 @@ export class ReviewPipeline {
         centipawnLoss: cpl,
         winProbBefore,
         winProbAfter,
-        legalMoveCount: allLegalMoves.length,
+        legalMoveCount,
         ply: move.ply,
         isCapture,
         pieceType,

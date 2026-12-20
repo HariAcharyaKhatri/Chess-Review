@@ -9,6 +9,13 @@ import {
 } from '../src/chess/openings';
 import { PositionService } from '../src/chess/positionService';
 import { SharedEvalCache } from '../src/analysis/sharedEvalCache';
+import {
+  computeAdaptiveWorkerBounds,
+  runAdaptiveBatchCoordinator,
+} from '../src/analysis/workerPoolCoordinator';
+import { ReviewPipeline } from '../src/analysis/reviewPipeline';
+import { engineClient } from '../src/engine/engineClient';
+import { storageService } from '../src/storage/indexedDb';
 import { buildPracticalOpeningKnowledgeReport } from '../src/services/openingKnowledgeService';
 import { AnalysisSession, GameAnalysisResult, GameMetadata, MoveAnalysis } from '../src/types/chess';
 
@@ -343,5 +350,143 @@ describe('Phase 11.2 — Practical Opening Knowledge Report', () => {
     expect(blackReport.recall.status).toBe('not-tested');
     expect(blackReport.recall.displayValue).toBe('Not tested');
     expect(blackReport.explanation).toContain('opponent made the first unlisted move');
+  });
+});
+
+describe('Phase 11.2 — Batch analysis speedup guards', () => {
+  it('allows 3 Lite workers on 4GB-hint multi-core laptops and passes smart movetime cap + isBatch=true', async () => {
+    const laptop4gb = computeAdaptiveWorkerBounds({
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 4,
+      engineVariant: 'lite',
+      threadsPerWorker: 1,
+      hashMbPerWorker: 32,
+      remainingGames: 20,
+    });
+    expect(laptop4gb.maxWorkers).toBe(3);
+
+    vi.spyOn(storageService, 'getAnalysisResult').mockResolvedValue(undefined);
+    vi.spyOn(storageService, 'saveAnalysisResultWithHistory').mockImplementation(async (r) => r);
+
+    const capturedOpts: Array<{ depthPriority?: boolean; isBatch?: boolean; movetimeMs?: number }> = [];
+    const mkGame = (id: string): GameMetadata => ({
+      id,
+      platform: 'manual',
+      white: 'W',
+      black: 'B',
+      result: '*',
+      date: '2026.12.20',
+      pgn: '1. e4 e5 *',
+      plyCount: 2,
+      timeClass: 'blitz',
+    });
+    const session: AnalysisSession = {
+      ...mockRunningSession,
+      id: 'sess_speed_guard',
+      status: 'pending',
+      games: [mkGame('sg1'), mkGame('sg2')],
+      gameIds: ['sg1', 'sg2'],
+      completedGameIds: [],
+      settings: {
+        ...mockRunningSession.settings,
+        depth: 15,
+        movetimeMs: 1500,
+      },
+    };
+
+    await runAdaptiveBatchCoordinator({
+      session,
+      runToken: 1,
+      capabilities: {
+        hardwareConcurrency: 8,
+        deviceMemoryGb: 4,
+        isWasmSupported: true,
+        recommendedPreset: 'balanced',
+        recommendedDepth: 15,
+      },
+      signal: new AbortController().signal,
+      isCurrentRun: () => true,
+      createEngineClient: () => ({
+        init: async () => {},
+        configureVariant: async () => 'lite',
+        applySettings: () => {},
+        resetGameSearchState: async () => {},
+        stop: () => {},
+        destroy: () => {},
+      }),
+      analyzeGameFn: async (g, opts) => {
+        capturedOpts.push({
+          depthPriority: opts.depthPriority,
+          isBatch: opts.isBatch,
+          movetimeMs: opts.movetimeMs,
+        });
+        return {
+          gameId: g.id,
+          analyzedAt: new Date().toISOString(),
+          engineVersion: 'Stockfish 19',
+          targetDepth: 15,
+          whiteAccuracy: 90,
+          blackAccuracy: 90,
+          whiteAcpl: 10,
+          blackAcpl: 10,
+          moves: [],
+          whiteClassifications: {} as any,
+          blackClassifications: {} as any,
+          totalPlies: 2,
+        };
+      },
+      onRecordCompletion: (s, g) => {
+        s.completedGameIds.push(g.id);
+      },
+      onNotify: () => {},
+    });
+
+    expect(capturedOpts.length).toBe(2);
+    for (const o of capturedOpts) {
+      expect(o.isBatch).toBe(true);
+      expect(o.depthPriority).toBe(false);
+      expect(o.movetimeMs).toBeLessThanOrEqual(450);
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('skips redundant root_searchmoves on minor 40cp drops in batch mode while keeping post_move eval', async () => {
+    vi.spyOn(engineClient, 'init').mockResolvedValue(undefined);
+    vi.spyOn(engineClient, 'getEngineId').mockReturnValue('stockfish-19-lite-single');
+    vi.spyOn(engineClient, 'getVersion').mockReturnValue('Stockfish 19 NNUE Lite');
+    vi.spyOn(engineClient, 'getNnueNetwork').mockReturnValue('nn-61e7af4bb97d.nnue');
+
+    const evalSpy = vi.spyOn(engineClient, 'evaluatePosition').mockImplementation(async (fen, opts) => {
+      const searchMoves = typeof opts === 'object' ? opts.searchMoves : undefined;
+      if (searchMoves && searchMoves.length > 0) {
+        return { score: { type: 'cp', value: -20 }, depth: 15, bestMove: searchMoves[0], pv: searchMoves };
+      }
+      if (fen.includes('4P3')) {
+        return { score: { type: 'cp', value: -15 }, depth: 15, bestMove: 'e7e5', pv: ['e7e5'] };
+      }
+      return { score: { type: 'cp', value: 25 }, depth: 15, bestMove: 'd2d4', pv: ['d2d4'] };
+    });
+
+    const res = await ReviewPipeline.analyzeGame(
+      {
+        id: 'batch-skip-sm',
+        white: 'W',
+        black: 'B',
+        date: '2026.12.20',
+        result: '*',
+        timeClass: 'blitz',
+        pgn: '1. e4 *',
+        platform: 'manual',
+        plyCount: 1,
+      },
+      { depth: 15, movetimeMs: 450, depthPriority: false, isBatch: true, accuracyMode: 'standard' }
+    );
+
+    expect(res.moves[0].evaluationSource).toBe('post_move');
+    expect(evalSpy).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ searchMoves: expect.any(Array) })
+    );
+    vi.restoreAllMocks();
   });
 });

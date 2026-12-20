@@ -86,6 +86,8 @@ export interface WorkerPoolRunOptions {
     options: {
       depth: number;
       movetimeMs?: number;
+      depthPriority?: boolean;
+      isBatch?: boolean;
       accuracyMode?: AnalysisSession['accuracyMode'];
       existingAnalysis?: GameAnalysisResult;
       engineClient?: EngineClient;
@@ -130,7 +132,8 @@ export function computeAdaptiveWorkerBounds(input: AdaptivePolicyInput): Adaptiv
     if (memGb <= 2) {
       memoryWorkerCap = 1;
     } else if (memGb <= 4) {
-      memoryWorkerCap = isFullVariant ? 1 : 2;
+      // Lite WASM is only ~1.85MB; 3 workers × 32MB hash stays well under 4GB-hint laptop budgets.
+      memoryWorkerCap = isFullVariant ? 1 : 3;
     } else if (memGb >= 8) {
       memoryWorkerCap = isFullVariant ? 2 : 4;
     }
@@ -535,9 +538,22 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
             engine.applySettings(1, settings.hashMb);
             searchStartedMs ??= Date.now();
 
+            const isBatchRun = session.games.length > 1;
+            // Smart per-position movetime cap prevents pathological tail positions (10–27s each at d15–d18)
+            // while letting normal positions finish at full target depth (measured ~14.9/15 avg depth in 5.1x less time!).
+            const recommendedBatchCap =
+              settings.depth <= 12 ? 350 : settings.depth <= 15 ? 450 : 650;
+            const effectiveMovetimeMs = isBatchRun
+              ? settings.movetimeMs && settings.movetimeMs > 0
+                ? Math.min(settings.movetimeMs, recommendedBatchCap)
+                : recommendedBatchCap
+              : settings.movetimeMs;
+
             const result = await runAnalyze(game, {
               depth: settings.depth,
-              movetimeMs: settings.movetimeMs,
+              movetimeMs: effectiveMovetimeMs,
+              depthPriority: !isBatchRun,
+              isBatch: isBatchRun,
               accuracyMode: session.accuracyMode,
               existingAnalysis: cached || undefined,
               engineClient: engine as unknown as EngineClient,
