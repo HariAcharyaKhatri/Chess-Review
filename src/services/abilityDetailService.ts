@@ -78,7 +78,7 @@ export interface BatchAbilityOverview {
 
 const DIMENSION_MEANINGS: Record<RadarDimensionKey, string> = {
   opening:
-    'Accuracy and preparation quality across opening phase decisions (plies 1-24 before major simplification), excluding forced/unevaluated moves.',
+    'Mean accuracy across finite, evaluated, non-forced opening-phase decisions. Separate from recorded line depth and memorized opening recall.',
   middlegame:
     'Piece coordination, calculation, and advantage maintenance during middlegame combat before endgame reduction.',
   endgame:
@@ -120,7 +120,7 @@ function moveBelongsToDimension(m: MoveAnalysis, key: RadarDimensionKey): boolea
   if (m.isEvaluated === false || m.classification === 'unevaluated') return false;
   switch (key) {
     case 'opening':
-      return m.phase === 'opening' || m.ply <= 20;
+      return m.phase === 'opening';
     case 'middlegame':
       return m.phase === 'middlegame';
     case 'endgame':

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { formatPercent } from '../../chess/accuracyCore.mjs';
 import {
   ArrowLeft,
   ArrowRight,
@@ -810,7 +811,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
               {
                 label: 'Win Rate',
                 isNumeric: careerAggregate.winRate !== null,
-                value: careerAggregate.winRate !== null ? `${careerAggregate.winRate}%` : 'Unavailable',
+                value: careerAggregate.winRate !== null ? formatPercent(careerAggregate.winRate) : 'Unavailable',
                 valueTone: 'text-ink',
                 sub:
                   completedGames > 0
@@ -825,14 +826,15 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                 isNumeric: careerAggregate.analysedGames > 0 && careerAggregate.averageAccuracy !== null,
                 value:
                   careerAggregate.analysedGames > 0 && careerAggregate.averageAccuracy !== null
-                    ? `${careerAggregate.averageAccuracy}%`
+                    ? formatPercent(careerAggregate.averageAccuracy)
                     : 'Not analysed',
                 valueTone: 'text-accent',
                 sub:
                   careerAggregate.analysedGames > 0
-                    ? `W: ${careerAggregate.whiteRecord.avgAccuracy ?? 'N/A'}% • B: ${
-                        careerAggregate.blackRecord.avgAccuracy ?? 'N/A'
-                      }%`
+                    ? `W: ${formatPercent(careerAggregate.whiteRecord.avgAccuracy, 'N/A')} • B: ${formatPercent(
+                        careerAggregate.blackRecord.avgAccuracy,
+                        'N/A'
+                      )}`
                     : 'Pending analysis',
                 subMono: true,
               },
@@ -944,7 +946,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                       className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge text-sm"
                     >
                       <span className="font-semibold text-ink">{s.label}</span>
-                      <strong className="font-mono text-accent">{s.score}%</strong>
+                      <strong className="font-mono text-accent">{formatPercent(s.score)}</strong>
                     </div>
                   ))}
                 </div>
@@ -964,7 +966,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                         className="flex items-center justify-between p-3 rounded-xl bg-surface-subtle border border-edge text-sm"
                       >
                         <span className="font-semibold text-ink">{s.label}</span>
-                        <strong className="font-mono text-amber-400">{s.score}%</strong>
+                        <strong className="font-mono text-amber-400">{formatPercent(s.score)}</strong>
                       </div>
                     ))}
                   </div>
@@ -1154,7 +1156,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-bold text-ink">{s.label}</span>
                       <span className="font-mono text-sm font-extrabold text-accent">
-                        {s.score !== null ? `${s.score}%` : 'Unavailable'}
+                        {s.score !== null ? formatPercent(s.score) : 'Unavailable'}
                       </span>
                     </div>
                     <p className="text-xs text-ink-secondary">{s.evidence}</p>
@@ -1226,10 +1228,10 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     <strong className="text-sm text-ink">{tc.timeClass}</strong>
                     <span className="font-mono text-xs text-ink-muted">{tc.games} games</span>
                   </div>
-                  <div className="text-lg font-extrabold font-mono text-accent">{tc.winRate}% win</div>
+                  <div className="text-lg font-extrabold font-mono text-accent">{formatPercent(tc.winRate)} win</div>
                   <div className="text-xs font-mono text-ink-secondary">
                     {tc.wins}W / {tc.draws}D / {tc.losses}L •{' '}
-                    {tc.averageAccuracy !== null ? `${tc.averageAccuracy}% acc` : 'Unanalysed'}
+                    {tc.averageAccuracy !== null ? `${formatPercent(tc.averageAccuracy)} acc` : 'Unanalysed'}
                   </div>
                 </div>
               ))}
@@ -1276,8 +1278,8 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
                     <span className="text-ink-secondary">
                       {op.wins}W / {op.draws}D / {op.losses}L
                     </span>
-                    <strong className={op.winRate >= 50 ? 'text-accent' : 'text-rose-400'}>{op.winRate}%</strong>
-                    {op.averageAccuracy !== null && <span className="text-ink">{op.averageAccuracy}% acc</span>}
+                    <strong className={op.winRate >= 50 ? 'text-accent' : 'text-rose-400'}>{formatPercent(op.winRate)}</strong>
+                    {op.averageAccuracy !== null && <span className="text-ink">{formatPercent(op.averageAccuracy)} acc</span>}
                     <Link
                       to={`/openings?eco=${encodeURIComponent(op.eco)}`}
                       className="px-2.5 py-1 rounded-lg bg-surface-raised border border-edge text-ink font-sans font-semibold hover:bg-surface-hover"

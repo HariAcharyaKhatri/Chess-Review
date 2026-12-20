@@ -56,15 +56,10 @@ export class ClassificationService {
       };
     }
 
-    // 3. Verified Book opening moves (from verified openings database only)
-    if (isBook) {
-      return {
-        classification: 'book',
-        commentary: `Book move. Standard opening theory (${san}).`,
-      };
-    }
-
     // 3. Engine First Choice Check (Must always take priority over blunder/mistake thresholds)
+    // NOTE: Phase 11.1 — Catalogue membership (`isBook`) is tracked independently from engine quality.
+    // A recorded opening move (e.g. traps, Fool's Mate 2.g4) MUST NEVER hide a forced, missed-win,
+    // mate, blunder, mistake, or inaccuracy verdict or award automatic 100% accuracy.
     const isEngineFirstChoice =
       Boolean(context.uci && bestMove && context.uci.toLowerCase() === bestMove.toLowerCase()) ||
       Boolean(bestMoveSan && san === bestMoveSan);
@@ -111,7 +106,9 @@ export class ClassificationService {
     if (isEngineFirstChoice || centipawnLoss <= 10) {
       return {
         classification: 'best',
-        commentary: `Best move. Finds Stockfish's top continuation (${san}).`,
+        commentary: isBook
+          ? `Best move (recorded opening line: ${san}). Finds Stockfish's top continuation.`
+          : `Best move. Finds Stockfish's top continuation (${san}).`,
       };
     }
 

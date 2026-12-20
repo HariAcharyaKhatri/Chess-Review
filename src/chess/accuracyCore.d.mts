@@ -10,6 +10,13 @@ import type {
 export declare const ACCURACY_CORE_VERSION: string;
 export declare function getAccuracyVersion(mode?: AccuracyMode): string;
 export declare function isValidScore(score?: EngineScore | null): score is EngineScore;
+export declare function formatPercent(value: number | null | undefined, unavailableLabel?: string): string;
+export declare function formatPercentPointsDelta(value: number | null | undefined, unavailableLabel?: string): string;
+export declare function formatRatioPercent(
+  numerator: number | null | undefined,
+  denominator: number | null | undefined,
+  unavailableLabel?: string
+): string;
 export declare function formatAccuracy(value: number | null | undefined, unavailableLabel?: string): string;
 export declare function scoreToCentipawns(score: EngineScore): number;
 export declare function centipawnsToWinProb(cp: number): number;

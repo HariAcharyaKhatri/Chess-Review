@@ -248,7 +248,7 @@ export class SkillAssessmentService {
       n >= minN ? Math.round((sum / n) * 10) / 10 : null;
 
     const sufficientGames = totalGamesMatched >= 2;
-    const openingScore = sufficientGames ? meanFromSum(openingSum, openingN, 8) : null;
+    const openingScore = meanFromSum(openingSum, openingN, 6);
     const endgameScore = sufficientGames ? meanFromSum(endgameSum, endgameN, 8) : null;
     const conversionScore = sufficientGames ? meanFromSum(conversionSum, conversionN, 6) : null;
     const defensiveResilienceScore = sufficientGames ? meanFromSum(defensiveSum, defensiveN, 6) : null;
@@ -260,12 +260,12 @@ export class SkillAssessmentService {
     const skills: SkillMetric[] = [
       {
         key: 'opening',
-        label: 'Opening Knowledge',
+        label: 'Opening Accuracy',
         score: openingScore,
         sampleSize: openingN,
-        methodology: 'Mean non-forced move accuracy during opening plies.',
+        methodology: 'Mean non-forced evaluated move accuracy during opening phase (independent of line depth and recall).',
         evidence: `${openingN} evaluated opening moves across ${totalGamesMatched} game(s).`,
-        limitations: 'Requires >= 2 games and >= 8 opening moves.',
+        limitations: 'Requires >= 6 evaluated opening moves (single-game radar uses >= 2). Does not measure memorized recall.',
       },
       {
         key: 'blunder_avoidance',

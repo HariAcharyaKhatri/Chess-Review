@@ -260,7 +260,8 @@ export class ReviewPipeline {
         : 0;
 
       const currentSanPrefix = moves.slice(0, i + 1).map((m) => m.san);
-      const isBook = hasValidScores && i < 20 && isOpeningBookMove(currentSanPrefix);
+      // Track recorded opening catalogue membership independently from engine quality (no ply < 20 cutoff).
+      const isBook = isOpeningBookMove(currentSanPrefix);
 
       let moveAccuracy: number | null = null;
 

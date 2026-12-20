@@ -10,6 +10,9 @@ import {
 import {
   getAccuracyVersion,
   isValidScore,
+  formatPercent,
+  formatPercentPointsDelta,
+  formatRatioPercent,
   formatAccuracy,
   scoreToCentipawns,
   centipawnsToWinProb,
@@ -43,6 +46,22 @@ export class AccuracyService {
 
   static isValidScore(score?: EngineScore | null): score is EngineScore {
     return isValidScore(score);
+  }
+
+  static formatPercent(value: number | null | undefined, unavailableLabel = '—'): string {
+    return formatPercent(value, unavailableLabel);
+  }
+
+  static formatPercentPointsDelta(value: number | null | undefined, unavailableLabel = '—'): string {
+    return formatPercentPointsDelta(value, unavailableLabel);
+  }
+
+  static formatRatioPercent(
+    numerator: number | null | undefined,
+    denominator: number | null | undefined,
+    unavailableLabel = '—'
+  ): string {
+    return formatRatioPercent(numerator, denominator, unavailableLabel);
   }
 
   static formatAccuracy(value: number | null | undefined, unavailableLabel = 'N/A'): string {

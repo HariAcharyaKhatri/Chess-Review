@@ -11,6 +11,7 @@ import { RadarMetricsService } from '../services/radarMetricsService';
 import { RadarChart } from '../components/RadarChart/RadarChart';
 import { RADAR_SERIES_PALETTE, RadarSeriesInput } from '../components/RadarChart/radarGeometry';
 import { buildPlayerRoute } from '../utils/routes';
+import { formatPercent, formatPercentPointsDelta } from '../chess/accuracyCore.mjs';
 import {
   Scale,
   AlertCircle,
@@ -673,7 +674,7 @@ export const ComparePage: React.FC = () => {
                       <span className="text-xs text-slate-400 block mb-1">Average Accuracy</span>
                       <span className="text-2xl font-extrabold text-white font-mono">
                         {comparison.oldestSample.analyzedGames > 0
-                          ? `${comparison.oldestSample.avgAccuracy}%`
+                          ? formatPercent(comparison.oldestSample.avgAccuracy, 'Not analyzed')
                           : <span className="text-base text-slate-400">Not analyzed</span>}
                       </span>
                     </div>
@@ -681,7 +682,7 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <span className="text-xs text-slate-400 block mb-1">Win Rate</span>
                       <span className="text-2xl font-extrabold text-white font-mono">
-                        {comparison.oldestSample.winRate}%
+                        {formatPercent(comparison.oldestSample.winRate)}
                       </span>
                     </div>
 
@@ -725,20 +726,19 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Average Accuracy</span>
-                        {hasAnalyzedCohorts && comparison.deltaAccuracy !== null && comparison.deltaAccuracy !== 0 && (
+                        {hasAnalyzedCohorts && comparison.deltaAccuracy !== null && Math.round(comparison.deltaAccuracy * 10) / 10 !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaAccuracy > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
                             }`}
                           >
-                            {comparison.deltaAccuracy > 0 ? '+' : ''}
-                            {comparison.deltaAccuracy}%
+                            {formatPercentPointsDelta(comparison.deltaAccuracy)}
                           </span>
                         )}
                       </div>
                       <span className="text-2xl font-extrabold text-emerald-400 font-mono">
                         {comparison.recentSample.analyzedGames > 0
-                          ? `${comparison.recentSample.avgAccuracy}%`
+                          ? formatPercent(comparison.recentSample.avgAccuracy, 'Not analyzed')
                           : <span className="text-base text-slate-400">Not analyzed</span>}
                       </span>
                     </div>
@@ -746,19 +746,18 @@ export const ComparePage: React.FC = () => {
                     <div className="bg-slate-950/60 p-3 sm:p-4 rounded-xl border border-slate-800/80">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-slate-400 block mb-1">Win Rate</span>
-                        {comparison.deltaWinRate !== 0 && (
+                        {Math.round(comparison.deltaWinRate * 10) / 10 !== 0 && (
                           <span
                             className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded ${
                               comparison.deltaWinRate > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
                             }`}
                           >
-                            {comparison.deltaWinRate > 0 ? '+' : ''}
-                            {comparison.deltaWinRate}%
+                            {formatPercentPointsDelta(comparison.deltaWinRate)}
                           </span>
                         )}
                       </div>
                       <span className="text-2xl font-extrabold text-white font-mono">
-                        {comparison.recentSample.winRate}%
+                        {formatPercent(comparison.recentSample.winRate)}
                       </span>
                     </div>
 
@@ -833,18 +832,18 @@ export const ComparePage: React.FC = () => {
                       />
                       <div>
                         <div className="font-bold text-slate-200">
-                          {(comparison.deltaAccuracy ?? 0) > 0
+                          {Math.round((comparison.deltaAccuracy ?? 0) * 10) / 10 > 0
                             ? 'Accuracy Gained'
-                            : (comparison.deltaAccuracy ?? 0) < 0
+                            : Math.round((comparison.deltaAccuracy ?? 0) * 10) / 10 < 0
                             ? 'Accuracy Change'
                             : 'Accuracy Unchanged'}
                         </div>
                         <div className="text-slate-400 text-[11px]">
-                          {(comparison.deltaAccuracy ?? 0) > 0
-                            ? `Up by ${comparison.deltaAccuracy}% compared to early games.`
-                            : (comparison.deltaAccuracy ?? 0) < 0
-                            ? `Down by ${Math.abs(comparison.deltaAccuracy!)}% across cohorts.`
-                            : 'No measurable difference (0.0%) between cohorts.'}
+                          {Math.round((comparison.deltaAccuracy ?? 0) * 10) / 10 > 0
+                            ? `Up by ${formatPercentPointsDelta(comparison.deltaAccuracy)} compared to early games.`
+                            : Math.round((comparison.deltaAccuracy ?? 0) * 10) / 10 < 0
+                            ? `Down by ${formatPercentPointsDelta(comparison.deltaAccuracy).replace('-', '')} across cohorts.`
+                            : 'No measurable difference (0 pp) between cohorts.'}
                         </div>
                       </div>
                     </div>
@@ -1185,9 +1184,9 @@ export const ComparePage: React.FC = () => {
                     </div>
                     <div className="font-mono text-slate-300 space-y-1">
                       <div>Coverage: {side.agg.analysedGames} analysed / {side.agg.totalImportedGames} games</div>
-                      <div>Record: {side.agg.wins}W / {side.agg.draws}D / {side.agg.losses}L ({side.agg.winRate ?? 'N/A'}%)</div>
-                      <div>Accuracy: {side.agg.averageAccuracy ?? 'N/A'}% • ACPL: {side.agg.averageAcpl ?? 'N/A'} cp</div>
-                      <div>Best Move Rate: {side.agg.bestMoveRate ?? 'N/A'}% • Blunders/g: {side.agg.blundersPerGame ?? 'N/A'}</div>
+                      <div>Record: {side.agg.wins}W / {side.agg.draws}D / {side.agg.losses}L ({formatPercent(side.agg.winRate, 'N/A')})</div>
+                      <div>Accuracy: {formatPercent(side.agg.averageAccuracy, 'N/A')} • ACPL: {side.agg.averageAcpl ?? 'N/A'} cp</div>
+                      <div>Best Move Rate: {formatPercent(side.agg.bestMoveRate, 'N/A')} • Blunders/g: {side.agg.blundersPerGame ?? 'N/A'}</div>
                       {side.id && Object.values(side.id.currentRatings).slice(0, 3).map((r) => (
                         <div key={r.format} className="text-[11px] text-slate-400">
                           {r.label}: <strong className="text-slate-200">{r.currentRating ?? 'N/A'}</strong>

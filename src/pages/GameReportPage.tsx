@@ -790,10 +790,10 @@ export const GameReportPage: React.FC = () => {
                           [
                             'Best-Move Match Rate',
                             gameIntelligence.summary.whitePerformance.bestMoveRate !== null
-                              ? `${gameIntelligence.summary.whitePerformance.bestMoveRate}%`
+                              ? AccuracyService.formatPercent(gameIntelligence.summary.whitePerformance.bestMoveRate, 'N/A')
                               : 'N/A',
                             gameIntelligence.summary.blackPerformance.bestMoveRate !== null
-                              ? `${gameIntelligence.summary.blackPerformance.bestMoveRate}%`
+                              ? AccuracyService.formatPercent(gameIntelligence.summary.blackPerformance.bestMoveRate, 'N/A')
                               : 'N/A',
                           ],
                           [
@@ -1114,7 +1114,7 @@ export const GameReportPage: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-2 px-3 text-slate-300 font-semibold">
-                            {m.accuracy !== null ? `${m.accuracy}%` : '—'}
+                            {m.accuracy !== null ? AccuracyService.formatPercent(m.accuracy) : '—'}
                           </td>
                           <td className={`py-2 px-3 font-semibold ${m.centipawnLoss > 50 ? 'text-rose-400' : 'text-slate-400'}`}>
                             {m.centipawnLoss > 0 ? `-${m.centipawnLoss} cp` : '0 cp'}

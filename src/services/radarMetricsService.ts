@@ -110,10 +110,10 @@ export class RadarMetricsService {
     return [
       {
         key: 'opening',
-        label: 'Opening Knowledge',
+        label: 'Opening Accuracy',
         score: perf.openingEvaluatedCount >= minOpening ? perf.openingAccuracy : null,
         sampleSize: perf.openingEvaluatedCount,
-        formula: 'Mean accuracy of non-forced evaluated opening moves.',
+        formula: 'Mean accuracy of non-forced evaluated opening-phase moves (independent of catalogue depth or recall).',
         evidence: `${perf.openingEvaluatedCount} opening move(s) evaluated (${contextNote}).`,
         scope,
         unavailableReason: perf.openingEvaluatedCount < minOpening ? `Requires >= ${minOpening} evaluated opening moves.` : undefined,
@@ -343,7 +343,7 @@ export class RadarMetricsService {
     return [
       {
         key: 'opening',
-        label: 'Opening Knowledge',
+        label: 'Opening Accuracy',
         score: openN >= 6 ? round1(openSum / openN) : null,
         sampleSize: openN,
         formula: 'Weighted mean accuracy across evaluated opening moves.',

@@ -19,10 +19,46 @@ export function isValidScore(score) {
   );
 }
 
+export function formatPercent(value, unavailableLabel = '—') {
+  if (value === null || value === undefined || typeof value !== 'number' || !Number.isFinite(value)) {
+    return unavailableLabel;
+  }
+  const rounded = Math.round(value * 10) / 10;
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+  const text = Number.isInteger(normalized) ? `${normalized}` : normalized.toFixed(1).replace(/\.0$/, '');
+  return `${text}%`;
+}
+
+export function formatPercentPointsDelta(value, unavailableLabel = '—') {
+  if (value === null || value === undefined || typeof value !== 'number' || !Number.isFinite(value)) {
+    return unavailableLabel;
+  }
+  const rounded = Math.round(value * 10) / 10;
+  const normalized = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+  const absText = Number.isInteger(normalized)
+    ? `${Math.abs(normalized)}`
+    : Math.abs(normalized).toFixed(1).replace(/\.0$/, '');
+  if (normalized === 0) return '0 pp';
+  return normalized > 0 ? `+${absText} pp` : `-${absText} pp`;
+}
+
+export function formatRatioPercent(numerator, denominator, unavailableLabel = '—') {
+  if (
+    numerator === null ||
+    numerator === undefined ||
+    denominator === null ||
+    denominator === undefined ||
+    !Number.isFinite(numerator) ||
+    !Number.isFinite(denominator) ||
+    denominator <= 0
+  ) {
+    return unavailableLabel;
+  }
+  return formatPercent((numerator / denominator) * 100, unavailableLabel);
+}
+
 export function formatAccuracy(value, unavailableLabel = 'N/A') {
-  return value !== null && value !== undefined && Number.isFinite(value)
-    ? `${value}%`
-    : unavailableLabel;
+  return formatPercent(value, unavailableLabel);
 }
 
 export function scoreToCentipawns(score) {

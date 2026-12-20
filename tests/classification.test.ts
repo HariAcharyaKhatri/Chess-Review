@@ -104,7 +104,7 @@ describe('ClassificationService', () => {
     expect(['good', 'excellent']).toContain(res.classification);
   });
 
-  it('classifies verified opening book moves as book', () => {
+  it('keeps engine quality classification primary while noting recorded opening moves', () => {
     const res = ClassificationService.classifyMove({
       san: 'e5',
       uci: 'e7e5',
@@ -122,6 +122,7 @@ describe('ClassificationService', () => {
       isBook: true,
     });
 
-    expect(res.classification).toBe('book');
+    expect(res.classification).toBe('best');
+    expect(res.commentary).toContain('recorded opening line');
   });
 });

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { RadarDimensionKey, RadarDimensionScore } from '../../types/playerIntelligence';
 import { RADAR_AXIS_PRESETS } from '../../services/radarMetricsService';
+import { formatPercent } from '../../chess/accuracyCore.mjs';
 import {
   buildSeriesPolygonGeometry,
   clearRadarUiPreferences,
@@ -902,7 +903,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
                               fontSize="10"
                               fontWeight="700"
                             >
-                              {p.score}%
+                              {formatPercent(p.score)}
                             </text>
                           )}
                         </g>
@@ -943,7 +944,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
                     />
                     <span className="text-slate-300">{e.series.name}:</span>
                     <strong style={{ color: e.series.color }}>
-                      {e.metric && e.metric.score !== null ? `${e.metric.score}%` : 'Unavailable'}
+                      {e.metric && e.metric.score !== null ? formatPercent(e.metric.score) : 'Unavailable'}
                     </strong>
                     {e.metric && (
                       <span className="text-slate-500">({e.metric.sampleSize} moves)</span>
@@ -1014,7 +1015,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
                       {rowMetrics.map(({ series: s, metric }) => (
                         <td key={s.id} className="py-1.5 px-2 font-mono font-bold">
                           {metric && metric.score !== null ? (
-                            <span style={{ color: s.color }}>{metric.score}%</span>
+                            <span style={{ color: s.color }}>{formatPercent(metric.score)}</span>
                           ) : (
                             <span className="text-slate-500 text-[11px]" title={metric?.unavailableReason}>
                               Unavailable
@@ -1063,7 +1064,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
                       return (
                         <td key={s.id} className="py-1.5 px-2 font-mono font-bold">
                           {metric && metric.score !== null ? (
-                            <span style={{ color: s.color }}>{metric.score}%</span>
+                            <span style={{ color: s.color }}>{formatPercent(metric.score)}</span>
                           ) : (
                             <span className="text-slate-500 text-[11px]" title={metric?.unavailableReason}>
                               Unavailable

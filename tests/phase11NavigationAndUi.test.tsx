@@ -322,7 +322,7 @@ describe('Phase 11 (2/3): Mobile-First Nav, Flow Simplification & Scoped Batch P
       </MemoryRouter>
     );
     await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Opening Knowledge' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Opening Accuracy' })).toBeInTheDocument()
     );
     expect(screen.getByText(/At least 6 comparable analysed games/i)).toBeInTheDocument();
     expect(rAbility.container.querySelector('a[href*="/review?gameId="][href*="ply=0"]')).toBeTruthy();
