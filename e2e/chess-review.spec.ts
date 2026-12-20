@@ -953,8 +953,9 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
     await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
     await page.getByRole('button', { name: /Import & Analyse Selected \(3\)/i }).click();
     await expect(page).toHaveURL(/#\/analysis/);
+    await expect(page.getByRole('heading', { name: 'Batch Analysis' })).toBeVisible({ timeout: 10000 });
 
-    await expect(page.getByText('ParUser')).toBeVisible();
+    await expect(page.getByText('ParUser', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: /Advanced/i }).click();
     await page.getByRole('button', { name: /Fast \(d10\)/i }).click();
     await page.getByRole('button', { name: /Start Analysis/i }).click();

@@ -190,9 +190,9 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({
               aria-label="Personal batch accuracy summary"
               className="bg-surface border border-edge rounded-2xl p-4 space-y-3"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted truncate">
                     {effectiveScope.username} Accuracy
                   </div>
                   <div

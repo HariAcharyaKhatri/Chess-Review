@@ -1078,7 +1078,7 @@ export function computePersonalBatchMetrics(params: {
 
   const mean = (arr: number[]): number | null => {
     if (arr.length === 0) return null;
-    return arr.reduce((a, b) => a + b, 0) / arr.length;
+    return Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10;
   };
 
   const overallAccuracy =
