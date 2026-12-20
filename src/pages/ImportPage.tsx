@@ -28,6 +28,13 @@ import {
 } from '../utils/routes';
 import { PlayerIdentityService } from '../services/playerIdentityService';
 import { deriveBatchRoster } from '../chess/personalBatchSelector';
+import {
+  buildOpeningMetadataCache,
+  getOpeningDatabaseState,
+  loadOpeningDatabase,
+  subscribeOpeningDatabase,
+  traceOpeningFromParsedMoves,
+} from '../chess/openings';
 
 const SAMPLE_PGN = `[Event "Tata Steel Masters"]
 [Site "Wijk aan Zee NED"]
@@ -95,6 +102,34 @@ export const ImportPage: React.FC = () => {
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
 
   const uploadSeqRef = useRef(0);
+  const [openingDbStatus, setOpeningDbStatus] = useState(() => getOpeningDatabaseState().status);
+
+  useEffect(() => {
+    const unsub = subscribeOpeningDatabase(() =>
+      setOpeningDbStatus(getOpeningDatabaseState().status)
+    );
+    void loadOpeningDatabase();
+    return unsub;
+  }, []);
+
+  // Instant opening recognition in memory for preview rows (no Stockfish, no IndexedDB write!)
+  const previewOpeningMeta = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof buildOpeningMetadataCache>>();
+    if (openingDbStatus !== 'ready' || pendingGames.length === 0) return map;
+    for (const g of pendingGames) {
+      try {
+        const parsed = PgnParser.parseGame(g.pgn, g.id);
+        const trace = traceOpeningFromParsedMoves(parsed.moves, {
+          startFen: g.initialFen || parsed.metadata.initialFen,
+        });
+        const cached = buildOpeningMetadataCache(trace, g.initialFen || parsed.metadata.initialFen || '');
+        if (cached) map.set(g.id, cached);
+      } catch {
+        // Ignore unparseable preview PGN
+      }
+    }
+    return map;
+  }, [openingDbStatus, pendingGames]);
 
   const RETRIEVED_PAGE_SIZE = 10;
   const retrievedTotalPages = Math.max(1, Math.ceil(retrievedGames.length / RETRIEVED_PAGE_SIZE));
@@ -694,10 +729,30 @@ export const ImportPage: React.FC = () => {
                     <div className="text-sm font-medium text-ink truncate">
                       {g.white} vs {g.black}
                     </div>
-                    <div className="text-xs text-ink-muted truncate">
-                      {g.result} · {g.timeControlDisplay || g.timeClass} · {g.plyCount} plies
-                      {g.openingName ? ` · ${g.openingName}` : ''}
-                    </div>
+                    {(() => {
+                      const om = previewOpeningMeta.get(g.id);
+                      const openingLabel = om?.openingName
+                        ? `${om.openingName}${om.eco ? ` (${om.eco})` : ''}`
+                        : g.openingName ||
+                          (openingDbStatus === 'loading' || openingDbStatus === 'idle'
+                            ? 'Identifying opening…'
+                            : '');
+                      return (
+                        <>
+                          <div className="text-xs text-ink-muted truncate">
+                            {g.result} · {g.timeControlDisplay || g.timeClass} · {g.plyCount} plies
+                            {openingLabel ? ` · ${openingLabel}` : ''}
+                          </div>
+                          {om && om.matchedPlies > 0 && (
+                            <div className="text-[11px] text-ink-secondary truncate mt-0.5 tabular-nums">
+                              Recorded theory: {om.matchedPlies} plies ({om.whiteBookMoves}W / {om.blackBookMoves}B)
+                              {om.firstOutsideMove ? ` · First unlisted: ${om.firstOutsideMove}` : ''}
+                              {' · Engine analysis: Pending'}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </label>
               );
