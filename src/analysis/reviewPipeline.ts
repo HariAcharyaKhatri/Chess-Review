@@ -21,6 +21,7 @@ export interface AnalysisPipelineOptions {
   depth: number;
   movetimeMs?: number;
   depthPriority?: boolean;
+  nodeLimit?: number;
   isBatch?: boolean;
   accuracyMode?: AccuracyMode;
   multipv?: number;
@@ -48,6 +49,7 @@ export class ReviewPipeline {
       depth,
       movetimeMs = 0,
       depthPriority = true,
+      nodeLimit = 0,
       isBatch = false,
       accuracyMode = 'standard',
       multipv = 1,
@@ -159,6 +161,7 @@ export class ReviewPipeline {
             multipv,
             depthPriority,
             timeLimitMs: depthPriority ? 0 : movetimeMs,
+            nodeLimit,
           }
         : null;
       if (sharedEvalCache && cacheKey) {
@@ -172,6 +175,7 @@ export class ReviewPipeline {
         depth,
         timeLimitMs: depthPriority ? 0 : movetimeMs,
         depthPriority,
+        nodeLimit,
         multipv,
         onTelemetry,
         signal,
@@ -269,7 +273,7 @@ export class ReviewPipeline {
             evalBefore?.score?.type === 'mate' || evalAfter?.score?.type === 'mate';
 
           const needsRootSearch = isBatch
-            ? isMateTransition || prelimCpl >= 120 || prelimDeltaWp >= 12
+            ? isMateTransition || (prelimCpl >= 200 && prelimDeltaWp >= 18)
             : prelimCpl >= 15 || prelimDeltaWp >= 2 || isMateTransition;
 
           if (!evalAfter.isTerminal && move.uci && needsRootSearch) {
@@ -278,6 +282,7 @@ export class ReviewPipeline {
                 depth,
                 timeLimitMs: depthPriority ? 0 : movetimeMs,
                 depthPriority,
+                nodeLimit,
                 multipv: 1,
                 searchMoves: [move.uci],
                 signal,

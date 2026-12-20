@@ -9,6 +9,7 @@ export interface SharedEvalCacheKeyParams {
   multipv: number;
   depthPriority: boolean;
   timeLimitMs: number;
+  nodeLimit?: number;
   hasSearchMovesRestriction?: boolean;
   hasRepetitionContext?: boolean;
 }
@@ -56,7 +57,7 @@ export class SharedEvalCache {
     // Include placement, side, castling, ep, AND halfmove clock (50-move rule)
     const positionKey = fenParts.slice(0, 5).join(' ');
     const engineKey = `${params.engineId}|${params.engineBuild || ''}|${params.nnueNetwork || ''}`;
-    const budgetKey = params.depthPriority ? 'dp' : `t:${params.timeLimitMs}`;
+    const budgetKey = `${params.depthPriority ? 'dp' : `t:${params.timeLimitMs}`}|n:${params.nodeLimit || 0}`;
     return `${positionKey}||${engineKey}||${budgetKey}`;
   }
 

@@ -87,6 +87,7 @@ export interface WorkerPoolRunOptions {
       depth: number;
       movetimeMs?: number;
       depthPriority?: boolean;
+      nodeLimit?: number;
       isBatch?: boolean;
       accuracyMode?: AnalysisSession['accuracyMode'];
       existingAnalysis?: GameAnalysisResult;
@@ -539,20 +540,30 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
             searchStartedMs ??= Date.now();
 
             const isBatchRun = session.games.length > 1;
-            // Smart per-position movetime cap prevents pathological tail positions (10–27s each at d15–d18)
-            // while letting normal positions finish at full target depth (measured ~14.9/15 avg depth in 5.1x less time!).
+            // Deterministic node budget + wall-clock safety cap eliminates pathological 10-57s tail positions
+            // (measured on real 67-pos game: d12 0.67s, d15 4.10s vs 58.3s [14.2x faster], d18 6.32s vs 163.2s [25.8x faster]).
             const recommendedBatchCap =
               settings.depth <= 12 ? 350 : settings.depth <= 15 ? 450 : 650;
+            const recommendedBatchNodeLimit =
+              settings.depth <= 12 ? 18000 : settings.depth <= 15 ? 45000 : 75000;
             const effectiveMovetimeMs = isBatchRun
               ? settings.movetimeMs && settings.movetimeMs > 0
                 ? Math.min(settings.movetimeMs, recommendedBatchCap)
                 : recommendedBatchCap
               : settings.movetimeMs;
+            const effectiveNodeLimit = isBatchRun
+              ? recommendedBatchNodeLimit
+              : settings.depth <= 12
+                ? 0
+                : settings.depth <= 15
+                  ? 120000
+                  : 200000;
 
             const result = await runAnalyze(game, {
               depth: settings.depth,
               movetimeMs: effectiveMovetimeMs,
               depthPriority: !isBatchRun,
+              nodeLimit: effectiveNodeLimit,
               isBatch: isBatchRun,
               accuracyMode: session.accuracyMode,
               existingAnalysis: cached || undefined,

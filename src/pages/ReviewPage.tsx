@@ -1439,10 +1439,13 @@ export const ReviewPage: React.FC = () => {
       setFullReviewProgress({ ply: 0, total: totalPlies, san: '' });
       let lastUiProgressAt = 0;
 
+      const singleNodeLimit = targetDepth <= 12 ? 0 : targetDepth <= 15 ? 120000 : 200000;
+
       const result = await ReviewPipeline.analyzeGame(targetGame, {
         depth: targetDepth,
         movetimeMs: settings.movetimeMs,
         depthPriority: true,
+        nodeLimit: singleNodeLimit,
         accuracyMode: settings.accuracyMode || 'standard',
         multipv: settings.multipv || 1,
         existingAnalysis: reusableAnalysis,

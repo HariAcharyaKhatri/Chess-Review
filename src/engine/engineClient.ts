@@ -20,6 +20,7 @@ export interface EvaluateOptions {
   depth?: number;
   timeLimitMs?: number;
   depthPriority?: boolean;
+  nodeLimit?: number;
   multipv?: number;
   searchMoves?: string[];
   onTelemetry?: (telemetry: EngineTelemetry) => void;
@@ -928,6 +929,7 @@ export class EngineClient {
     let depth = 12;
     let timeLimitMs = 3000;
     let depthPriority = false;
+    let nodeLimit = 0;
     let multipv = 1;
     let searchMoves: string[] | undefined;
     let onTelemetry: ((t: EngineTelemetry) => void) | undefined;
@@ -941,6 +943,7 @@ export class EngineClient {
       depth = optionsOrDepth.depth || 12;
       depthPriority = Boolean(optionsOrDepth.depthPriority);
       timeLimitMs = optionsOrDepth.timeLimitMs ?? (depthPriority ? 0 : 3000);
+      nodeLimit = Math.max(0, Math.floor(optionsOrDepth.nodeLimit || 0));
       multipv = Math.max(1, Math.min(5, optionsOrDepth.multipv || 1));
       searchMoves = optionsOrDepth.searchMoves;
       onTelemetry = optionsOrDepth.onTelemetry;
@@ -999,7 +1002,7 @@ export class EngineClient {
       }
 
       try {
-        return await this.executeSingleSearch(fen, depth, timeLimitMs, depthPriority, multipv, searchMoves, onTelemetry, signal);
+        return await this.executeSingleSearch(fen, depth, timeLimitMs, depthPriority, nodeLimit, multipv, searchMoves, onTelemetry, signal);
       } catch (err: any) {
         lastErr = err;
         if (err?.name === 'AbortError' || signal?.aborted || attempt === maxAttempts) {
@@ -1018,6 +1021,7 @@ export class EngineClient {
     depth: number,
     timeLimitMs: number,
     depthPriority: boolean,
+    nodeLimit: number,
     multipv: number,
     searchMoves?: string[],
     onTelemetry?: (t: EngineTelemetry) => void,
@@ -1088,10 +1092,14 @@ export class EngineClient {
       }, safetyTimeoutMs);
 
       this.worker?.postMessage(`position fen ${fen}`);
-      const baseGoCmd =
-        depthPriority || timeLimitMs <= 0
-          ? `go depth ${depth}`
-          : `go depth ${depth} movetime ${timeLimitMs}`;
+      const goParts: string[] = [`go depth ${depth}`];
+      if (nodeLimit > 0) {
+        goParts.push(`nodes ${nodeLimit}`);
+      }
+      if (!depthPriority && timeLimitMs > 0) {
+        goParts.push(`movetime ${timeLimitMs}`);
+      }
+      const baseGoCmd = goParts.join(' ');
       const safeMoves = (searchMoves || []).filter((m) => /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(m));
       const goCmd = safeMoves.length > 0 ? `${baseGoCmd} searchmoves ${safeMoves.join(' ')}` : baseGoCmd;
       this.worker?.postMessage(goCmd);

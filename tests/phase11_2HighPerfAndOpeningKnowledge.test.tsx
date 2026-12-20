@@ -368,7 +368,12 @@ describe('Phase 11.2 — Batch analysis speedup guards', () => {
     vi.spyOn(storageService, 'getAnalysisResult').mockResolvedValue(undefined);
     vi.spyOn(storageService, 'saveAnalysisResultWithHistory').mockImplementation(async (r) => r);
 
-    const capturedOpts: Array<{ depthPriority?: boolean; isBatch?: boolean; movetimeMs?: number }> = [];
+    const capturedOpts: Array<{
+      depthPriority?: boolean;
+      isBatch?: boolean;
+      movetimeMs?: number;
+      nodeLimit?: number;
+    }> = [];
     const mkGame = (id: string): GameMetadata => ({
       id,
       platform: 'manual',
@@ -419,6 +424,7 @@ describe('Phase 11.2 — Batch analysis speedup guards', () => {
           depthPriority: opts.depthPriority,
           isBatch: opts.isBatch,
           movetimeMs: opts.movetimeMs,
+          nodeLimit: opts.nodeLimit,
         });
         return {
           gameId: g.id,
@@ -446,6 +452,7 @@ describe('Phase 11.2 — Batch analysis speedup guards', () => {
       expect(o.isBatch).toBe(true);
       expect(o.depthPriority).toBe(false);
       expect(o.movetimeMs).toBeLessThanOrEqual(450);
+      expect(o.nodeLimit).toBe(45000);
     }
     vi.restoreAllMocks();
   });
