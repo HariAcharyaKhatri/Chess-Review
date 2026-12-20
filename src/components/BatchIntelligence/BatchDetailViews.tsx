@@ -92,7 +92,7 @@ export const BatchGamesView: React.FC<{
 }> = ({ session, personalStats, roster }) => {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'order' | 'acc_desc' | 'acc_asc' | 'date_desc'>('order');
-  const [filterScope, setFilterScope] = useState<'all' | 'analysed' | 'focus_only'>('all');
+  const [filterScope, setFilterScope] = useState<'all' | 'analysed' | 'focus_only'>('analysed');
   const [page, setPage] = useState(1);
 
   const filtered = useMemo(() => {
@@ -354,11 +354,24 @@ export const BatchOpponentsView: React.FC<{
     );
   }, [eligibleOpponents, selectedOppKey]);
 
+  const [showAllOpponents, setShowAllOpponents] = useState(false);
+
   const filteredOpponents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return eligibleOpponents;
-    return eligibleOpponents.filter((o) => o.username.toLowerCase().includes(q));
+    const base = [...eligibleOpponents].sort(
+      (a, b) =>
+        b.gamesAgainstFocus - a.gamesAgainstFocus ||
+        a.username.localeCompare(b.username) ||
+        a.playerId.localeCompare(b.playerId)
+    );
+    if (!q) return base;
+    return base.filter((o) => o.username.toLowerCase().includes(q));
   }, [eligibleOpponents, search]);
+
+  const displayedOpponents = useMemo(
+    () => (showAllOpponents || search.trim() ? filteredOpponents : filteredOpponents.slice(0, 5)),
+    [filteredOpponents, showAllOpponents, search]
+  );
 
   // Scoped Opponent Drill-Down View
   if (selectedOpp && focusScope) {
@@ -491,30 +504,43 @@ export const BatchOpponentsView: React.FC<{
           </p>
         </div>
       ) : (
-        <div className="bg-surface border border-edge rounded-2xl divide-y divide-edge overflow-hidden">
-          {filteredOpponents.map((opp) => (
-            <button
-              key={opp.playerId}
-              type="button"
-              onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.set('opponent', opp.playerId);
-                setSearchParams(next);
-              }}
-              className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[56px] hover:bg-surface-hover text-left transition-colors cursor-pointer"
-            >
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-ink truncate">{opp.username}</div>
-                <div className="text-xs text-ink-muted tabular-nums">
-                  {opp.gamesAgainstFocus} games · {opp.analysedAgainstFocus} analysed · Score{' '}
-                  {opp.focusScoreSummary.wins}W-{opp.focusScoreSummary.draws}D-
-                  {opp.focusScoreSummary.losses}L
+        <>
+          <div className="bg-surface border border-edge rounded-2xl divide-y divide-edge overflow-hidden">
+            {displayedOpponents.map((opp) => (
+              <button
+                key={opp.playerId}
+                type="button"
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.set('opponent', opp.playerId);
+                  setSearchParams(next);
+                }}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[56px] hover:bg-surface-hover text-left transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-ink truncate">{opp.username}</div>
+                  <div className="text-xs text-ink-muted tabular-nums">
+                    {opp.gamesAgainstFocus} games · {opp.analysedAgainstFocus} analysed · Score{' '}
+                    {opp.focusScoreSummary.wins}W-{opp.focusScoreSummary.draws}D-
+                    {opp.focusScoreSummary.losses}L
+                  </div>
                 </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
+                <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
+              </button>
+            ))}
+          </div>
+          {!search.trim() && filteredOpponents.length > 5 && (
+            <button
+              type="button"
+              onClick={() => setShowAllOpponents((prev) => !prev)}
+              className="w-full py-2.5 min-h-[44px] rounded-xl bg-surface border border-edge hover:bg-surface-hover text-xs font-semibold text-accent cursor-pointer"
+            >
+              {showAllOpponents
+                ? 'Show Top 5'
+                : `View All (${filteredOpponents.length} eligible opponents)`}
             </button>
-          ))}
-        </div>
+          )}
+        </>
       )}
 
       {roster.oneOffOpponentsCount > 0 && filteredOpponents.length > 0 && (

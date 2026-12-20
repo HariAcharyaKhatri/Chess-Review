@@ -15,9 +15,13 @@ interface InFlightWorkerSlot {
   attempt: number;
   currentPly: number;
   totalPlies: number;
+  positionFen?: string;
+  moveSan?: string;
+  turn?: 'w' | 'b';
   nps?: number;
   depth?: number;
   pv?: string[];
+  telemetry?: EngineTelemetry;
   abortCtrl: AbortController;
 }
 import { EngineClient } from '../engine/engineClient';
@@ -314,9 +318,13 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
         attempt: slot.attempt,
         currentPly: slot.currentPly,
         totalPlies: slot.totalPlies,
+        positionFen: slot.positionFen,
+        moveSan: slot.moveSan,
+        turn: slot.turn,
         nps: slot.nps,
         depth: slot.depth,
         pv: slot.pv,
+        telemetry: slot.telemetry,
       })
     );
 
@@ -332,12 +340,22 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       activeWorkers,
     };
 
+    // Update desktop preview atomically from ONE stable active slot snapshot; clear when idle.
     const primarySlot = activeWorkers[0];
     if (primarySlot) {
       session.currentPly = primarySlot.currentPly;
       session.totalPliesInCurrentGame = primarySlot.totalPlies;
+      session.currentPositionFen = primarySlot.positionFen;
+      session.currentMoveSan = primarySlot.moveSan;
+      session.currentTurn = primarySlot.turn;
+      session.telemetry = primarySlot.telemetry;
       const gIdx = session.games.findIndex((g) => g.id === primarySlot.gameId);
       if (gIdx >= 0) session.currentGameIndex = gIdx;
+    } else {
+      session.currentPositionFen = undefined;
+      session.currentMoveSan = undefined;
+      session.currentTurn = undefined;
+      session.telemetry = undefined;
     }
 
     const now = Date.now();
@@ -482,26 +500,50 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               engineClient: engine as unknown as EngineClient,
               resetEngineBeforeStart: isReused,
               onPositionStart: (ply, totalPlies, san, turn, fen) => {
-                if (!isCurrentRun()) return;
+                if (
+                  !isCurrentRun() ||
+                  signal.aborted ||
+                  gameAbort.signal.aborted ||
+                  attemptCounterByGame.get(game.id) !== attempt ||
+                  inFlight.get(workerIndex) !== slotRecord
+                ) {
+                  return;
+                }
                 slotRecord.currentPly = ply;
                 slotRecord.totalPlies = totalPlies;
-                session.currentMoveSan = san;
-                session.currentTurn = turn;
-                session.currentPositionFen = fen;
+                slotRecord.moveSan = san;
+                slotRecord.turn = turn;
+                slotRecord.positionFen = fen;
                 syncWorkerStats(false);
               },
               onProgress: (ply, totalPlies) => {
-                if (!isCurrentRun()) return;
+                if (
+                  !isCurrentRun() ||
+                  signal.aborted ||
+                  gameAbort.signal.aborted ||
+                  attemptCounterByGame.get(game.id) !== attempt ||
+                  inFlight.get(workerIndex) !== slotRecord
+                ) {
+                  return;
+                }
                 slotRecord.currentPly = ply;
                 slotRecord.totalPlies = totalPlies;
                 syncWorkerStats(false);
               },
               onTelemetry: (tele) => {
-                if (!isCurrentRun()) return;
+                if (
+                  !isCurrentRun() ||
+                  signal.aborted ||
+                  gameAbort.signal.aborted ||
+                  attemptCounterByGame.get(game.id) !== attempt ||
+                  inFlight.get(workerIndex) !== slotRecord
+                ) {
+                  return;
+                }
                 slotRecord.nps = tele.nps;
                 slotRecord.depth = tele.depth;
                 slotRecord.pv = tele.pv;
-                session.telemetry = tele;
+                slotRecord.telemetry = tele;
                 syncWorkerStats(false);
               },
               signal: gameAbort.signal,
@@ -644,6 +686,10 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
     signal.removeEventListener('abort', onParentAbort);
     cleanupAllWorkers();
     if (isCurrentRun()) {
+      session.currentPositionFen = undefined;
+      session.currentMoveSan = undefined;
+      session.currentTurn = undefined;
+      session.telemetry = undefined;
       session.workerStats = {
         busyWorkers: 0,
         readyWorkers: 0,

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Upload,
@@ -27,6 +27,7 @@ import {
   buildReviewRoute,
 } from '../utils/routes';
 import { PlayerIdentityService } from '../services/playerIdentityService';
+import { deriveBatchRoster } from '../chess/personalBatchSelector';
 
 const SAMPLE_PGN = `[Event "Tata Steel Masters"]
 [Site "Wijk aan Zee NED"]
@@ -83,6 +84,7 @@ export const ImportPage: React.FC = () => {
   const [retrievedGames, setRetrievedGames] = useState<GameMetadata[]>([]);
   const [newlySavedIds, setNewlySavedIds] = useState<Set<string>>(new Set());
   const [selectedRetrievedIds, setSelectedRetrievedIds] = useState<Set<string>>(new Set());
+  const [retrievedPage, setRetrievedPage] = useState(1);
   const [fetchedContext, setFetchedContext] = useState<{
     username?: string;
     playerId?: string;
@@ -93,6 +95,31 @@ export const ImportPage: React.FC = () => {
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
 
   const uploadSeqRef = useRef(0);
+
+  const RETRIEVED_PAGE_SIZE = 10;
+  const retrievedTotalPages = Math.max(1, Math.ceil(retrievedGames.length / RETRIEVED_PAGE_SIZE));
+  const safeRetrievedPage = Math.min(retrievedPage, retrievedTotalPages);
+  const visibleRetrievedGames = useMemo(
+    () =>
+      retrievedGames.slice(
+        (safeRetrievedPage - 1) * RETRIEVED_PAGE_SIZE,
+        safeRetrievedPage * RETRIEVED_PAGE_SIZE
+      ),
+    [retrievedGames, safeRetrievedPage]
+  );
+
+  const retrievedRosterPreview = useMemo(() => {
+    const selected = retrievedGames.filter((g) => selectedRetrievedIds.has(g.id));
+    return deriveBatchRoster(selected, {
+      explicitPlayer: fetchedContext?.username,
+      explicitPlayerId: fetchedContext?.playerId,
+      explicitPlatform: fetchedContext?.platform,
+    });
+  }, [retrievedGames, selectedRetrievedIds, fetchedContext]);
+
+  useEffect(() => {
+    setRetrievedPage(1);
+  }, [retrievedGames.length]);
 
   const refreshLibraryCounts = async () => {
     try {
@@ -752,8 +779,36 @@ export const ImportPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Live Roster Preview using shared deriveBatchRoster */}
+          <div
+            className="rounded-xl bg-surface-subtle border border-edge px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs"
+            data-testid="import-roster-preview"
+          >
+            <span className="font-semibold text-ink">
+              Player:{' '}
+              {retrievedRosterPreview.totalGames === 0
+                ? 'None selected'
+                : retrievedRosterPreview.focus
+                ? retrievedRosterPreview.focus.username
+                : fetchedContext?.username || 'Unresolved / Neutral'}
+            </span>
+            <span className="text-ink-secondary tabular-nums">
+              Selected: <strong className="text-ink">{retrievedRosterPreview.totalGames}</strong>
+            </span>
+            <span className="text-ink-secondary tabular-nums">
+              White/Black:{' '}
+              <strong className="text-ink">
+                {retrievedRosterPreview.whiteGames}W / {retrievedRosterPreview.blackGames}B
+              </strong>
+            </span>
+            <span className="text-ink-secondary tabular-nums">
+              Opponents: <strong className="text-ink">{retrievedRosterPreview.uniqueOpponentsCount}</strong> unique ·{' '}
+              <strong className="text-ink">{retrievedRosterPreview.eligibleOpponents.length}</strong> repeated
+            </span>
+          </div>
+
           <div className="divide-y divide-edge border border-edge rounded-xl bg-app overflow-hidden">
-            {retrievedGames.slice(0, 10).map((g) => {
+            {visibleRetrievedGames.map((g) => {
               const res = resultsMap.get(g.id);
               const checked = selectedRetrievedIds.has(g.id);
               return (
@@ -841,12 +896,33 @@ export const ImportPage: React.FC = () => {
             })}
           </div>
 
-          {retrievedGames.length > 10 && (
-            <div className="flex items-center justify-between text-xs text-ink-muted pt-1">
-              <span>Showing 10 of {retrievedGames.length} retrieved games.</span>
-              <Link to="/library" className="text-accent font-medium hover:underline">
-                View all in Saved Library →
-              </Link>
+          {retrievedGames.length > RETRIEVED_PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted pt-1">
+              <span className="tabular-nums">
+                Page {safeRetrievedPage} of {retrievedTotalPages} ({retrievedGames.length} retrieved,{' '}
+                {selectedRetrievedIds.size} selected)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safeRetrievedPage <= 1}
+                  onClick={() => setRetrievedPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded-lg border border-edge bg-surface-subtle hover:bg-surface-hover disabled:opacity-40 text-ink cursor-pointer"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={safeRetrievedPage >= retrievedTotalPages}
+                  onClick={() => setRetrievedPage((p) => Math.min(retrievedTotalPages, p + 1))}
+                  className="px-2.5 py-1 rounded-lg border border-edge bg-surface-subtle hover:bg-surface-hover disabled:opacity-40 text-ink cursor-pointer"
+                >
+                  Next
+                </button>
+                <Link to="/library" className="text-accent font-medium hover:underline ml-1">
+                  Library →
+                </Link>
+              </div>
             </div>
           )}
         </section>

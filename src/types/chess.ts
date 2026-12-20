@@ -441,9 +441,13 @@ export interface ActiveWorkerSnapshot {
   attempt: number;
   currentPly: number;
   totalPlies: number;
+  positionFen?: string;
+  moveSan?: string;
+  turn?: 'w' | 'b';
   nps?: number;
   depth?: number;
   pv?: string[];
+  telemetry?: EngineTelemetry;
 }
 
 export interface BatchWorkerStats {
