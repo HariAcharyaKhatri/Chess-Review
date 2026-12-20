@@ -153,6 +153,111 @@ describe('Phase 11 (3/3): Adaptive Parallel Stockfish Scheduler & Coordinator', 
     expect(duringCooldown.nextTarget).toBe(2);
   });
 
+  it.each([false, true])('ramps before a full game completes with a hidden tab = %s', async (hidden) => {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
+    vi.spyOn(storageService, 'getAnalysisResult').mockResolvedValue(undefined);
+    vi.spyOn(storageService, 'saveSession').mockResolvedValue();
+    const games = makeGames(6);
+    const manager = new SessionManager();
+    const session = await manager.createSession(games, { ...DEFAULT_SETTINGS, threads: 12 }, 'Pool', undefined, { identities: [] });
+    const ctrl = new AbortController();
+    const start = vi.fn();
+    const run = runAdaptiveBatchCoordinator({
+      session, signal: ctrl.signal, runToken: 1, isCurrentRun: () => true,
+      capabilities: {
+        hardwareConcurrency: 12, deviceMemoryGb: 8, isWasmSupported: true,
+        recommendedPreset: 'balanced', recommendedDepth: 12,
+      },
+      createEngineClient: () => makeMockEngine({ count: 0 }),
+      analyzeGameFn: async (g, opts) => {
+        start(g.id);
+        opts.onPositionStart?.(1, 2, 'e4', 'w', 'start');
+        await new Promise<void>((resolve) => opts.signal?.addEventListener('abort', () => resolve()));
+        return makeResult(g.id);
+      },
+      onRecordCompletion: () => {}, onNotify: () => {},
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(start).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 12; i++) {
+        // Deliver a 250 ms health probe just once a second in a background tab.
+        if (hidden) vi.setSystemTime(Date.now() + 750);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+      expect(start).toHaveBeenCalledTimes(4);
+      expect(session.workerStats?.busyWorkers).toBe(4);
+      expect(session.completedGameIds).toHaveLength(0);
+    } finally {
+      ctrl.abort();
+      await run;
+      vi.useRealTimers();
+    }
+  });
+
+  it('estimates remaining plies across active slots, excluding previous runs and whole-game cache hits', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(storageService, 'saveSession').mockResolvedValue();
+    const games = makeGames(4).map((g) => ({ ...g, plyCount: 40 }));
+    const session = await new SessionManager().createSession(
+      games, { ...DEFAULT_SETTINGS, depth: 10 }, 'Pace', undefined, { identities: [] }
+    );
+    session.completedGameIds = [games[0].id];
+    vi.spyOn(storageService, 'getAnalysisResult').mockImplementation(async (id) =>
+      id === games[1].id ? { ...makeResult(id), totalPlies: 40 } : undefined
+    );
+    const ctrl = new AbortController();
+    const run = runAdaptiveBatchCoordinator({
+      session, signal: ctrl.signal, runToken: 1, isCurrentRun: () => true,
+      capabilities: {
+        hardwareConcurrency: 4, deviceMemoryGb: 4, isWasmSupported: true,
+        recommendedPreset: 'balanced', recommendedDepth: 12,
+      },
+      createEngineClient: () => makeMockEngine({ count: 0 }),
+      analyzeGameFn: async (game, opts) => {
+        opts.onPositionStart?.(1, 40, 'e4', 'w', 'start');
+        await new Promise((resolve) => setTimeout(resolve, game.id === games[2].id ? 1000 : 2000));
+        opts.onProgress?.(5, 40);
+        opts.onProgress?.(5, 40);
+        opts.onPositionStart?.(6, 40, 'e5', 'b', 'next');
+        await new Promise<void>((resolve) => opts.signal?.addEventListener('abort', () => resolve()));
+        return makeResult(game.id);
+      },
+      onRecordCompletion: (s, g) => s.completedGameIds.push(g.id), onNotify: () => {},
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(session.workerStats?.estimatedSecondsRemaining).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(session.completedGameIds).toEqual([games[0].id, games[1].id]);
+      expect(session.workerStats?.avgPliesPerSec).toBe(5);
+      expect(session.workerStats?.estimatedSecondsRemaining).toBe(14); // 70 / 5
+      expect(session.workerStats?.gamesPerMinute).toBeNull();
+    } finally {
+      ctrl.abort();
+      await run;
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores a running snapshot as resumable without losing completed results or starting new work', async () => {
+    const save = vi.spyOn(storageService, 'saveSession').mockResolvedValue();
+    const session = await new SessionManager().createSession(makeGames(4), DEFAULT_SETTINGS, 'Reload', undefined, { identities: [] });
+    session.status = 'running';
+    session.completedGameIds = session.gameIds.slice(0, 3);
+    for (const id of session.completedGameIds) session.completedResults[id] = makeResult(id);
+    session.currentMoveSan = 'h3';
+    vi.spyOn(storageService, 'getSession').mockResolvedValue(structuredClone(session));
+    save.mockClear();
+    const restored = await new Promise<AnalysisSession>((resolve) => new SessionManager().subscribe(session.id, resolve));
+    expect(restored.status).toBe('paused');
+    expect(restored.currentMoveSan).toBeUndefined();
+    expect(restored.completedGameIds).toEqual(session.completedGameIds);
+    expect(restored.completedResults).toEqual(session.completedResults);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('uses isolated per-worker engines cleanly, completes out of order without touches to global singleton, and zeroes workers on exit', async () => {
     const games = makeGames(5);
     const savedOrder: string[] = [];

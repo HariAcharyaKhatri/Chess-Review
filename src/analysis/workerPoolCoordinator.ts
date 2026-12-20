@@ -14,6 +14,7 @@ interface InFlightWorkerSlot {
   game: GameMetadata;
   attempt: number;
   currentPly: number;
+  finishedPlies: number;
   totalPlies: number;
   positionFen?: string;
   moveSan?: string;
@@ -62,6 +63,7 @@ export interface AdaptivePolicyBounds {
 
 export interface CoordinatorWorkerEngine {
   init(timeoutMs?: number): Promise<void>;
+  getEngineId?(): ActiveWorkerSnapshot['runtimeId'] | null;
   configureVariant(
     variant: EngineVariant,
     context?: { isBatch?: boolean; targetDepth?: number }
@@ -202,7 +204,7 @@ export function evaluateAdaptiveScaleStep(
   // Ramp up strictly one step at a time once work is progressing smoothly and queue merits it
   if (
     state.currentTarget < state.maxWorkers &&
-    state.completedDuringRun >= 1 &&
+    (state.completedDuringRun >= 1 || state.consecutiveHealthyChecks >= 2) &&
     remainingUnassignedGames >= 1 &&
     uiLagMs < 120
   ) {
@@ -249,7 +251,9 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
     hardwareConcurrency: capabilities.hardwareConcurrency || 2,
     deviceMemoryGb: capabilities.deviceMemoryGb,
     engineVariant: variant,
-    threadsPerWorker: settings.threads || 1,
+    // All bundled Stockfish builds are single threaded. Old saved Threads preferences
+    // must not reserve multiple cores per engine and serialize the whole batch.
+    threadsPerWorker: 1,
     hashMbPerWorker: settings.hashMb || 32,
     remainingGames: pendingGames.length,
   });
@@ -280,19 +284,14 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
   const sharedEvalCache = new SharedEvalCache(5000);
 
   let nextWorkerIdx = 0;
-  let totalCompletedPliesThisRun = 0;
   let completedThisRun = 0;
+  let searchedGames = 0;
+  let searchedPlies = 0;
+  let remainingPlies = pendingGames.reduce((sum, game) => sum + (game.plyCount || 0), 0);
+  let searchStartedMs: number | undefined;
   const runStartMs = Date.now();
   let lastUiNotifyMs = 0;
-
-  // Lightweight event-loop lag probe
-  let measuredUiLagMs = 0;
-  let expectedProbeAt = Date.now() + 250;
-  const lagTimer = setInterval(() => {
-    const now = Date.now();
-    measuredUiLagMs = Math.max(0, now - expectedProbeAt);
-    expectedProbeAt = now + 250;
-  }, 250);
+  let wakeCoordinator: (() => void) | undefined;
 
   const scaleState: AdaptiveScaleState = {
     currentTarget: bounds.recommendedInitial,
@@ -304,21 +303,52 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
   };
   let workerReason = `Starting conservatively with 1 worker (${bounds.reason})`;
 
-  const syncWorkerStats = (forcePersist = false) => {
-    const elapsedMs = Math.max(1, Date.now() - runStartMs);
-    const reliableSamples = completedThisRun >= 2 || (completedThisRun === 1 && pendingGames.length === 1);
-    const gamesPerMinute = reliableSamples
-      ? Math.round((completedThisRun / (elapsedMs / 60000)) * 100) / 100
+  // One sample per timer tick. Background timer clamping is not main-thread lag.
+  // Discard intervals spanning a visibility change, including a long return from sleep.
+  let measuredUiLagMs = 0;
+  let lastProbeMs: number | undefined = runStartMs;
+  const resetProbe = () => {
+    lastProbeMs = undefined;
+    measuredUiLagMs = 0;
+    scaleState.consecutiveHealthyChecks = 0;
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', resetProbe);
+  const lagTimer = setInterval(() => {
+    const now = Date.now();
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    measuredUiLagMs = hidden || lastProbeMs === undefined ? 0 : Math.max(0, now - lastProbeMs - 250);
+    lastProbeMs = now;
+    scaleState.consecutiveHealthyChecks =
+      searchStartedMs !== undefined && measuredUiLagMs < 120
+        ? scaleState.consecutiveHealthyChecks + 1
+        : 0;
+    wakeCoordinator?.();
+  }, 250);
+
+  const syncWorkerStats = (forcePersist = false, slotsChanged = false) => {
+    const now = Date.now();
+    // Avoid rebuilding snapshots and scanning the game list on every Stockfish info line.
+    if (!forcePersist && !slotsChanged && now - lastUiNotifyMs < 200) return;
+    lastUiNotifyMs = now;
+    const elapsedMs = searchStartedMs === undefined ? 0 : Math.max(0, now - searchStartedMs);
+    const gamesPerMinute = elapsedMs > 0 && searchedGames >= 2
+      ? (searchedGames * 60000) / elapsedMs
       : null;
-    const avgPliesPerSec =
-      totalCompletedPliesThisRun > 0 && elapsedMs > 200
-        ? Math.round((totalCompletedPliesThisRun / (elapsedMs / 1000)) * 10) / 10
+    // All workers contribute completed half-moves to one wall clock. Reused whole games
+    // remove work from the queue without inflating throughput. Round only at display time.
+    const avgPliesPerSec = elapsedMs > 0 && searchedPlies > 0
+      ? (searchedPlies * 1000) / elapsedMs
+      : null;
+    const estimatedSecondsRemaining =
+      avgPliesPerSec && remainingPlies > 0 && searchedPlies >= 8 && elapsedMs >= 1500
+        ? Math.ceil(remainingPlies / avgPliesPerSec)
         : null;
 
     const activeWorkers: ActiveWorkerSnapshot[] = Array.from(inFlight.entries()).map(
       ([workerIndex, slot]) => ({
         workerIndex,
         gameId: slot.game.id,
+        runtimeId: slot.worker.getEngineId?.() ?? undefined,
         gameTitle: `${slot.game.white} vs ${slot.game.black}`,
         attempt: slot.attempt,
         currentPly: slot.currentPly,
@@ -343,6 +373,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       workerReason,
       gamesPerMinute,
       avgPliesPerSec,
+      estimatedSecondsRemaining,
       observedSamples: completedThisRun,
       cacheHits: cacheStats.hits,
       cacheMisses: cacheStats.misses,
@@ -367,15 +398,12 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       session.telemetry = undefined;
     }
 
-    const now = Date.now();
-    if (forcePersist || now - lastUiNotifyMs >= 200) {
-      lastUiNotifyMs = now;
-      onNotify(session.id, forcePersist);
-    }
+    onNotify(session.id, forcePersist);
   };
 
   const cleanupAllWorkers = () => {
     clearInterval(lagTimer);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', resetProbe);
     for (const slot of inFlight.values()) {
       try {
         slot.abortCtrl.abort();
@@ -394,6 +422,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
   };
 
   const onParentAbort = () => {
+    wakeCoordinator?.();
     for (const slot of inFlight.values()) {
       try {
         slot.abortCtrl.abort();
@@ -443,11 +472,10 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
         scaleState.currentTarget = decision.nextTarget;
         scaleState.cooldownUntilMs = decision.cooldownUntilMs;
         workerReason = decision.reason;
+        measuredUiLagMs = 0;
       }
 
       // Dispatch up to `scaleState.currentTarget` concurrent game slots
-      const dispatchPromises: Array<Promise<void>> = [];
-
       while (
         !stoppingAfterCurrent &&
         !signal.aborted &&
@@ -471,22 +499,26 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
           game,
           attempt,
           currentPly: 0,
-          totalPlies: game.plyCount,
+          finishedPlies: 0,
+          totalPlies: game.plyCount || 0,
           abortCtrl: gameAbort,
         };
         inFlight.set(workerIndex, slotRecord);
-        syncWorkerStats(false);
 
-        const taskPromise = (async () => {
+        void (async () => {
           try {
             if (signal.aborted || !isCurrentRun()) return;
 
             // Check cached result first without redundant engine search
             const cached = await storageService.getAnalysisResult(game.id);
+            if (!isCurrentRun() || signal.aborted) return;
             if (hasCompleteCachedCoverage(cached, settings.depth, game.plyCount || 0)) {
-              if (!isCurrentRun() || signal.aborted) return;
               if (attemptCounterByGame.get(game.id) !== attempt) return;
               onRecordCompletion(session, game, cached);
+              if (isReused) {
+                inFlight.delete(workerIndex);
+                idlePool.push({ workerIndex, engine });
+              }
               completedThisRun += 1;
               scaleState.completedDuringRun += 1;
               return;
@@ -499,7 +531,9 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               });
               await engine.init();
             }
-            engine.applySettings(settings.threads, settings.hashMb);
+            if (!isCurrentRun() || signal.aborted) return;
+            engine.applySettings(1, settings.hashMb);
+            searchStartedMs ??= Date.now();
 
             const result = await runAnalyze(game, {
               depth: settings.depth,
@@ -519,6 +553,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
                 ) {
                   return;
                 }
+                remainingPlies += totalPlies - slotRecord.totalPlies;
                 slotRecord.currentPly = ply;
                 slotRecord.totalPlies = totalPlies;
                 slotRecord.moveSan = san;
@@ -529,7 +564,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
                 } catch {
                   slotRecord.moveNumber = Math.floor(Math.max(0, ply - 1) / 2) + 1;
                 }
-                syncWorkerStats(false);
+                syncWorkerStats(false, ply === 1);
               },
               onProgress: (ply, totalPlies) => {
                 if (
@@ -540,6 +575,21 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
                   inFlight.get(workerIndex) !== slotRecord
                 ) {
                   return;
+                }
+                const delta = Math.max(0, Math.min(ply, totalPlies) - slotRecord.finishedPlies);
+                remainingPlies += totalPlies - slotRecord.totalPlies - delta;
+                searchedPlies += delta;
+                slotRecord.finishedPlies += delta;
+                // Hidden tabs can go many seconds between timer ticks. Actual engine
+                // progress can also wake the pool, subject to the usual safety caps.
+                if (
+                  delta && workQueue.length && scaleState.currentTarget < scaleState.maxWorkers &&
+                  typeof document !== 'undefined' && document.hidden &&
+                  searchStartedMs !== undefined && Date.now() - searchStartedMs >= 500 &&
+                  Date.now() >= scaleState.cooldownUntilMs
+                ) {
+                  scaleState.consecutiveHealthyChecks = 2;
+                  wakeCoordinator?.();
                 }
                 slotRecord.currentPly = ply;
                 slotRecord.totalPlies = totalPlies;
@@ -580,12 +630,13 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               typeof storageService.saveAnalysisResultWithHistory === 'function'
                 ? await storageService.saveAnalysisResultWithHistory(result, true)
                 : (await storageService.saveAnalysisResult(result), result);
+            if (!isCurrentRun() || signal.aborted || gameAbort.signal.aborted) return;
             persistedThisRun.add(game.id);
 
             onRecordCompletion(session, game, savedResult);
             completedThisRun += 1;
             scaleState.completedDuringRun += 1;
-            totalCompletedPliesThisRun += savedResult.analyzedPlies || game.plyCount || 0;
+            searchedGames += 1;
 
             // Worker healthy -> push back to idle pool if not shutting down
             if (inFlight.get(workerIndex) === slotRecord) {
@@ -646,6 +697,9 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               workerReason = `${fallback.reason}: ${errMsg}`;
             }
           } finally {
+            // Cached, skipped and failed games leave the queue without further searches.
+            remainingPlies -= slotRecord.totalPlies - slotRecord.finishedPlies;
+            wakeCoordinator?.();
             if (inFlight.get(workerIndex) === slotRecord) {
               inFlight.delete(workerIndex);
               try {
@@ -658,8 +712,6 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
             }
           }
         })();
-
-        dispatchPromises.push(taskPromise);
       }
 
       if (inFlight.size === 0 && (workQueue.length === 0 || stoppingAfterCurrent)) {
@@ -667,18 +719,12 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
         break;
       }
 
-      if (dispatchPromises.length > 0 || inFlight.size > 0) {
-        // Wait for at least one active worker slot to settle before re-evaluating ramp/dispatch
-        await new Promise<void>((resolve) => {
-          const tick = setTimeout(resolve, 60);
-          if (dispatchPromises.length > 0) {
-            Promise.race(dispatchPromises).finally(() => {
-              clearTimeout(tick);
-              resolve();
-            });
-          }
-        });
-      }
+      // Wake on ANY slot completing, on abort or at the next health check. Polling
+      // only newly dispatched tasks left idle workers waiting for a clamped timeout.
+      await new Promise<void>((resolve) => {
+        wakeCoordinator = resolve;
+      });
+      wakeCoordinator = undefined;
     }
 
     // Drain any in-flight tasks cleanly if stopAfterCurrent completed naturally

@@ -81,6 +81,7 @@ const mockRunningSession: AnalysisSession = {
     gamesPerMinute: 12,
     avgPliesPerSec: 8,
     observedSamples: 2,
+    estimatedSecondsRemaining: 34200,
     activeWorkers: [
       {
         workerIndex: 0,
@@ -139,6 +140,7 @@ describe('Phase 11.2 — Move-Only Processing UI', () => {
 
     expect(screen.getByTestId('move-only-processing-screen')).toBeInTheDocument();
     expect(screen.getByText('Analysing Games')).toBeInTheDocument();
+    expect(screen.getByText('~9h 30m left')).toBeInTheDocument();
     expect(screen.getByTestId('processing-completed-count')).toHaveTextContent('1 / 3 completed');
 
     // Worker rows strictly isolate game ID + own played move (never PV moves!)

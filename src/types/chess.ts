@@ -457,6 +457,7 @@ export interface ComparisonSample {
 export type SessionStatus = 'pending' | 'running' | 'paused' | 'stopped' | 'completed' | 'cancelled' | 'error';
 
 export interface ActiveWorkerSnapshot {
+  runtimeId?: EngineRuntimeId;
   workerIndex: number;
   gameId: string;
   gameTitle: string;
@@ -481,6 +482,7 @@ export interface BatchWorkerStats {
   workerReason?: string;
   gamesPerMinute: number | null;
   avgPliesPerSec: number | null;
+  estimatedSecondsRemaining?: number | null;
   observedSamples?: number;
   cacheHits?: number;
   cacheMisses?: number;

@@ -54,12 +54,8 @@ export class SessionManager {
     if (existing) {
       listener({ ...existing });
     } else {
-      // Try loading from DB
-      storageService.getSession(sessionId).then((s) => {
-        if (s) {
-          this.activeSessions.set(sessionId, s);
-          listener({ ...s });
-        }
+      this.getSession(sessionId).then((s) => {
+        if (s && set.has(listener)) listener({ ...s });
       });
     }
 
@@ -189,7 +185,21 @@ export class SessionManager {
       return this.activeSessions.get(sessionId);
     }
     const fromDb = await storageService.getSession(sessionId);
+    // Concurrent subscriptions can resolve after startSession. Never overwrite a live run.
+    const live = this.activeSessions.get(sessionId);
+    if (live) return live;
     if (fromDb) {
+      // Reloading destroys the page's workers. Expose Resume instead of displaying
+      // stale running slots forever. Do not start work or rewrite storage on read.
+      if (fromDb.status === 'running') {
+        fromDb.status = fromDb.completedGameIds.length === fromDb.gameIds.length ? 'completed' : 'paused';
+        fromDb.stopAfterCurrent = false;
+        fromDb.currentPositionFen = undefined;
+        fromDb.currentMoveSan = undefined;
+        fromDb.currentTurn = undefined;
+        fromDb.telemetry = undefined;
+        fromDb.workerStats = undefined;
+      }
       this.activeSessions.set(sessionId, fromDb);
       return fromDb;
     }
@@ -231,6 +241,7 @@ export class SessionManager {
       recommendedDepth: 12,
     }));
 
+    if (abortController.signal.aborted || this.runTokens.get(sessionId) !== runToken) return;
     try {
       await runAdaptiveBatchCoordinator({
         session,
@@ -390,6 +401,8 @@ export class SessionManager {
         ...session.workerStats,
         busyWorkers: 0,
         readyWorkers: 0,
+        targetWorkers: 0,
+        estimatedSecondsRemaining: null,
         activeWorkers: [],
         workerReason: 'Paused (all workers stopped cleanly)',
       };

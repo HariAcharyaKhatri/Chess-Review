@@ -46,13 +46,17 @@ function formatReliableEta(session: AnalysisSession): string | null {
   const remaining = Math.max(0, session.gameIds.length - session.completedGameIds.length);
   if (remaining === 0) return null;
 
-  const observed = session.workerStats?.observedSamples ?? session.completedGameIds.length;
-  const gpm = session.workerStats?.gamesPerMinute;
-  if (typeof gpm !== 'number' || !Number.isFinite(gpm) || gpm <= 0 || observed < 2) {
-    return null;
+  const stats = session.workerStats;
+  const measured = stats?.estimatedSecondsRemaining;
+  const gpm = stats?.gamesPerMinute;
+  const samples = stats?.observedSamples ?? session.completedGameIds.length;
+  const seconds = measured ?? (gpm && gpm > 0 && samples >= 2 ? (remaining * 60) / gpm : null);
+  if (!seconds || !Number.isFinite(seconds) || seconds < 0) return null;
+  const totalSec = Math.max(1, Math.ceil(seconds));
+  if (totalSec >= 3600) {
+    const minutes = Math.round(totalSec / 60);
+    return `~${Math.floor(minutes / 60)}h ${minutes % 60}m left`;
   }
-  const minutesLeft = remaining / gpm;
-  const totalSec = Math.max(1, Math.round(minutesLeft * 60));
   if (totalSec < 60) return `~${totalSec}s left`;
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
@@ -104,7 +108,8 @@ export const SessionAnalysisPage: React.FC<{ activeView?: SessionViewMode }> = (
 
     const timeout = setTimeout(() => {
       if (!gotInitial) {
-        storageService.getSession(sessionId).then((found) => {
+        sessionManager.getSession(sessionId).then((found) => {
+          if (gotInitial) return;
           if (!found) setNotFound(true);
           else setSession(found);
         });

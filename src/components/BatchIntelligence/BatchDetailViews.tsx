@@ -978,7 +978,7 @@ export const BatchDiagnosticsView: React.FC<{
             d{session.settings.depth} · {session.settings.hashMb}MB
           </div>
           <div className="text-[11px] text-ink-muted mt-0.5 capitalize">
-            Variant: {session.engineVariant || 'auto'}
+            Variant: {session.engineVariant || session.settings.engineVariant || 'auto'}
           </div>
         </div>
 
@@ -1055,6 +1055,7 @@ export const BatchDiagnosticsView: React.FC<{
                 </span>
               </div>
               <div className="text-ink-muted tabular-nums">
+                {w.runtimeId && <div className="break-all">{w.runtimeId}</div>}
                 {w.depth ? `Depth ${w.depth}` : 'Searching...'}
                 {w.nps ? ` · ${Math.round(w.nps / 1000)} kN/s` : ''}
               </div>
