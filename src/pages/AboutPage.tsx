@@ -202,7 +202,10 @@ export const AboutPage: React.FC = () => {
       content: (
         <div className="space-y-2">
           <p>
-            Chess Review incorporates a comprehensive database of <strong>3,865 ECO openings</strong> (from ECO codes A00 to E99).
+            Chess Review incorporates an expanded local opening catalogue paired with a precomputed transposition graph (A00–E99), combining the Chess Review baseline (Lichess CC0), <code>lichess-org/chess-openings</code> (CC0 1.0), and <code>JeffML/eco.json</code> (MIT License).
+          </p>
+          <p className="text-xs text-slate-400">
+            See <a href="./openings/NOTICES.md" target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline">opening source notices</a> and <a href="./openings/LICENSE-eco.txt" target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline">MIT license</a> for attribution and provenance details.
           </p>
           <p>
             Click the <strong>Opening Coach</strong> button in the Review header to inspect:

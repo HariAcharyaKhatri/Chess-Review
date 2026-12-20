@@ -1,5 +1,4 @@
 import { Chess } from 'chess.js';
-import openingsList from './openingsData.json';
 
 export interface OpeningInfo {
   eco: string;
@@ -7,8 +6,143 @@ export interface OpeningInfo {
   moves: string;
 }
 
+/**
+ * Compact graph node tuple from `openingGraph.json`:
+ * `[positionKey, terminalRowIds, outgoingEdges]`
+ * where each edge is `[uci, san, nextNodeIndex, exampleLineRowId]`.
+ */
+export type OpeningGraphEdge = [uci: string, san: string, nextNodeIndex: number, exampleLineRowId: number];
+export type OpeningGraphNode = [positionKey: string, terminalRowIds: number[], outgoingEdges: OpeningGraphEdge[]];
+
+export interface OpeningManifest {
+  format: number;
+  counts: {
+    baseline_input: number;
+    baseline_new: number;
+    lichess_input: number;
+    lichess_duplicate: number;
+    lichess_new: number;
+    extended_input: number;
+    extended_new: number;
+    extended_duplicate: number;
+    lines: number;
+    unique_names: number;
+    eco_codes: number;
+    named_positions: number;
+    graph_positions_incl_start: number;
+    legal_continuations: number;
+    baseline_named_positions?: number;
+    baseline_graph_positions_incl_start?: number;
+    baseline_legal_continuations?: number;
+    plies_replayed: number;
+    max_plies: number;
+    lines_over_20_plies: number;
+    baseline_lines_over_20_plies?: number;
+  };
+  sourceTotals?: Record<string, number>;
+  sourceCommits?: Record<string, string>;
+  sha256?: Record<string, string>;
+}
+
+export type OpeningDatabaseLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+export interface OpeningDatabaseState {
+  status: OpeningDatabaseLoadStatus;
+  error: string | null;
+  manifest: OpeningManifest | null;
+  loadTimeMs: number | null;
+}
+
+export interface OpeningContinuationOption {
+  uci: string;
+  move: string;
+  name: string;
+  eco: string;
+  exampleLineRowId: number;
+  nextNodeIndex: number;
+}
+
+export interface OpeningDeviation {
+  ply: number;
+  moveNumber: number;
+  side: 'w' | 'b';
+  playedMove: string;
+  theoreticalMove: string;
+  preMoveFen?: string;
+  continuation: string[];
+  alternatives: OpeningContinuationOption[];
+}
+
+export interface OpeningLineTrace {
+  available: boolean;
+  startKind: 'standard' | 'custom';
+  matchedPlies: number;
+  whiteMatchedPlies: number;
+  blackMatchedPlies: number;
+  totalPliesPlayed: number;
+  inCoverageAtEnd: boolean;
+  stopReason: 'unlisted-move' | 'coverage-ended' | 'game-ended' | 'custom-start' | 'unavailable';
+  lastReachedOpening: (OpeningInfo & { ply: number; alternateNames: string[] }) | null;
+  firstOutside: {
+    ply: number;
+    moveNumber: number;
+    side: 'w' | 'b';
+    san: string;
+    uci: string;
+    preMoveFen: string;
+    recordedAlternatives: OpeningContinuationOption[];
+  } | null;
+  reentryAtPly: number | null;
+  terminalNodeEdges: OpeningContinuationOption[];
+  finalPositionInGraph: boolean;
+  finalPositionUnnamed: boolean;
+  membershipByPly: boolean[];
+}
+
+export interface OpeningAnalysisResult {
+  opening: OpeningInfo;
+  alternateNames: string[];
+  matchedPlies: number;
+  whiteMatchedPlies: number;
+  blackMatchedPlies: number;
+  totalTheoryPlies: number;
+  isInTheory: boolean;
+  stopReason: OpeningLineTrace['stopReason'];
+  reentryAtPly: number | null;
+  deviation?: OpeningDeviation;
+  candidateContinuations: {
+    move: string;
+    uci?: string;
+    openingName: string;
+    eco: string;
+    exampleLineRowId?: number;
+  }[];
+  allContinuationCount: number;
+}
+
+export const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+export const STANDARD_START_KEY = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+
+/**
+ * Strips move counters from a canonical FEN string while preserving placement,
+ * active colour, castling rights, and en passant square.
+ */
 export function normalizeOpeningFenKey(fen: string): string {
-  return fen.trim().split(/\s+/).slice(0, 4).join(' ');
+  const parts = fen.trim().split(/\s+/);
+  return parts.slice(0, 4).join(' ');
+}
+
+/**
+ * Canonicalizes an arbitrary FEN string via chess.js so en passant targets
+ * reflect only legally capturable en passant squares.
+ */
+export function canonicalizeOpeningFenKey(fen: string): string {
+  try {
+    const c = new Chess(fen);
+    return normalizeOpeningFenKey(c.fen());
+  } catch {
+    return normalizeOpeningFenKey(fen);
+  }
 }
 
 /**
@@ -22,277 +156,691 @@ export function normalizeOpeningSearchMoves(rawQuery: string): string {
     .replace(/\$\d+/g, ' ')
     .replace(/\b\d+\.{1,3}/g, ' ')
     .replace(/(\d+)\.+/g, ' ')
-    .replace(/[!?+#]+/g, (sym) => sym)
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
 }
 
-let fenIndexCache: Map<string, OpeningInfo> | null = null;
-let fenContinuationsCache: Map<string, { move: string; name: string; eco: string }[]> | null = null;
+// ── Shared Memoized Runtime Store ────────────────────────────────────────────
 
-function ensureFenIndex(): {
-  fenMap: Map<string, OpeningInfo>;
-  contMap: Map<string, { move: string; name: string; eco: string }[]>;
-} {
-  if (fenIndexCache && fenContinuationsCache) {
-    return { fenMap: fenIndexCache, contMap: fenContinuationsCache };
-  }
-  const fenMap = new Map<string, OpeningInfo>();
-  const contMap = new Map<string, { move: string; name: string; eco: string }[]>();
-  const seenEdge = new Set<string>();
+let entriesStore: OpeningInfo[] = [];
+let graphStore: OpeningGraphNode[] = [];
+let manifestStore: OpeningManifest | null = null;
+let positionIndex = new Map<string, number>();
+let exactMovesMap = new Map<string, number>(); // normalized SAN sequence -> rowId
+let normalizedSearchIndex: Array<{ rowId: number; nameLower: string; ecoLower: string; movesLower: string }> = [];
 
-  for (const item of openingsList as OpeningInfo[]) {
+let loadStatus: OpeningDatabaseLoadStatus = 'idle';
+let loadError: string | null = null;
+let loadTimeMs: number | null = null;
+let inFlightLoad: Promise<OpeningDatabaseState> | null = null;
+
+const listeners = new Set<() => void>();
+
+function notifyListeners(): void {
+  for (const listener of listeners) {
     try {
-      const c = new Chess();
-      const sans = item.moves.split(' ').filter(Boolean);
-      let prevKey = normalizeOpeningFenKey(c.fen());
-      for (const san of sans) {
-        const mv = c.move(san);
-        if (!mv) break;
-        const edgeKey = `${prevKey}|${mv.san}`;
-        if (!seenEdge.has(edgeKey)) {
-          seenEdge.add(edgeKey);
-          const list = contMap.get(prevKey) || [];
-          if (list.length < 15) {
-            list.push({ move: mv.san, name: item.name, eco: item.eco });
-            contMap.set(prevKey, list);
-          }
-        }
-        prevKey = normalizeOpeningFenKey(c.fen());
-      }
-      // Prefer shorter/canonical name when multiple lines share identical terminal FEN, or preserve deeper line if unmapped
-      if (!fenMap.has(prevKey)) {
-        fenMap.set(prevKey, item);
-      }
+      listener();
     } catch {
-      // Skip malformed move tokens gracefully
+      // Ignore subscriber failures
     }
   }
-
-  fenIndexCache = fenMap;
-  fenContinuationsCache = contMap;
-  return { fenMap, contMap };
 }
 
-export function getOpeningDatabaseMetadata() {
-  const list = openingsList as OpeningInfo[];
-  return {
-    totalEntries: list.length,
-    uniqueEcoCodes: new Set(list.map((o) => o.eco)).size,
-    uniqueNames: new Set(list.map((o) => o.name)).size,
-    sourceName: 'Lichess ECO Opening Nomenclature Dataset (CC0 / Public Domain TSV)',
-    indexedByTransposition: true,
+export function subscribeOpeningDatabase(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
   };
 }
 
-export function lookupOpeningByFen(fen: string): OpeningInfo | undefined {
-  const key = normalizeOpeningFenKey(fen);
-  const { fenMap } = ensureFenIndex();
-  return fenMap.get(key);
+export function getOpeningDatabaseState(): OpeningDatabaseState {
+  return {
+    status: loadStatus,
+    error: loadError,
+    manifest: manifestStore,
+    loadTimeMs,
+  };
 }
 
-export function getTranspositionContinuations(fen: string): {
-  move: string;
-  name: string;
-  eco: string;
-}[] {
-  const key = normalizeOpeningFenKey(fen);
-  const { contMap } = ensureFenIndex();
-  return contMap.get(key) || [];
-}
+/**
+ * Hydrates the shared opening store from pre-validated paired JSON payloads.
+ * Performs zero full-line replay — only O(V + L) map indexing.
+ */
+export function hydrateOpeningDatabase(
+  lines: OpeningInfo[],
+  graph: OpeningGraphNode[],
+  manifest: OpeningManifest,
+  elapsedMs?: number
+): OpeningDatabaseState {
+  if (!Array.isArray(lines) || !Array.isArray(graph) || !manifest?.counts) {
+    throw new Error('Opening database payload is malformed.');
+  }
+  if (lines.length !== manifest.counts.lines) {
+    throw new Error(
+      `Opening catalogue mismatch: expected ${manifest.counts.lines} lines, received ${lines.length}.`
+    );
+  }
+  if (graph.length !== manifest.counts.graph_positions_incl_start) {
+    throw new Error(
+      `Opening graph mismatch: expected ${manifest.counts.graph_positions_incl_start} positions, received ${graph.length}.`
+    );
+  }
 
-export interface OpeningDeviation {
-  ply: number;
-  playedMove: string;
-  theoreticalMove: string;
-  continuation: string[];
-}
+  const nextPosIndex = new Map<string, number>();
+  for (let i = 0; i < graph.length; i++) {
+    nextPosIndex.set(graph[i][0], i);
+  }
 
-export interface OpeningAnalysisResult {
-  opening: OpeningInfo;
-  matchedPlies: number;
-  totalTheoryPlies: number;
-  isInTheory: boolean;
-  deviation?: OpeningDeviation;
-  candidateContinuations: {
-    move: string;
-    openingName: string;
-    eco: string;
-  }[];
-}
-
-// Map for O(1) exact sequence lookup
-const openingsMap = new Map<string, OpeningInfo>();
-
-// Prefix map: prefix moves string -> list of full openings starting with this prefix
-const prefixMap = new Map<string, OpeningInfo[]>();
-
-for (const item of openingsList as OpeningInfo[]) {
-  openingsMap.set(item.moves, item);
-
-  const tokens = item.moves.split(' ');
-  // Index prefixes up to 24 plies (12 full moves)
-  for (let i = 1; i < tokens.length && i <= 24; i++) {
-    const prefix = tokens.slice(0, i).join(' ');
-    let arr = prefixMap.get(prefix);
-    if (!arr) {
-      arr = [];
-      prefixMap.set(prefix, arr);
+  const nextMovesMap = new Map<string, number>();
+  const nextSearch: Array<{ rowId: number; nameLower: string; ecoLower: string; movesLower: string }> =
+    new Array(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const row = lines[i];
+    if (!nextMovesMap.has(row.moves)) {
+      nextMovesMap.set(row.moves, i);
     }
-    if (arr.length < 8) {
-      arr.push(item);
+    nextSearch[i] = {
+      rowId: i,
+      nameLower: row.name.toLowerCase(),
+      ecoLower: row.eco.toLowerCase(),
+      movesLower: row.moves.toLowerCase(),
+    };
+  }
+
+  entriesStore = lines;
+  graphStore = graph;
+  manifestStore = manifest;
+  positionIndex = nextPosIndex;
+  exactMovesMap = nextMovesMap;
+  normalizedSearchIndex = nextSearch;
+  loadStatus = 'ready';
+  loadError = null;
+  loadTimeMs = typeof elapsedMs === 'number' ? Math.round(elapsedMs * 10) / 10 : null;
+  notifyListeners();
+  return getOpeningDatabaseState();
+}
+
+function getBaseAssetUrl(): string {
+  // Relative `./openings/` works across Vite dev, preview, and GitHub Pages `/Chess-Review/`
+  return './openings/';
+}
+
+/**
+ * Shared, memoized, versioned lazy loader for the paired opening catalogue & graph.
+ * Safe to call concurrently from multiple pages; retries cleanly after a transient failure.
+ */
+export async function loadOpeningDatabase(): Promise<OpeningDatabaseState> {
+  if (loadStatus === 'ready' && entriesStore.length > 0 && graphStore.length > 0) {
+    return getOpeningDatabaseState();
+  }
+  if (inFlightLoad) {
+    return inFlightLoad;
+  }
+
+  loadStatus = 'loading';
+  loadError = null;
+  notifyListeners();
+
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const base = getBaseAssetUrl();
+
+  inFlightLoad = (async () => {
+    try {
+      const [manifestRes, linesRes, graphRes] = await Promise.all([
+        fetch(`${base}manifest.json`),
+        fetch(`${base}openingsData.json`),
+        fetch(`${base}openingGraph.json`),
+      ]);
+      if (!manifestRes.ok || !linesRes.ok || !graphRes.ok) {
+        const failed = [
+          !manifestRes.ok ? `manifest (${manifestRes.status})` : null,
+          !linesRes.ok ? `openingsData (${linesRes.status})` : null,
+          !graphRes.ok ? `openingGraph (${graphRes.status})` : null,
+        ]
+          .filter(Boolean)
+          .join(', ');
+        throw new Error(`Failed to load opening assets: ${failed}`);
+      }
+
+      const [manifest, lines, graph] = await Promise.all([
+        manifestRes.json() as Promise<OpeningManifest>,
+        linesRes.json() as Promise<OpeningInfo[]>,
+        graphRes.json() as Promise<OpeningGraphNode[]>,
+      ]);
+
+      const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return hydrateOpeningDatabase(lines, graph, manifest, endedAt - startedAt);
+    } catch (err: unknown) {
+      loadStatus = 'error';
+      loadError = err instanceof Error ? err.message : 'Opening database unavailable';
+      notifyListeners();
+      return getOpeningDatabaseState();
+    } finally {
+      inFlightLoad = null;
+    }
+  })();
+
+  return inFlightLoad;
+}
+
+export async function retryOpeningDatabaseLoad(): Promise<OpeningDatabaseState> {
+  if (loadStatus === 'error') {
+    loadStatus = 'idle';
+    loadError = null;
+  }
+  return loadOpeningDatabase();
+}
+
+export function isOpeningDatabaseReady(): boolean {
+  return loadStatus === 'ready' && entriesStore.length > 0 && graphStore.length > 0;
+}
+
+export function getOpeningCatalogEntries(): readonly OpeningInfo[] {
+  return entriesStore;
+}
+
+export function getOpeningByRowId(rowId: number): OpeningInfo | undefined {
+  return entriesStore[rowId];
+}
+
+export function getOpeningDatabaseMetadata() {
+  const counts = manifestStore?.counts;
+  return {
+    status: loadStatus,
+    isLoaded: isOpeningDatabaseReady(),
+    error: loadError,
+    totalEntries: counts?.lines ?? entriesStore.length,
+    uniqueEcoCodes: counts?.eco_codes ?? (entriesStore.length > 0 ? new Set(entriesStore.map((o) => o.eco)).size : 0),
+    uniqueNames: counts?.unique_names ?? (entriesStore.length > 0 ? new Set(entriesStore.map((o) => o.name)).size : 0),
+    namedPositions: counts?.named_positions ?? 0,
+    graphPositions: counts?.graph_positions_incl_start ?? graphStore.length,
+    legalContinuations: counts?.legal_continuations ?? 0,
+    pliesReplayed: counts?.plies_replayed ?? 0,
+    maxPlies: counts?.max_plies ?? 0,
+    linesOver20Plies: counts?.lines_over_20_plies ?? 0,
+    sourceName:
+      'Combined local catalogue: Chess Review baseline (Lichess CC0) + lichess-org/chess-openings (CC0) + JeffML/eco.json (MIT)',
+    sourceCommits: manifestStore?.sourceCommits ?? {},
+    sourceTotals: manifestStore?.sourceTotals ?? {},
+    loadTimeMs,
+    indexedByTransposition: true,
+    noticesUrl: `${getBaseAssetUrl()}NOTICES.md`,
+    licenseUrl: `${getBaseAssetUrl()}LICENSE-eco.txt`,
+  };
+}
+
+// ── Graph Helpers ────────────────────────────────────────────────────────────
+
+function mapEdgesToOptions(edges: OpeningGraphEdge[]): OpeningContinuationOption[] {
+  return edges.map(([uci, san, nextNodeIndex, exampleLineRowId]) => {
+    const line = entriesStore[exampleLineRowId];
+    return {
+      uci,
+      move: san,
+      name: line?.name || '',
+      eco: line?.eco || '',
+      exampleLineRowId,
+      nextNodeIndex,
+    };
+  });
+}
+
+function getNodeByKey(key: string): { index: number; node: OpeningGraphNode } | null {
+  const idx = positionIndex.get(key);
+  if (idx === undefined) return null;
+  const node = graphStore[idx];
+  return node ? { index: idx, node } : null;
+}
+
+function getOpeningFromTerminalIds(
+  terminalIds: number[]
+): { primary: OpeningInfo; alternateNames: string[] } | null {
+  if (!terminalIds || terminalIds.length === 0) return null;
+  const primary = entriesStore[terminalIds[0]];
+  if (!primary) return null;
+  const seen = new Set<string>([primary.name]);
+  const alternateNames: string[] = [];
+  for (let i = 1; i < terminalIds.length; i++) {
+    const alt = entriesStore[terminalIds[i]];
+    if (alt && !seen.has(alt.name)) {
+      seen.add(alt.name);
+      alternateNames.push(alt.name);
     }
   }
+  return { primary, alternateNames };
+}
+
+export function lookupOpeningByFen(fen: string): OpeningInfo | undefined {
+  if (!isOpeningDatabaseReady() || !fen) return undefined;
+  const key = canonicalizeOpeningFenKey(fen);
+  const found = getNodeByKey(key);
+  if (!found) return undefined;
+  const resolved = getOpeningFromTerminalIds(found.node[1]);
+  return resolved?.primary;
+}
+
+export function getTranspositionContinuations(fen: string): OpeningContinuationOption[] {
+  if (!isOpeningDatabaseReady() || !fen) return [];
+  const key = canonicalizeOpeningFenKey(fen);
+  const found = getNodeByKey(key);
+  if (!found) return [];
+  return mapEdgesToOptions(found.node[2]);
+}
+
+/**
+ * Searches across the ENTIRE loaded catalogue (including entries well past row 80).
+ * Supports name, ECO code, raw SAN, and numbered PGN move sequences.
+ */
+export function searchOpenings(
+  rawQuery: string,
+  options?: { ecoPrefix?: string; limit?: number; offset?: number }
+): { items: Array<OpeningInfo & { rowId: number }>; totalMatches: number } {
+  if (!isOpeningDatabaseReady()) {
+    return { items: [], totalMatches: 0 };
+  }
+  const qRaw = (rawQuery || '').trim().toLowerCase();
+  const qMoves = normalizeOpeningSearchMoves(rawQuery || '');
+  const ecoPrefix = (options?.ecoPrefix || '').trim().toLowerCase();
+  const offset = Math.max(0, options?.offset ?? 0);
+  const limit = Math.max(1, options?.limit ?? 80);
+
+  const matched: Array<OpeningInfo & { rowId: number }> = [];
+  let totalMatches = 0;
+
+  for (let i = 0; i < normalizedSearchIndex.length; i++) {
+    const idx = normalizedSearchIndex[i];
+    if (ecoPrefix && !idx.ecoLower.startsWith(ecoPrefix)) continue;
+
+    if (qRaw) {
+      const nameHit = idx.nameLower.includes(qRaw);
+      const ecoHit = idx.ecoLower.includes(qRaw);
+      const movesHit = Boolean(qMoves) && idx.movesLower.includes(qMoves);
+      if (!nameHit && !ecoHit && !movesHit) continue;
+    }
+
+    totalMatches++;
+    if (totalMatches > offset && matched.length < limit) {
+      matched.push({ ...entriesStore[idx.rowId], rowId: idx.rowId });
+    }
+  }
+
+  return { items: matched, totalMatches };
+}
+
+/**
+ * Traces a sequence of played SAN moves against the prebuilt opening graph.
+ * Uses canonical pre-move position + legal UCI edge matching with NO ply cutoff.
+ * Distinguishes:
+ * - initial uninterrupted streak (`matchedPlies`, split by side)
+ * - first unlisted move or coverage end (`stopReason`, `firstOutside`)
+ * - later transposition back into the graph (`reentryAtPly`, kept separate from initial streak)
+ * - custom starts / Black-to-move FENs (never fabricates earlier book depth)
+ */
+export function traceOpeningLine(
+  movesSan: string[],
+  options?: { startFen?: string }
+): OpeningLineTrace {
+  const startFen = options?.startFen?.trim() || STANDARD_START_FEN;
+  const startKey = canonicalizeOpeningFenKey(startFen);
+  const isStandardStart = startKey === STANDARD_START_KEY;
+
+  if (!isOpeningDatabaseReady()) {
+    return {
+      available: false,
+      startKind: isStandardStart ? 'standard' : 'custom',
+      matchedPlies: 0,
+      whiteMatchedPlies: 0,
+      blackMatchedPlies: 0,
+      totalPliesPlayed: movesSan?.length || 0,
+      inCoverageAtEnd: false,
+      stopReason: 'unavailable',
+      lastReachedOpening: null,
+      firstOutside: null,
+      reentryAtPly: null,
+      terminalNodeEdges: [],
+      finalPositionInGraph: false,
+      finalPositionUnnamed: false,
+      membershipByPly: (movesSan || []).map(() => false),
+    };
+  }
+
+  if (!isStandardStart) {
+    return {
+      available: true,
+      startKind: 'custom',
+      matchedPlies: 0,
+      whiteMatchedPlies: 0,
+      blackMatchedPlies: 0,
+      totalPliesPlayed: movesSan?.length || 0,
+      inCoverageAtEnd: false,
+      stopReason: 'custom-start',
+      lastReachedOpening: null,
+      firstOutside: null,
+      reentryAtPly: null,
+      terminalNodeEdges: [],
+      finalPositionInGraph: positionIndex.has(startKey),
+      finalPositionUnnamed: (() => {
+        const node = getNodeByKey(startKey);
+        return Boolean(node && node.node[1].length === 0);
+      })(),
+      membershipByPly: (movesSan || []).map(() => false),
+    };
+  }
+
+  const game = new Chess();
+  let currentNodeIdx: number | undefined = 0;
+  let exited = false;
+  let matchedPlies = 0;
+  let whiteMatchedPlies = 0;
+  let blackMatchedPlies = 0;
+  let firstOutside: OpeningLineTrace['firstOutside'] = null;
+  let reentryAtPly: number | null = null;
+  let lastReachedOpening: OpeningLineTrace['lastReachedOpening'] = null;
+  let stopReason: OpeningLineTrace['stopReason'] = 'game-ended';
+  const membershipByPly: boolean[] = [];
+
+  for (let i = 0; i < (movesSan || []).length; i++) {
+    const token = movesSan[i];
+    const preMoveFen = game.fen();
+    const preMoveNode: OpeningGraphNode | undefined =
+      currentNodeIdx !== undefined ? graphStore[currentNodeIdx] : undefined;
+    const preMoveEdges: OpeningGraphEdge[] = preMoveNode ? preMoveNode[2] : [];
+
+    let moveObj;
+    try {
+      moveObj = game.move(token, { strict: false });
+    } catch {
+      break;
+    }
+    if (!moveObj) break;
+
+    const uci = moveObj.from + moveObj.to + (moveObj.promotion || '');
+    const ply = i + 1;
+    const moveNumber = Math.floor(i / 2) + 1;
+    const side = moveObj.color;
+    const postKey = normalizeOpeningFenKey(game.fen());
+    const postNodeIdx = positionIndex.get(postKey);
+
+    const matchedEdge = preMoveEdges.find((e) => e[0] === uci);
+    membershipByPly.push(Boolean(matchedEdge));
+
+    if (!exited) {
+      if (matchedEdge) {
+        matchedPlies = ply;
+        if (side === 'w') whiteMatchedPlies++;
+        else blackMatchedPlies++;
+
+        const nextIdx = matchedEdge[2];
+        const nextNode = graphStore[nextIdx];
+        if (nextNode) {
+          const resolved = getOpeningFromTerminalIds(nextNode[1]);
+          if (resolved) {
+            lastReachedOpening = {
+              ...resolved.primary,
+              ply,
+              alternateNames: resolved.alternateNames,
+            };
+          }
+        }
+        currentNodeIdx = nextIdx;
+      } else {
+        exited = true;
+        stopReason = preMoveEdges.length === 0 ? 'coverage-ended' : 'unlisted-move';
+        firstOutside = {
+          ply,
+          moveNumber,
+          side,
+          san: moveObj.san,
+          uci,
+          preMoveFen,
+          recordedAlternatives: mapEdgesToOptions(preMoveEdges),
+        };
+        currentNodeIdx = postNodeIdx;
+        if (postNodeIdx !== undefined) {
+          reentryAtPly = ply;
+          const postNode = graphStore[postNodeIdx];
+          if (postNode) {
+            const resolved = getOpeningFromTerminalIds(postNode[1]);
+            if (resolved) {
+              lastReachedOpening = {
+                ...resolved.primary,
+                ply,
+                alternateNames: resolved.alternateNames,
+              };
+            }
+          }
+        }
+      }
+    } else {
+      currentNodeIdx = postNodeIdx;
+      if (reentryAtPly === null && postNodeIdx !== undefined) {
+        reentryAtPly = ply;
+      }
+      if (postNodeIdx !== undefined) {
+        const postNode = graphStore[postNodeIdx];
+        if (postNode) {
+          const resolved = getOpeningFromTerminalIds(postNode[1]);
+          if (resolved) {
+            lastReachedOpening = {
+              ...resolved.primary,
+              ply,
+              alternateNames: resolved.alternateNames,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const finalNode = currentNodeIdx !== undefined ? graphStore[currentNodeIdx] : undefined;
+  const terminalNodeEdges = finalNode ? mapEdgesToOptions(finalNode[2]) : [];
+  const finalPositionInGraph = currentNodeIdx !== undefined;
+  const finalPositionUnnamed = Boolean(finalNode && finalNode[1].length === 0);
+
+  return {
+    available: true,
+    startKind: 'standard',
+    matchedPlies,
+    whiteMatchedPlies,
+    blackMatchedPlies,
+    totalPliesPlayed: membershipByPly.length,
+    inCoverageAtEnd: !exited,
+    stopReason,
+    lastReachedOpening,
+    firstOutside,
+    reentryAtPly,
+    terminalNodeEdges,
+    finalPositionInGraph,
+    finalPositionUnnamed,
+    membershipByPly,
+  };
 }
 
 /**
  * Looks up the most specific opening matching the played moves sequence.
- * Uses longest matching prefix search.
+ * Precedence:
+ * 1. Exact played sequence match.
+ * 2. Matching terminal board position (transposition).
+ * 3. Most recent actually reached named position along the played sequence.
+ * Never promotes a future variation just because it shares a prefix.
  */
 export function lookupOpening(movesSan: string[], currentFen?: string): OpeningInfo | undefined {
+  if (!isOpeningDatabaseReady()) return undefined;
+
   if (movesSan && movesSan.length > 0) {
-    const exact = openingsMap.get(movesSan.join(' '));
-    if (exact) {
-      return exact;
+    const exactId = exactMovesMap.get(movesSan.join(' '));
+    if (exactId !== undefined) {
+      return entriesStore[exactId];
     }
   }
-  // Check exact board-position transposition before walking back to shorter prefixes
+
   if (currentFen) {
     const byFen = lookupOpeningByFen(currentFen);
     if (byFen) {
       return byFen;
     }
   }
+
   if (movesSan && movesSan.length > 0) {
-    for (let len = movesSan.length - 1; len >= 1; len--) {
-      const key = movesSan.slice(0, len).join(' ');
-      const found = openingsMap.get(key);
-      if (found) {
-        return found;
-      }
-    }
-  }
-  return undefined;
-}
-
-/**
- * Checks whether the played sequence of SAN moves corresponds to established opening book theory.
- */
-export function isOpeningBookMove(movesSan: string[]): boolean {
-  if (!movesSan || movesSan.length === 0 || movesSan.length > 24) return false;
-  const key = movesSan.join(' ');
-  return openingsMap.has(key) || prefixMap.has(key);
-}
-
-/**
- * Performs deep opening analysis on a sequence of moves.
- * Detects the identified opening, whether the position is still within theory,
- * the exact deviation point (if any), and theoretical next moves.
- */
-export function analyzeOpening(movesSan: string[], currentFen?: string): OpeningAnalysisResult | undefined {
-  if ((!movesSan || movesSan.length === 0) && !currentFen) return undefined;
-
-  const opening = lookupOpening(movesSan || [], currentFen);
-  if (!opening) return undefined;
-
-  const theoryMoves = opening.moves.split(' ');
-  const matchedPlies = theoryMoves.length;
-  const isInTheory = movesSan.length <= matchedPlies;
-
-  let deviation: OpeningDeviation | undefined;
-
-  // If the game continued beyond the matched theory
-  if (movesSan.length > matchedPlies) {
-    const nextGameMove = movesSan[matchedPlies];
-    // Look for any longer openings that branched from here
-    const prefix = movesSan.slice(0, matchedPlies).join(' ');
-    const candidates = prefixMap.get(prefix) || [];
-
-    const theoreticalCandidate = candidates.find((c) => {
-      const cMoves = c.moves.split(' ');
-      return cMoves.length > matchedPlies;
-    });
-
-    if (theoreticalCandidate) {
-      const cMoves = theoreticalCandidate.moves.split(' ');
-      deviation = {
-        ply: matchedPlies + 1,
-        playedMove: nextGameMove,
-        theoreticalMove: cMoves[matchedPlies],
-        continuation: cMoves.slice(matchedPlies),
+    const trace = traceOpeningLine(movesSan);
+    if (trace.lastReachedOpening) {
+      return {
+        eco: trace.lastReachedOpening.eco,
+        name: trace.lastReachedOpening.name,
+        moves: trace.lastReachedOpening.moves,
       };
     }
   }
 
-  // Find candidate theoretical continuations from the current position
-  const currentKey = movesSan.join(' ');
-  const matchingOpenings = prefixMap.get(currentKey) || [];
-  const candidateContinuations: { move: string; openingName: string; eco: string }[] = [];
-  const seenMoves = new Set<string>();
+  return undefined;
+}
 
-  for (const opt of matchingOpenings) {
-    const optMoves = opt.moves.split(' ');
-    if (optMoves.length > movesSan.length) {
-      const nextMove = optMoves[movesSan.length];
-      if (!seenMoves.has(nextMove)) {
-        seenMoves.add(nextMove);
-        candidateContinuations.push({
-          move: nextMove,
-          openingName: opt.name,
-          eco: opt.eco,
-        });
+/**
+ * Checks whether the final move in `movesSan` matches a recorded graph edge from
+ * the preceding canonical position (NO ply 20/24 artificial cutoff).
+ */
+export function isOpeningBookMove(movesSan: string[], startFen?: string): boolean {
+  if (!isOpeningDatabaseReady() || !movesSan || movesSan.length === 0) return false;
+  const trace = traceOpeningLine(movesSan, startFen ? { startFen } : undefined);
+  return trace.membershipByPly.length === movesSan.length && trace.membershipByPly[movesSan.length - 1] === true;
+}
+
+/**
+ * Performs complete graph-backed opening analysis on a sequence of moves.
+ */
+export function analyzeOpening(
+  movesSan: string[],
+  currentFen?: string,
+  options?: { startFen?: string }
+): OpeningAnalysisResult | undefined {
+  if (!isOpeningDatabaseReady()) return undefined;
+  if ((!movesSan || movesSan.length === 0) && !currentFen) return undefined;
+
+  if (!movesSan || movesSan.length === 0) {
+    if (!currentFen) return undefined;
+    const byFen = lookupOpeningByFen(currentFen);
+    if (!byFen) return undefined;
+    const allConts = getTranspositionContinuations(currentFen);
+    return {
+      opening: byFen,
+      alternateNames: [],
+      matchedPlies: 0,
+      whiteMatchedPlies: 0,
+      blackMatchedPlies: 0,
+      totalTheoryPlies: byFen.moves.split(' ').filter(Boolean).length,
+      isInTheory: true,
+      stopReason: 'custom-start',
+      reentryAtPly: null,
+      candidateContinuations: allConts.map((c) => ({
+        move: c.move,
+        uci: c.uci,
+        openingName: c.name,
+        eco: c.eco,
+        exampleLineRowId: c.exampleLineRowId,
+      })),
+      allContinuationCount: allConts.length,
+    };
+  }
+
+  const trace = traceOpeningLine(movesSan, options?.startFen ? { startFen: options.startFen } : undefined);
+  const exactId = exactMovesMap.get(movesSan.join(' '));
+  let primaryOpening: OpeningInfo | undefined = exactId !== undefined ? entriesStore[exactId] : undefined;
+  let alternateNames: string[] = [];
+
+  if (!primaryOpening && currentFen) {
+    const found = getNodeByKey(canonicalizeOpeningFenKey(currentFen));
+    if (found) {
+      const resolved = getOpeningFromTerminalIds(found.node[1]);
+      if (resolved) {
+        primaryOpening = resolved.primary;
+        alternateNames = resolved.alternateNames;
       }
     }
   }
 
-  if (candidateContinuations.length === 0 && currentFen) {
-    for (const t of getTranspositionContinuations(currentFen)) {
-      if (!seenMoves.has(t.move)) {
-        seenMoves.add(t.move);
-        candidateContinuations.push({
-          move: t.move,
-          openingName: t.name,
-          eco: t.eco,
-        });
-      }
-    }
+  if (!primaryOpening && trace.lastReachedOpening) {
+    primaryOpening = {
+      eco: trace.lastReachedOpening.eco,
+      name: trace.lastReachedOpening.name,
+      moves: trace.lastReachedOpening.moves,
+    };
+    alternateNames = trace.lastReachedOpening.alternateNames;
   }
+
+  if (!primaryOpening) {
+    return undefined;
+  }
+
+  let deviation: OpeningDeviation | undefined;
+  if (trace.firstOutside && trace.firstOutside.recordedAlternatives.length > 0) {
+    const alt = trace.firstOutside.recordedAlternatives[0];
+    const lineMoves = entriesStore[alt.exampleLineRowId]?.moves.split(' ').filter(Boolean) || [];
+    const suffix = lineMoves.slice(trace.firstOutside.ply - 1);
+    deviation = {
+      ply: trace.firstOutside.ply,
+      moveNumber: trace.firstOutside.moveNumber,
+      side: trace.firstOutside.side,
+      playedMove: trace.firstOutside.san,
+      theoreticalMove: alt.move,
+      preMoveFen: trace.firstOutside.preMoveFen,
+      continuation: suffix.length > 0 ? suffix : [alt.move],
+      alternatives: trace.firstOutside.recordedAlternatives,
+    };
+  }
+
+  const allConts =
+    trace.terminalNodeEdges.length > 0
+      ? trace.terminalNodeEdges
+      : currentFen
+      ? getTranspositionContinuations(currentFen)
+      : [];
 
   return {
-    opening,
-    matchedPlies,
-    totalTheoryPlies: theoryMoves.length,
-    isInTheory,
+    opening: primaryOpening,
+    alternateNames,
+    matchedPlies: trace.matchedPlies,
+    whiteMatchedPlies: trace.whiteMatchedPlies,
+    blackMatchedPlies: trace.blackMatchedPlies,
+    totalTheoryPlies: primaryOpening.moves.split(' ').filter(Boolean).length,
+    isInTheory: trace.inCoverageAtEnd,
+    stopReason: trace.stopReason,
+    reentryAtPly: trace.reentryAtPly,
     deviation,
-    candidateContinuations: candidateContinuations.slice(0, 5),
+    candidateContinuations: allConts.map((c) => ({
+      move: c.move,
+      uci: c.uci,
+      openingName: c.name,
+      eco: c.eco,
+      exampleLineRowId: c.exampleLineRowId,
+    })),
+    allContinuationCount: allConts.length,
   };
 }
 
 /**
- * Returns top theoretical continuations for a given played sequence.
+ * Returns ALL recorded legal continuations from the position reached by `movesSan`.
  */
-export function getOpeningContinuations(movesSan: string[]): {
+export function getOpeningContinuations(
+  movesSan: string[],
+  limit?: number
+): {
   move: string;
+  uci: string;
   name: string;
   eco: string;
+  exampleLineRowId: number;
 }[] {
-  const currentKey = movesSan.join(' ');
-  const candidates = prefixMap.get(currentKey) || [];
-  const results: { move: string; name: string; eco: string }[] = [];
-  const seen = new Set<string>();
-
-  for (const c of candidates) {
-    const moves = c.moves.split(' ');
-    if (moves.length > movesSan.length) {
-      const nextMove = moves[movesSan.length];
-      if (!seen.has(nextMove)) {
-        seen.add(nextMove);
-        results.push({ move: nextMove, name: c.name, eco: c.eco });
-      }
-    }
-  }
-  return results.slice(0, 5);
+  if (!isOpeningDatabaseReady()) return [];
+  const trace = traceOpeningLine(movesSan || []);
+  const all = trace.terminalNodeEdges.map((e) => ({
+    move: e.move,
+    uci: e.uci,
+    name: e.name,
+    eco: e.eco,
+    exampleLineRowId: e.exampleLineRowId,
+  }));
+  return typeof limit === 'number' && limit > 0 ? all.slice(0, limit) : all;
 }
 
 /**
@@ -329,10 +877,10 @@ export function getOpeningGuidance(eco?: string, name?: string): {
       ],
     };
   }
-  if (n.includes('queen\'s gambit') || n.includes('slav') || code.startsWith('D')) {
+  if (n.includes("queen's gambit") || n.includes('slav') || code.startsWith('D')) {
     return {
       plans: [
-        'Challenge Black\'s d5 foothold with c4 and Nc3 while contesting the c-file.',
+        "Challenge Black's d5 foothold with c4 and Nc3 while contesting the c-file.",
         'Black aims for timely ...c5 or ...e5 pawn breaks to free the light-squared bishop.',
       ],
       typicalMistakes: [
@@ -341,7 +889,7 @@ export function getOpeningGuidance(eco?: string, name?: string): {
       ],
     };
   }
-  if (n.includes('indian') || code.startsWith('E') || n.includes('king\'s indian')) {
+  if (n.includes('indian') || code.startsWith('E') || n.includes("king's indian")) {
     return {
       plans: [
         'Fianchetto the bishop on g7/g2 to exert long-diagonal pressure on the center.',

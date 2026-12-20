@@ -1,0 +1,55 @@
+{
+  "baseline": "5133c7ab5228ec57011b293cc50e3667b917c9fe",
+  "lic": "48a8c0e733facfdc9a3723fe882e51ec28014074",
+  "eco": "36cfd9227f553dec1d39ee20fa0775eea8f8e165",
+  "urls": {
+    "repo.json": {
+      "url": "https://raw.githubusercontent.com/HariAcharyaKhatri/Chess-Review/5133c7ab5228ec57011b293cc50e3667b917c9fe/src/chess/openingsData.json",
+      "blob": "5193d6e347c3d685ec745afcf8389b2b250a03b1"
+    },
+    "a.tsv": {
+      "url": "https://raw.githubusercontent.com/lichess-org/chess-openings/48a8c0e733facfdc9a3723fe882e51ec28014074/a.tsv",
+      "blob": "561099854a15dfb523759aa87993a1fe480a6abc"
+    },
+    "b.tsv": {
+      "url": "https://raw.githubusercontent.com/lichess-org/chess-openings/48a8c0e733facfdc9a3723fe882e51ec28014074/b.tsv",
+      "blob": "81e29d1a65aa7e7f0c607b5e47c140a08cfb72ae"
+    },
+    "c.tsv": {
+      "url": "https://raw.githubusercontent.com/lichess-org/chess-openings/48a8c0e733facfdc9a3723fe882e51ec28014074/c.tsv",
+      "blob": "c882c56bcf34c6325b9ca60d20afac2e55604f08"
+    },
+    "d.tsv": {
+      "url": "https://raw.githubusercontent.com/lichess-org/chess-openings/48a8c0e733facfdc9a3723fe882e51ec28014074/d.tsv",
+      "blob": "a829bac9d2f288b033d605e842f3b802379e3455"
+    },
+    "e.tsv": {
+      "url": "https://raw.githubusercontent.com/lichess-org/chess-openings/48a8c0e733facfdc9a3723fe882e51ec28014074/e.tsv",
+      "blob": "93a82e1f505e06256530736b45460738bd50e897"
+    },
+    "ecoA.json": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/ecoA.json",
+      "blob": "5e731ee4d7b86bc24a5ef57273649787aa90d3f3"
+    },
+    "ecoB.json": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/ecoB.json",
+      "blob": "d66c36f170843c9a4d409efeb202cecf08faa725"
+    },
+    "ecoC.json": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/ecoC.json",
+      "blob": "d9d7a8af8e92be872db6328dc43fbed7618e7e21"
+    },
+    "ecoD.json": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/ecoD.json",
+      "blob": "d6905ce1ea44624887a8c4f56e61e1a4e25773f0"
+    },
+    "ecoE.json": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/ecoE.json",
+      "blob": "c1e40a85bcec37bc2ccb6c6c0b45ce3716c936bc"
+    },
+    "LICENSE": {
+      "url": "https://raw.githubusercontent.com/JeffML/eco.json/36cfd9227f553dec1d39ee20fa0775eea8f8e165/LICENSE",
+      "blob": "ac8768836751afc0d4efd09094195e41dace3b33"
+    }
+  }
+}

@@ -8,10 +8,12 @@ import {
   getStoredThemeMode,
 } from './utils/themeManager';
 import { loadAppearancePreferences, preloadPieceSet } from './utils/appearancePreferences';
+import { loadOpeningDatabase } from './chess/openings';
 
 applyThemeMode(getStoredThemeMode(), false);
 ensureSystemThemeListener();
 preloadPieceSet(loadAppearancePreferences().pieceStyle);
+void loadOpeningDatabase();
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

@@ -1,14 +1,18 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { Chess, Square } from 'chess.js';
-import openingsList from '../chess/openingsData.json';
 import {
   OpeningInfo,
   analyzeOpening,
+  getOpeningCatalogEntries,
   getOpeningDatabaseMetadata,
+  getOpeningDatabaseState,
   getOpeningGuidance,
+  loadOpeningDatabase,
   normalizeOpeningFenKey,
-  normalizeOpeningSearchMoves,
+  retryOpeningDatabaseLoad,
+  searchOpenings,
+  subscribeOpeningDatabase,
 } from '../chess/openings';
 import { ChessBoard, AnnotationColor, ManualArrow, ManualHighlight } from '../components/ChessBoard/ChessBoard';
 import { BoardThemeId } from '../utils/appearancePreferences';
@@ -76,7 +80,20 @@ type AcademyTab = 'explorer' | 'learn' | 'repertoire' | 'trainer' | 'analytics' 
 
 export const OpeningsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const dbMeta = useMemo(() => getOpeningDatabaseMetadata(), []);
+  const [openingDbState, setOpeningDbState] = useState(() => getOpeningDatabaseState());
+  const [catalogLimit, setCatalogLimit] = useState<number>(40);
+
+  useEffect(() => {
+    const unsubscribe = subscribeOpeningDatabase(() => setOpeningDbState(getOpeningDatabaseState()));
+    void loadOpeningDatabase();
+    return unsubscribe;
+  }, []);
+
+  const dbMeta = useMemo(
+    () => getOpeningDatabaseMetadata(),
+    // Recompute when loader transitions to ready/error
+    [openingDbState.status]
+  );
 
   // Shared Library & Settings
   const [games, setGames] = useState<GameMetadata[]>([]);
@@ -199,8 +216,8 @@ export const OpeningsPage: React.FC = () => {
     }
 
     const paramEco = searchParams.get('eco');
-    if (paramEco) {
-      const match = (openingsList as OpeningInfo[]).find(
+    if (paramEco && openingDbState.status === 'ready') {
+      const match = getOpeningCatalogEntries().find(
         (o) => o.eco.toLowerCase() === paramEco.toLowerCase()
       );
       if (match) {
@@ -342,27 +359,20 @@ export const OpeningsPage: React.FC = () => {
     };
   }, [activeTab, explorerMaiaOn, currentFen, maiaElo]);
 
-  // Explorer Catalog Filter
-  const filteredCatalog = useMemo(() => {
-    let list = openingsList as OpeningInfo[];
-    if (selectedCategory !== 'ALL') {
-      list = list.filter((item) => item.eco.startsWith(selectedCategory));
+  // Explorer Catalog Filter — searches entire loaded catalogue (past row 80) with Show more pagination
+  const catalogResult = useMemo(() => {
+    if (openingDbState.status !== 'ready') {
+      return { items: [] as Array<OpeningInfo & { rowId: number }>, totalMatches: 0 };
     }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const normalizedMovesQuery = normalizeOpeningSearchMoves(searchQuery);
-      list = list.filter((item) => {
-        const lowerMoves = item.moves.toLowerCase();
-        const normalizedItemMoves = normalizeOpeningSearchMoves(item.moves);
-        return (
-          item.name.toLowerCase().includes(q) ||
-          item.eco.toLowerCase().includes(q) ||
-          lowerMoves.includes(q) ||
-          (normalizedMovesQuery.length > 0 && normalizedItemMoves.includes(normalizedMovesQuery))
-        );
-      });
-    }
-    return list;
+    return searchOpenings(searchQuery, {
+      ecoPrefix: selectedCategory === 'ALL' ? undefined : selectedCategory,
+      limit: catalogLimit,
+      offset: 0,
+    });
+  }, [openingDbState.status, searchQuery, selectedCategory, catalogLimit]);
+
+  useEffect(() => {
+    setCatalogLimit(40);
   }, [searchQuery, selectedCategory]);
 
   // Personal Opening Performance & Recommendations
@@ -1159,15 +1169,31 @@ export const OpeningsPage: React.FC = () => {
                 )}
               </div>
 
-              {/* Search & Browse 3,865 ECO Catalog */}
+              {/* Search & Browse Expanded ECO Catalog */}
               <div className="space-y-2">
+                {openingDbState.status === 'error' && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-300">
+                    <span>Opening database unavailable: {openingDbState.error || 'Failed to load.'}</span>
+                    <button
+                      type="button"
+                      onClick={() => void retryOpeningDatabaseLoad()}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <div className="relative flex-1 min-w-[200px]">
                     <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                     <input
                       type="text"
                       aria-label="Search openings by name, ECO code, or moves"
-                      placeholder="Search 3,865 openings (name, ECO, moves)..."
+                      placeholder={
+                        dbMeta.isLoaded
+                          ? `Search ${dbMeta.totalEntries.toLocaleString()} openings (name, ECO, moves)...`
+                          : 'Loading opening catalogue...'
+                      }
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
@@ -1189,27 +1215,56 @@ export const OpeningsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-                  {filteredCatalog.length === 0 ? (
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                  {openingDbState.status === 'loading' || openingDbState.status === 'idle' ? (
+                    <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 text-center text-xs text-slate-400">
+                      Loading prebuilt opening graph…
+                    </div>
+                  ) : catalogResult.items.length === 0 ? (
                     <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800/80 text-center text-xs text-slate-400">
                       No matching openings found.
                     </div>
                   ) : (
-                    filteredCatalog.slice(0, 80).map((op) => (
-                      <button
-                        key={`${op.eco}_${op.name}_${op.moves}`}
-                        type="button"
-                        onClick={() => loadSanLineToBoard(op.moves.split(' ').filter(Boolean))}
-                        className="w-full text-left p-2 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span className="font-mono font-bold text-emerald-400 mr-2">{op.eco}</span>
-                          <span className="font-semibold text-slate-200">{op.name}</span>
-                          <span className="text-slate-500 font-mono text-[10px] block truncate">{op.moves}</span>
-                        </div>
-                        <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
-                      </button>
-                    ))
+                    <>
+                      <div className="text-[11px] text-slate-400 px-1 flex items-center justify-between gap-2">
+                        <span>
+                          Showing {catalogResult.items.length.toLocaleString()} of{' '}
+                          {catalogResult.totalMatches.toLocaleString()} matching lines
+                        </span>
+                        <a
+                          href={dbMeta.noticesUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-emerald-400 hover:underline"
+                        >
+                          Sources &amp; notices
+                        </a>
+                      </div>
+                      {catalogResult.items.map((op) => (
+                        <button
+                          key={`${op.rowId}_${op.eco}_${op.moves}`}
+                          type="button"
+                          onClick={() => loadSanLineToBoard(op.moves.split(' ').filter(Boolean))}
+                          className="w-full text-left p-2 rounded-xl bg-slate-950/70 hover:bg-slate-800/70 border border-slate-800/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono font-bold text-emerald-400 mr-2">{op.eco}</span>
+                            <span className="font-semibold text-slate-200">{op.name}</span>
+                            <span className="text-slate-500 font-mono text-[10px] block truncate">{op.moves}</span>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                        </button>
+                      ))}
+                      {catalogResult.items.length < catalogResult.totalMatches && (
+                        <button
+                          type="button"
+                          onClick={() => setCatalogLimit((prev) => prev + 60)}
+                          className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-emerald-400 cursor-pointer"
+                        >
+                          Show more ({(catalogResult.totalMatches - catalogResult.items.length).toLocaleString()} remaining)
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

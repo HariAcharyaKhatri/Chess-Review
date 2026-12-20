@@ -3202,7 +3202,7 @@ export const ReviewPage: React.FC = () => {
                         to="/openings"
                         className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
                       >
-                        <span>Browse 3,865 openings</span>
+                        <span>Browse openings catalogue</span>
                         <ChevronRight className="h-3 w-3" />
                       </Link>
                     </div>

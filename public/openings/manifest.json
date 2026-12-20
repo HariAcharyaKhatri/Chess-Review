@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "counts": {
+    "baseline_input": 3865,
+    "baseline_new": 3865,
+    "lichess_input": 3865,
+    "lichess_duplicate": 3864,
+    "lichess_new": 1,
+    "extended_input": 12377,
+    "extended_new": 8858,
+    "extended_duplicate": 3519,
+    "lines": 12724,
+    "unique_names": 10981,
+    "eco_codes": 500,
+    "named_positions": 12323,
+    "graph_positions_incl_start": 15980,
+    "legal_continuations": 16515,
+    "baseline_named_positions": 3865,
+    "baseline_graph_positions_incl_start": 7983,
+    "baseline_legal_continuations": 8192,
+    "plies_replayed": 149321,
+    "max_plies": 36,
+    "lines_over_20_plies": 854,
+    "baseline_lines_over_20_plies": 109
+  },
+  "sourceTotals": {
+    "baseline / lichess": 3865,
+    "lichess / lichess": 1,
+    "extended / eco_tsv": 105,
+    "extended / scid": 7909,
+    "extended / eco_js": 53,
+    "extended / eco_wikip": 4,
+    "extended / wiki_b": 558,
+    "extended / eco_wikip.g": 10,
+    "extended / ct": 51,
+    "extended / chessGraph": 151,
+    "extended / icsbot": 8,
+    "extended / pgn": 9
+  },
+  "sourceCommits": {
+    "baseline": "5133c7ab5228ec57011b293cc50e3667b917c9fe",
+    "lic": "48a8c0e733facfdc9a3723fe882e51ec28014074",
+    "eco": "36cfd9227f553dec1d39ee20fa0775eea8f8e165"
+  },
+  "sha256": {
+    "openingsData.json": "92b1cdb8d17ed600a84dfff08684a5874a6d40df1757eedb64566a1ecd4ef3cf",
+    "openingGraph.json": "3d71b608201ec875d59419e0efb3635c6887791b2117ae23913ed314f21aa46c",
+    "provenance.json": "c1d152958faafa73d9eeb7c17d137874a84eb330709000990db2d5ae5df9deda",
+    "rejected.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "LICENSE-eco.txt": "1fe0b49b2d842cd5284eba26478fa4aa8bd7da8cae7a1045b5bb329eb94fe888"
+  }
+}

@@ -38,9 +38,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: (id) => {
-          if (id.includes('openingsData.json')) {
-            return 'openings-db';
-          }
           if (id.includes('node_modules/maia3-js') || id.includes('node_modules/onnxruntime-web')) {
             return 'maia';
           }
