@@ -162,6 +162,43 @@ export function buildCompareRoute(options?: CompareRouteOptions): string {
   return qs ? `/compare?${qs}` : '/compare';
 }
 
+export function buildToolsRoute(): string {
+  return '/tools';
+}
+
+export function buildLibraryRoute(params?: { q?: string }): string {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set('q', params.q.trim());
+  const str = qs.toString();
+  return str ? `/library?${str}` : '/library';
+}
+
+export type BatchSubRoute =
+  | 'overview'
+  | 'games'
+  | 'opponents'
+  | 'abilities'
+  | 'moves'
+  | 'diagnostics';
+
+export function buildBatchSubRoute(
+  sessionId: string,
+  sub: BatchSubRoute,
+  options?: { dimensionKey?: string; opponentKey?: string }
+): string {
+  const safeSession = encodeURIComponent(sessionId.trim());
+  const base = `/analysis/session/${safeSession}`;
+  if (sub === 'overview') return base;
+  if (sub === 'abilities' && options?.dimensionKey) {
+    return `${base}/abilities/${encodeURIComponent(options.dimensionKey)}`;
+  }
+  const suffix = `${base}/${sub}`;
+  if (sub === 'opponents' && options?.opponentKey) {
+    return `${suffix}?opponent=${encodeURIComponent(options.opponentKey)}`;
+  }
+  return suffix;
+}
+
 export function parseGameIdsParam(searchParams: URLSearchParams): string[] {
   const raw = searchParams.get('gameIds');
   if (!raw) return [];

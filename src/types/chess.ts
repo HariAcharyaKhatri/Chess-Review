@@ -434,10 +434,39 @@ export interface ComparisonSample {
 
 export type SessionStatus = 'pending' | 'running' | 'paused' | 'stopped' | 'completed' | 'cancelled' | 'error';
 
+export interface ActiveWorkerSnapshot {
+  workerIndex: number;
+  gameId: string;
+  gameTitle: string;
+  attempt: number;
+  currentPly: number;
+  totalPlies: number;
+  nps?: number;
+  depth?: number;
+  pv?: string[];
+}
+
+export interface BatchWorkerStats {
+  busyWorkers: number;
+  readyWorkers: number;
+  targetWorkers: number;
+  maxWorkers: number;
+  workerReason?: string;
+  gamesPerMinute: number | null;
+  avgPliesPerSec: number | null;
+  observedSamples?: number;
+  activeWorkers: ActiveWorkerSnapshot[];
+}
+
 export interface AnalysisSession {
   id: string;
   title: string;
   player?: string;
+  focusPlayerId?: string;
+  focusPlatform?: ChessPlatform | 'local' | 'mixed';
+  selectionRef?: string;
+  weightMode?: 'game' | 'decision';
+  excludedFromPersonalCount?: number;
   platform: ChessPlatform;
   createdAt: string;
   updatedAt: string;
@@ -446,6 +475,7 @@ export interface AnalysisSession {
   gameIds: string[];
   games: GameMetadata[];
   completedGameIds: string[];
+  failedGameIds?: string[];
   currentGameIndex: number; // 0-based
   currentPly: number;
   totalPliesInCurrentGame: number;
@@ -453,6 +483,7 @@ export interface AnalysisSession {
   currentTurn?: 'w' | 'b';
   currentPositionFen?: string;
   telemetry?: EngineTelemetry;
+  workerStats?: BatchWorkerStats;
   runningAverageAccuracy?: number;
   completedResults: Record<string, GameAnalysisResult>;
   gameAccuracies: Record<string, number>;

@@ -1,14 +1,21 @@
 import {
+  ChessPlatform,
   GameMetadata,
   GameAnalysisResult,
   EngineSettings,
   AnalysisSession,
   EngineTelemetry,
 } from '../types/chess';
+import { PlayerIdentity } from '../types/playerIntelligence';
 import { ReviewPipeline } from './reviewPipeline';
 import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 import { engineClient } from '../engine/engineClient';
 import { PlayerIdentityService } from '../services/playerIdentityService';
+import {
+  deriveBatchRoster,
+  resolvePlayerSideInGame,
+  PersonalPlayerScope,
+} from '../chess/personalBatchSelector';
 
 export type SessionListener = (session: AnalysisSession) => void;
 
@@ -67,44 +74,77 @@ export class SessionManager {
     games: GameMetadata[],
     settings: EngineSettings = DEFAULT_SETTINGS,
     title?: string,
-    player?: string
+    player?: string,
+    options?: {
+      focusPlayerId?: string;
+      focusPlatform?: ChessPlatform | 'local' | 'mixed';
+      selectionRef?: string;
+      weightMode?: 'game' | 'decision';
+      identities?: PlayerIdentity[];
+    }
   ): Promise<AnalysisSession> {
     const id = `session_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const platform = games[0]?.platform || 'chesscom';
 
-    // Only infer a single session owner automatically when EXACTLY ONE unique named player appears in EVERY game.
-    // Never blindly assume games[0].white owns a mixed batch or 2-player tournament match (e.g. World Championship).
-    let inferredPlayer: string | undefined = player?.trim() || undefined;
-    if (!inferredPlayer && games.length > 0) {
-      const firstSides = [games[0].white, games[0].black]
-        .map((n) => (n || '').trim())
-        .filter((n) => n && n !== 'Unknown' && n !== '?');
-      const commonEveryGame = firstSides.filter((candidate) => {
-        const lower = candidate.toLowerCase();
-        return games.every(
-          (g) => g.white.trim().toLowerCase() === lower || g.black.trim().toLowerCase() === lower
-        );
-      });
-      if (commonEveryGame.length === 1) {
-        inferredPlayer = commonEveryGame[0];
+    let identities = options?.identities;
+    if (!identities) {
+      try {
+        identities = await storageService.getAllPlayerIdentities();
+      } catch {
+        identities = [];
       }
     }
 
+    const roster = deriveBatchRoster(games, {
+      explicitPlayer: player,
+      explicitPlayerId: options?.focusPlayerId,
+      explicitPlatform: options?.focusPlatform,
+      identities,
+    });
+    const dedupedGames = roster.dedupedGames;
+
+    const resolvedPlayer = roster.focus?.username || (player?.trim() ? player.trim() : undefined);
+    const resolvedPlayerId =
+      roster.focus?.playerId ||
+      options?.focusPlayerId ||
+      (resolvedPlayer
+        ? PlayerIdentityService.buildStablePlayerId(
+            options?.focusPlatform && options.focusPlatform !== 'mixed'
+              ? options.focusPlatform
+              : platform,
+            resolvedPlayer
+          )
+        : undefined);
+    const resolvedPlatform =
+      roster.focus?.platform || options?.focusPlatform || (dedupedGames.length > 0 ? platform : 'local');
+
     const session: AnalysisSession = {
       id,
-      title: title || (games.length === 1 ? `Review: ${games[0].white} vs ${games[0].black}` : `Batch Analysis (${games.length} games)`),
-      player: inferredPlayer,
+      title:
+        title ||
+        (dedupedGames.length === 1
+          ? `Review: ${dedupedGames[0].white} vs ${dedupedGames[0].black}`
+          : resolvedPlayer
+            ? `${resolvedPlayer} Batch (${dedupedGames.length} games)`
+            : `Batch Analysis (${dedupedGames.length} games)`),
+      player: resolvedPlayer,
+      focusPlayerId: resolvedPlayerId,
+      focusPlatform: resolvedPlatform,
+      selectionRef: options?.selectionRef,
+      weightMode: options?.weightMode || 'game',
+      excludedFromPersonalCount: roster.otherGames,
       platform,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       status: 'pending',
       settings,
-      gameIds: games.map((g) => g.id),
-      games,
+      gameIds: dedupedGames.map((g) => g.id),
+      games: dedupedGames,
       completedGameIds: [],
+      failedGameIds: [],
       currentGameIndex: 0,
       currentPly: 0,
-      totalPliesInCurrentGame: games[0]?.plyCount || 0,
+      totalPliesInCurrentGame: dedupedGames[0]?.plyCount || 0,
       completedResults: {},
       gameAccuracies: {},
     };
@@ -325,12 +365,14 @@ export class SessionManager {
     if (!session.completedGameIds.includes(game.id)) {
       session.completedGameIds = [...session.completedGameIds, game.id];
     }
+    if (session.failedGameIds?.includes(game.id)) {
+      session.failedGameIds = session.failedGameIds.filter((fid) => fid !== game.id);
+    }
     session.completedResults = {
       ...session.completedResults,
       [game.id]: result,
     };
 
-    // Calculate game accuracy (respecting player role if specified, otherwise mean of available sides)
     const meanAvailable = (w: number | null, b: number | null): number | null => {
       if (w !== null && b !== null) return Math.round(((w + b) / 2) * 10) / 10;
       return w ?? b ?? null;
@@ -338,22 +380,33 @@ export class SessionManager {
 
     let gameAcc: number | null = null;
     if (session.player) {
-      const pNorm = session.player.trim().toLowerCase();
-      if (game.white && game.white.trim().toLowerCase() === pNorm) {
+      const scope: PersonalPlayerScope = {
+        playerId: session.focusPlayerId,
+        username: session.player,
+        platform: session.focusPlatform || session.platform,
+        strictPlatform: Boolean(session.focusPlatform && session.focusPlatform !== 'mixed'),
+      };
+      const side = resolvePlayerSideInGame(game, scope);
+      if (side === 'w') {
         gameAcc = result.whiteAccuracy;
-      } else if (game.black && game.black.trim().toLowerCase() === pNorm) {
+      } else if (side === 'b') {
         gameAcc = result.blackAccuracy;
       } else {
-        gameAcc = meanAvailable(result.whiteAccuracy, result.blackAccuracy);
+        // Excluded from personal average: NEVER fall back to combining opponents' scores!
+        gameAcc = null;
       }
     } else {
       gameAcc = meanAvailable(result.whiteAccuracy, result.blackAccuracy);
     }
-    if (gameAcc !== null) {
+
+    if (gameAcc !== null && Number.isFinite(gameAcc)) {
       session.gameAccuracies[game.id] = gameAcc;
+    } else if (session.player) {
+      // Ensure stale combined entry never lingers for an excluded game
+      delete session.gameAccuracies[game.id];
     }
 
-    // Calculate running average strictly across completed games only (arithmetic mean)
+    // Running personal/neutral mean strictly across games with valid scope accuracy
     const validAccuracies = session.completedGameIds
       .map((id) => session.gameAccuracies[id])
       .filter((acc): acc is number => typeof acc === 'number' && !isNaN(acc));
@@ -361,6 +414,8 @@ export class SessionManager {
     if (validAccuracies.length > 0) {
       const sum = validAccuracies.reduce((a, b) => a + b, 0);
       session.runningAverageAccuracy = Math.round((sum / validAccuracies.length) * 10) / 10;
+    } else {
+      session.runningAverageAccuracy = undefined;
     }
   }
 
