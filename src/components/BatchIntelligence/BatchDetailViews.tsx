@@ -996,9 +996,16 @@ export const BatchDiagnosticsView: React.FC<{
       </div>
 
       {session.workerStats?.workerReason && (
-        <div className="p-3 rounded-xl bg-surface-subtle border border-edge text-xs text-ink-secondary flex items-center gap-2">
-          <Cpu className="w-4 h-4 text-accent shrink-0" />
-          <span>{session.workerStats.workerReason}</span>
+        <div className="p-3 rounded-xl bg-surface-subtle border border-edge text-xs text-ink-secondary flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-accent shrink-0" />
+            <span>{session.workerStats.workerReason}</span>
+          </div>
+          {((session.workerStats.cacheHits ?? 0) > 0 || (session.workerStats.cacheMisses ?? 0) > 0) && (
+            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+              Eval cache: {session.workerStats.cacheHits ?? 0} hits / {session.workerStats.cacheMisses ?? 0} misses
+            </span>
+          )}
         </div>
       )}
 

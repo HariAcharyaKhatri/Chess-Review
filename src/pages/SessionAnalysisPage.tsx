@@ -20,6 +20,8 @@ import {
   attachCompletionCountsToOpponents,
   PersonalPlayerScope,
 } from '../chess/personalBatchSelector';
+import { formatPlayedMoveNotation } from '../chess/openings';
+import { buildBatchSubRoute } from '../utils/routes';
 import { BatchReportDashboard } from '../components/BatchIntelligence/BatchReportDashboard';
 import {
   BatchAbilitiesView,
@@ -307,6 +309,136 @@ export const SessionAnalysisPage: React.FC<{ activeView?: SessionViewMode }> = (
                 : session.status === 'error'
                   ? 'Interrupted'
                   : 'Ready';
+
+  // Phase 11.2: Strict Move-Only Processing UI while running (even when only 1 worker remains).
+  // Completely unmounts BatchReportDashboard, RadarChart, ChessBoard, and all technical telemetry.
+  if (isRunning && activeView === 'overview') {
+    const activeSlots = session.workerStats?.activeWorkers || [];
+    return (
+      <div className="max-w-xl mx-auto px-4 py-8 sm:py-12 space-y-5" data-testid="move-only-processing-screen">
+        <section className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-ink">Analysing Games</h1>
+              <p className="text-sm text-ink-secondary tabular-nums mt-0.5" data-testid="processing-completed-count">
+                {completedCount} / {totalCount} completed
+              </p>
+            </div>
+            <span
+              data-testid="session-status-badge"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold uppercase tracking-wide border bg-surface-selected border-accent/40 text-accent shrink-0"
+            >
+              {statusBadgeText}
+            </span>
+          </div>
+
+          <div
+            className="divide-y divide-edge border border-edge rounded-xl bg-app overflow-hidden"
+            data-testid="active-worker-move-rows"
+          >
+            {activeSlots.length === 0 ? (
+              <div className="px-4 py-3.5 text-sm text-ink-muted">Preparing analysis workers…</div>
+            ) : (
+              activeSlots.map((slot) => {
+                const moveLabel = slot.moveSan
+                  ? formatPlayedMoveNotation(
+                      slot.moveNumber ?? Math.floor(Math.max(0, slot.currentPly - 1) / 2) + 1,
+                      slot.turn || (slot.currentPly % 2 === 1 ? 'w' : 'b'),
+                      slot.moveSan
+                    )
+                  : 'Starting…';
+                return (
+                  <div
+                    key={slot.workerIndex}
+                    data-testid={`worker-row-${slot.workerIndex}`}
+                    data-game-id={slot.gameId}
+                    data-attempt={slot.attempt}
+                    className="flex items-center justify-between gap-4 px-4 py-3 min-h-[48px]"
+                  >
+                    <span className="text-sm font-medium text-ink truncate">{slot.gameTitle}</span>
+                    <span className="font-mono text-sm font-bold text-accent tabular-nums shrink-0">
+                      {moveLabel}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <div className="w-full h-2.5 bg-app rounded-full overflow-hidden border border-edge">
+              <div
+                className="h-full bg-accent transition-[width] duration-200"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
+              <span>{progressPct}%</span>
+              <span>{etaText || 'Calculating remaining time…'}</span>
+            </div>
+          </div>
+
+          {session.error && (
+            <div className="p-2.5 rounded-xl bg-danger/10 border border-danger/30 text-xs text-danger">
+              {session.error}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handlePause}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-sm font-semibold text-ink cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+              <span>Pause</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmCancel(true)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-danger/10 border border-danger/30 hover:bg-danger/20 text-sm font-semibold text-danger cursor-pointer"
+            >
+              <Square className="w-4 h-4" />
+              <span>Stop</span>
+            </button>
+          </div>
+
+          {confirmCancel && (
+            <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-ink font-medium">
+                Stop batch? Your {completedCount} completed analysis results will be preserved.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancel(false)}
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-surface border border-edge text-ink cursor-pointer"
+                >
+                  Keep Running
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-danger text-white font-semibold cursor-pointer"
+                >
+                  Confirm Stop
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-1 border-t border-edge text-xs">
+            <Link to={buildBatchSubRoute(session.id, 'games')} className="text-ink-muted hover:text-ink">
+              Completed games ({completedCount})
+            </Link>
+            <Link to={buildBatchSubRoute(session.id, 'diagnostics')} className="text-ink-muted hover:text-ink">
+              Diagnostics
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">

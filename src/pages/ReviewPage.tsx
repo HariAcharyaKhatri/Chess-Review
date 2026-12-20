@@ -36,7 +36,13 @@ import { ComparisonViewMode } from '../components/Review/MoveComparison';
 import { analyzeTurningPoints, TurningPointItem } from '../chess/turningPointSelector';
 import { MistakeTrainerModal } from '../components/MistakeTrainer/MistakeTrainerModal';
 import { ImprovementPlanModal } from '../components/ImprovementPlan/ImprovementPlanModal';
-import { analyzeOpening, getOpeningGuidance, OpeningAnalysisResult } from '../chess/openings';
+import {
+  analyzeOpening,
+  formatPlayedMoveNotation,
+  getOpeningDatabaseMetadata,
+  getOpeningGuidance,
+  OpeningAnalysisResult,
+} from '../chess/openings';
 import { ImprovementService, PersonalizedImprovementPlan } from '../services/improvementService';
 import { CoachLevel } from '../services/coachService';
 import { PlayerSummaryService } from '../services/playerSummaryService';
@@ -177,6 +183,8 @@ export const ReviewPage: React.FC = () => {
     ply: number;
     total: number;
     san: string;
+    moveNumber?: number;
+    turn?: 'w' | 'b';
     score?: string;
   } | null>(null);
   const [fullReviewError, setFullReviewError] = useState<string | null>(null);
@@ -1428,7 +1436,8 @@ export const ReviewPage: React.FC = () => {
       }
 
       const totalPlies = targetGame.plyCount || parsedMainlineMoves.length || 40;
-      setFullReviewProgress({ ply: 0, total: totalPlies, san: 'Starting Stockfish 19...' });
+      setFullReviewProgress({ ply: 0, total: totalPlies, san: '' });
+      let lastUiProgressAt = 0;
 
       const result = await ReviewPipeline.analyzeGame(targetGame, {
         depth: targetDepth,
@@ -1438,23 +1447,23 @@ export const ReviewPage: React.FC = () => {
         multipv: settings.multipv || 1,
         existingAnalysis: reusableAnalysis,
         signal: abortController.signal,
-        onPositionStart: (ply, total, san) => {
-          setFullReviewProgress((prev) => ({
-            ply,
-            total,
-            san,
-            score: prev?.score,
-          }));
-        },
-        onTelemetry: (t) => {
-          setFullReviewProgress((prev) =>
-            prev ? { ...prev, score: t.rawScoreString } : null
-          );
+        onPositionStart: (ply, total, san, turn, fen) => {
+          const now = Date.now();
+          if (now - lastUiProgressAt < 180 && ply < total) return;
+          lastUiProgressAt = now;
+          let moveNumber = Math.floor(Math.max(0, ply - 1) / 2) + 1;
+          try {
+            const parts = fen.trim().split(/\s+/);
+            const fm = parseInt(parts[5] || '', 10);
+            if (Number.isFinite(fm) && fm > 0) moveNumber = fm;
+          } catch {}
+          setFullReviewProgress({ ply, total, san, moveNumber, turn });
         },
         onProgress: (ply, total) => {
-          setFullReviewProgress((prev) =>
-            prev ? { ...prev, ply, total } : null
-          );
+          const now = Date.now();
+          if (now - lastUiProgressAt < 180 && ply < total) return;
+          lastUiProgressAt = now;
+          setFullReviewProgress((prev) => (prev ? { ...prev, ply, total } : null));
         },
       });
 
@@ -1906,7 +1915,74 @@ export const ReviewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main 12-Column Responsive Workspace (~60/40 Desktop Proportions) */}
+      {/* Phase 11.2: Strict Move-Only Processing UI while automatic full-game analysis runs.
+          Completely unmounts ChessBoard, EvaluationBar, WdlBar, arrows, and graphs! */}
+      {isRunningFullReview ? (
+        <div
+          className="max-w-lg mx-auto w-full px-4 py-12"
+          data-testid="single-move-only-processing"
+        >
+          <section className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-5">
+            <div>
+              <h1 className="text-lg font-bold text-ink">Analysing Game</h1>
+              <p className="text-sm text-ink-secondary truncate mt-0.5">
+                {activeGame.white} vs {activeGame.black}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5 rounded-xl bg-app border border-edge">
+              <span className="text-xs font-medium text-ink-muted">Current played move</span>
+              <span className="font-mono text-base font-bold text-accent tabular-nums">
+                {fullReviewProgress?.san
+                  ? formatPlayedMoveNotation(
+                      fullReviewProgress.moveNumber ??
+                        Math.floor(Math.max(0, fullReviewProgress.ply - 1) / 2) + 1,
+                      fullReviewProgress.turn ||
+                        (fullReviewProgress.ply % 2 === 1 ? 'w' : 'b'),
+                      fullReviewProgress.san
+                    )
+                  : 'Starting…'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="w-full h-2.5 bg-app rounded-full overflow-hidden border border-edge">
+                <div
+                  className="h-full bg-accent transition-[width] duration-200"
+                  style={{
+                    width: `${
+                      fullReviewProgress && fullReviewProgress.total > 0
+                        ? Math.min(100, Math.round((fullReviewProgress.ply / fullReviewProgress.total) * 100))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
+                <span>
+                  {fullReviewProgress
+                    ? `${fullReviewProgress.ply} / ${fullReviewProgress.total} moves`
+                    : 'Preparing engine…'}
+                </span>
+                <span>
+                  {fullReviewProgress && fullReviewProgress.total > 0
+                    ? `${Math.min(100, Math.round((fullReviewProgress.ply / fullReviewProgress.total) * 100))}%`
+                    : '0%'}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fullReviewAbortRef.current?.abort()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-danger/10 border border-danger/30 hover:bg-danger/20 text-sm font-semibold text-danger cursor-pointer"
+            >
+              <span>Stop</span>
+            </button>
+          </section>
+        </div>
+      ) : (
+      /* Main 12-Column Responsive Workspace (~60/40 Desktop Proportions) */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start flex-1 min-h-0">
         {/* LEFT COLUMN: Dominant Chessboard Studio + Desktop Timeline */}
         <div className="lg:col-span-7 flex flex-col items-center justify-start min-h-0 min-w-0">
@@ -3202,7 +3278,7 @@ export const ReviewPage: React.FC = () => {
                         to="/openings"
                         className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
                       >
-                        <span>Browse openings catalogue</span>
+                        <span>Browse {getOpeningDatabaseMetadata().totalEntries > 0 ? getOpeningDatabaseMetadata().totalEntries.toLocaleString() : 'opening'} lines</span>
                         <ChevronRight className="h-3 w-3" />
                       </Link>
                     </div>
@@ -3300,6 +3376,7 @@ export const ReviewPage: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
       {/* Update Ongoing (*) PGN Modal */}
       {isUpdatePgnOpen && (

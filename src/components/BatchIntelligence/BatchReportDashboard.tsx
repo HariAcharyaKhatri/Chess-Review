@@ -29,7 +29,6 @@ import {
   buildReviewRoute,
 } from '../../utils/routes';
 import { RadarChart } from '../RadarChart/RadarChart';
-import { ChessBoard } from '../ChessBoard/ChessBoard';
 
 interface BatchReportDashboardProps {
   session: AnalysisSession;
@@ -519,27 +518,7 @@ export const BatchReportDashboard: React.FC<BatchReportDashboardProps> = ({
               </div>
             )}
 
-            {session.currentPositionFen && session.status === 'running' && (
-              <div className="bg-surface border border-edge rounded-2xl p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-ink truncate">
-                    {session.games[session.currentGameIndex]
-                      ? `${session.games[session.currentGameIndex].white} vs ${session.games[session.currentGameIndex].black}`
-                      : 'Active Position'}
-                  </span>
-                  <span className="text-accent font-semibold tabular-nums shrink-0">
-                    Ply {session.currentPly}/{session.totalPliesInCurrentGame}
-                  </span>
-                </div>
-                <div className="max-w-[230px] mx-auto pointer-events-none">
-                  <ChessBoard
-                    fen={session.currentPositionFen}
-                    interactive={false}
-                    theme={session.settings.boardTheme || 'green'}
-                  />
-                </div>
-              </div>
-            )}
+            {/* Phase 11.2: Never mount ChessBoard inside BatchReportDashboard */}
 
             {/* At most 5 eligible opponents on Overview */}
             {eligibleOpponents.length > 0 && (
