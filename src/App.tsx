@@ -18,6 +18,8 @@ const PlayerPage = lazy(() => import('./pages/PlayerPage').then((m) => ({ defaul
 const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
+const ToolsPage = lazy(() => import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })));
+const LibraryPage = lazy(() => import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -70,14 +72,22 @@ export const App: React.FC = () => {
       <div className="min-h-screen flex flex-col md:flex-row bg-app text-ink">
         <Navbar />
         <div className="flex-1 flex flex-col min-w-0">
-          <main className="flex-1 pb-20 md:pb-0">
+          <main className="flex-1 pb-24 md:pb-0">
             <AppErrorBoundary>
               <Suspense fallback={<RouteFallback />}>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
                   <Route path="/import" element={<ImportPage />} />
+                  <Route path="/library" element={<LibraryPage />} />
+                  <Route path="/tools" element={<ToolsPage />} />
                   <Route path="/analysis" element={<AnalysisPage />} />
                   <Route path="/analysis/session/:sessionId" element={<SessionAnalysisPage />} />
+                  <Route path="/analysis/session/:sessionId/games" element={<SessionAnalysisPage activeView="games" />} />
+                  <Route path="/analysis/session/:sessionId/opponents" element={<SessionAnalysisPage activeView="opponents" />} />
+                  <Route path="/analysis/session/:sessionId/abilities" element={<SessionAnalysisPage activeView="abilities" />} />
+                  <Route path="/analysis/session/:sessionId/abilities/:dimensionKey" element={<SessionAnalysisPage activeView="ability_detail" />} />
+                  <Route path="/analysis/session/:sessionId/moves" element={<SessionAnalysisPage activeView="moves" />} />
+                  <Route path="/analysis/session/:sessionId/diagnostics" element={<SessionAnalysisPage activeView="diagnostics" />} />
                   <Route path="/review" element={<ReviewPage />} />
                   <Route path="/report" element={<GameReportPage />} />
                   <Route path="/report/:gameId" element={<GameReportPage />} />

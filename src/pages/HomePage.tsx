@@ -1,331 +1,368 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Search,
+  Play,
+  Cpu,
   Upload,
-  ArrowRight,
-  Sparkles,
+  Library,
+  Search,
+  ChevronRight,
+  Clock,
   Swords,
-  Target,
-  BookOpen,
-  Award,
+  AlertCircle,
 } from 'lucide-react';
 import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
 import { storageService } from '../storage/indexedDb';
-import { sortGamesChronologically } from '../utils/gameSorting';
-import { GameMetadata } from '../types/chess';
+import { AnalysisSession, GameAnalysisResult, GameMetadata } from '../types/chess';
+import { AccuracyService } from '../chess/accuracy';
+import {
+  buildBatchAnalysisRoute,
+  buildBatchSubRoute,
+  buildReviewRoute,
+} from '../utils/routes';
+import { PlayerIdentityService } from '../services/playerIdentityService';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const [platform, setPlatform] = useState<'chesscom' | 'lichess' | 'pgn'>('chesscom');
+
+  const [source, setSource] = useState<'chesscom' | 'lichess' | 'pgn'>('chesscom');
   const [username, setUsername] = useState('');
   const [pgnInput, setPgnInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const [recentGames, setRecentGames] = useState<GameMetadata[]>([]);
+  const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
+  const [activeSession, setActiveSession] = useState<AnalysisSession | null>(null);
 
   useEffect(() => {
-    storageService.getAllGames().then((games) => {
-      setRecentGames(sortGamesChronologically(games, 'newest').slice(0, 5));
-    });
+    let active = true;
+    Promise.all([
+      storageService.getAllGames(),
+      storageService.getAllAnalysisResults(),
+      storageService.getAllSessions(),
+    ])
+      .then(([games, results, sessions]) => {
+        if (!active) return;
+        const sortedGames = [...games]
+          .sort((a, b) => (b.endTime || 0) - (a.endTime || 0) || b.date.localeCompare(a.date))
+          .slice(0, 5);
+        setRecentGames(sortedGames);
+        setResultsMap(new Map(results.map((r) => [r.gameId, r])));
+
+        const sortedSessions = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        const runningOrPaused = sortedSessions.find(
+          (s) => s.status === 'running' || s.status === 'paused' || s.status === 'stopped' || s.status === 'pending'
+        );
+        setActiveSession(runningOrPaused || sortedSessions[0] || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleFetch = async (e: React.FormEvent) => {
+  const handleQuickAction = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsLoading(true);
-
     try {
-      if (platform === 'chesscom') {
-        if (!username.trim()) throw new Error('Please enter a Chess.com username');
-        const games = await ChessComImporter.fetchGames(username, 12, 10);
-        if (games.length === 0) {
-          throw new Error(`No recent games found for Chess.com user "${username}".`);
-        }
+      if (source === 'chesscom') {
+        const cleanUser = username.trim();
+        if (!cleanUser) throw new Error('Enter a Chess.com username.');
+        const games = await ChessComImporter.fetchGames(cleanUser, 10);
+        if (games.length === 0) throw new Error('No eligible games found for this Chess.com account.');
         await storageService.saveGamesIdempotent(games);
-        navigate(`/import`);
-      } else if (platform === 'lichess') {
-        if (!username.trim()) throw new Error('Please enter a Lichess username');
-        const games = await LichessImporter.fetchGames(username, 10);
-        if (games.length === 0) {
-          throw new Error(`No games found for Lichess user "${username}".`);
-        }
+        navigate(
+          buildBatchAnalysisRoute(
+            games.map((g) => g.id),
+            {
+              player: cleanUser,
+              playerId: PlayerIdentityService.buildStablePlayerId('chesscom', cleanUser),
+              platform: 'chesscom',
+            }
+          )
+        );
+      } else if (source === 'lichess') {
+        const cleanUser = username.trim();
+        if (!cleanUser) throw new Error('Enter a Lichess username.');
+        const games = await LichessImporter.fetchGames(cleanUser, 10);
+        if (games.length === 0) throw new Error('No eligible games found for this Lichess account.');
         await storageService.saveGamesIdempotent(games);
-        navigate(`/import`);
+        navigate(
+          buildBatchAnalysisRoute(
+            games.map((g) => g.id),
+            {
+              player: cleanUser,
+              playerId: PlayerIdentityService.buildStablePlayerId('lichess', cleanUser),
+              platform: 'lichess',
+            }
+          )
+        );
       } else {
-        if (!pgnInput.trim()) throw new Error('Please paste valid PGN text');
-        const parsedGames = PgnParser.parseMultiPgn(pgnInput);
-        if (parsedGames.length === 0) {
-          throw new Error('Could not parse any valid chess games from the provided PGN.');
-        }
-        const games = parsedGames.map((p) => p.metadata);
-        const saved = await storageService.saveGamesIdempotent(games);
-
-        if (games.length === 1) {
-          const targetId = saved.savedGames[0]?.id || games[0].id;
-          navigate(`/review?gameId=${encodeURIComponent(targetId)}&autoReview=1`);
-        } else {
-          navigate('/import');
-        }
+        if (!pgnInput.trim()) throw new Error('Paste a PGN to review.');
+        const parsed = PgnParser.parseMultiPgn(pgnInput);
+        if (parsed.length === 0) throw new Error('No valid PGN game could be parsed.');
+        const metaGames: GameMetadata[] = parsed.map((p) => p.metadata);
+        const { savedGames } = await storageService.saveGamesIdempotent(metaGames);
+        const firstId = (savedGames[0] || metaGames[0]).id;
+        navigate(buildReviewRoute(firstId, { autoReview: true, source: 'import' }));
       }
-    } catch (err: any) {
-      setError(err.message || 'An error occurred during import');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const text = event.target?.result as string;
-        const parsed = PgnParser.parseMultiPgn(text);
-        if (parsed.length === 0) {
-          setError('No valid games found in uploaded PGN file.');
-          return;
-        }
-        const games = parsed.map((p) => p.metadata);
-        await storageService.saveGames(games);
-        navigate('/import');
-      } catch (err: any) {
-        setError('Failed to read PGN file: ' + err.message);
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const quickNavCards = [
-    {
-      title: 'Game Review',
-      desc: 'Interactive board review with real-time Stockfish evaluations & move classifications.',
-      icon: Swords,
-      color: 'from-emerald-500/20 to-teal-500/10 text-emerald-400 border-emerald-500/30',
-      to: '/review',
-    },
-    {
-      title: 'Mistake Drills',
-      desc: 'Replay and solve critical blunders and missed wins from your actual games.',
-      icon: Target,
-      color: 'from-rose-500/20 to-orange-500/10 text-rose-400 border-rose-500/30',
-      to: '/drills',
-    },
-    {
-      title: 'Opening Theory',
-      desc: 'Explore 3,865 ECO openings, theoretical continuations, and repertoire deviations.',
-      icon: BookOpen,
-      color: 'from-blue-500/20 to-cyan-500/10 text-blue-400 border-blue-500/30',
-      to: '/openings',
-    },
-    {
-      title: 'Game Reports',
-      desc: 'Printable game scorecards with ACPL, accuracy curves, and performance stats.',
-      icon: Award,
-      color: 'from-amber-500/20 to-yellow-500/10 text-amber-400 border-amber-500/30',
-      to: '/report',
-    },
-  ];
+  const sessionPct =
+    activeSession && activeSession.gameIds.length > 0
+      ? Math.round((activeSession.completedGameIds.length / activeSession.gameIds.length) * 100)
+      : 0;
 
   return (
-    <div className="space-y-12 sm:space-y-16 pb-16">
-      {/* Hero Section */}
-      <section className="relative overflow-hidden pt-8 sm:pt-16 text-center">
-        <div className="mx-auto max-w-4xl px-4 sm:px-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-edge text-accent text-xs font-semibold mb-4 sm:mb-5">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Stockfish 19 NNUE + Maia-3 WASM • 100% Free &amp; Private</span>
+    <div className="max-w-4xl mx-auto px-4 py-5 space-y-5">
+      {/* Focused Workspace Header & Primary Actions */}
+      <section className="bg-surface border border-edge rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">
+              Chess Review
+            </h1>
+            <p className="text-sm text-ink-secondary">
+              Local Stockfish 19 NNUE &amp; Maia-3 analysis directly in your browser.
+            </p>
           </div>
-
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-ink leading-tight">
-            Review Your Chess Games with{' '}
-            <span className="text-accent">
-              True Engine Power
-            </span>
-          </h1>
-
-          <p className="mt-4 text-sm sm:text-base lg:text-lg text-ink-secondary max-w-2xl mx-auto leading-relaxed">
-            Import games from Chess.com, Lichess, or PGN files. Run high-depth Stockfish 19 NNUE analysis directly in your browser with tactical explanations, opening theory, and dedicated player profiles.
-          </p>
-
-          {/* Quick Import Box */}
-          <div className="mt-7 max-w-xl mx-auto bg-surface border border-edge rounded-2xl p-4 sm:p-6 shadow-md">
-            {/* Platform Selector */}
-            <div className="flex rounded-xl bg-slate-950 p-1 mb-4 border border-slate-800 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setPlatform('chesscom')}
-                className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                  platform === 'chesscom' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <span>Chess.com</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlatform('lichess')}
-                className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                  platform === 'lichess' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <span>Lichess</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlatform('pgn')}
-                className={`flex-1 py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                  platform === 'pgn' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <span>PGN Upload</span>
-              </button>
-            </div>
-
-            {/* Input Form */}
-            <form onSubmit={handleFetch} className="space-y-3">
-              {platform !== 'pgn' ? (
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <div className="relative flex-1">
-                    <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
-                    <input
-                      type="text"
-                      aria-label={platform === 'chesscom' ? 'Chess.com Username' : 'Lichess Username'}
-                      placeholder={platform === 'chesscom' ? 'Enter Chess.com Username' : 'Enter Lichess Username'}
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:border-emerald-500 font-medium"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isLoading}
-                    className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-900/40 transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <span>{isLoading ? 'Fetching...' : 'Get Games'}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <textarea
-                    rows={3}
-                    placeholder="Paste PGN here (e.g. 1. e4 e5 2. Nf3...)"
-                    value={pgnInput}
-                    onChange={(e) => setPgnInput(e.target.value)}
-                    className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 placeholder-slate-500 text-xs font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-                    <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold transition-colors">
-                      <Upload className="h-4 w-4 text-emerald-400" />
-                      <span>Choose .pgn file</span>
-                      <input type="file" accept=".pgn" onChange={handleFileUpload} className="hidden" />
-                    </label>
-                    <button
-                      type="submit"
-                      disabled={isLoading}
-                      className="w-full sm:w-auto px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-colors disabled:opacity-50"
-                    >
-                      Parse PGN Games
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs text-left">
-                  {error}
-                </div>
-              )}
-            </form>
-          </div>
-        </div>
-      </section>
-
-      {/* Dedicated Functional Pages Quick-Access Grid */}
-      <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-7">
-          <h2 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">
-            Explore Dedicated Specialized Hubs
-          </h2>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Jump directly to Game Review, Tactical Drills, Opening Academy, Live Chess, or Player Profiles.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {quickNavCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <Link
-                key={card.title}
-                to={card.to}
-                className="group p-5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/60 transition-all flex flex-col justify-between shadow-md"
-              >
-                <div>
-                  <div className={`h-10 w-10 rounded-xl bg-gradient-to-tr ${card.color} border flex items-center justify-center mb-3 group-hover:scale-105 transition-transform`}>
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <h3 className="text-base font-bold text-white mb-1 group-hover:text-emerald-400 transition-colors">
-                    {card.title}
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {card.desc}
-                  </p>
-                </div>
-                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs font-semibold text-emerald-400">
-                  <span>Open Hub</span>
-                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-1 transition-transform" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Saved Local Games Preview */}
-      {recentGames.length > 0 && (
-        <section className="mx-auto max-w-4xl px-4 sm:px-6">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-base font-bold text-white">Saved Local Games</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/analysis"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
+            >
+              <Cpu className="w-4 h-4" />
+              <span>Analyse</span>
+            </Link>
             <Link
               to="/import"
-              className="text-xs font-semibold text-emerald-400 hover:underline inline-flex items-center gap-1"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-ink text-sm font-medium transition-colors"
             >
-              <span>Manage all in Import Hub</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <Upload className="w-4 h-4 text-ink-muted" />
+              <span>Import</span>
             </Link>
           </div>
+        </div>
 
-          <div className="divide-y divide-slate-800 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
-            {recentGames.map((game) => (
-              <div
-                key={game.id}
-                onClick={() => navigate(`/review?gameId=${encodeURIComponent(game.id)}`)}
-                className="p-3 sm:p-4 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition-colors"
-              >
-                <div>
-                  <div className="font-bold text-sm text-slate-100">
-                    {game.white} vs {game.black}
-                  </div>
-                  <div className="text-xs text-slate-400 mt-0.5">
-                    {game.openingName || game.eco || 'Standard'} • {game.date}
-                  </div>
+        {/* Active / Recent Batch Shortcut */}
+        {activeSession && (
+          <Link
+            to={buildBatchSubRoute(activeSession.id, 'overview')}
+            className="block p-3.5 rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold uppercase tracking-wider text-accent">
+                  {activeSession.status === 'running'
+                    ? 'Active Batch Running'
+                    : activeSession.status === 'paused' || activeSession.status === 'stopped'
+                      ? 'Paused Batch Session'
+                      : 'Latest Batch Session'}
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                    {game.result}
-                  </span>
-                  <ArrowRight className="h-4 w-4 text-slate-500" />
+                <div className="text-sm font-semibold text-ink truncate">
+                  {activeSession.player || activeSession.title}
                 </div>
               </div>
-            ))}
+              <span className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] rounded-lg bg-accent/15 text-accent text-xs font-semibold shrink-0">
+                {activeSession.status === 'paused' || activeSession.status === 'stopped'
+                  ? 'Resume Batch'
+                  : 'Open Batch'}
+                <ChevronRight className="w-3.5 h-3.5" />
+              </span>
+            </div>
+            <div className="flex items-center gap-3 text-xs text-ink-secondary tabular-nums">
+              <div className="flex-1 h-2 bg-app rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-accent transition-all duration-300"
+                  style={{ width: `${sessionPct}%` }}
+                />
+              </div>
+              <span>
+                {activeSession.completedGameIds.length}/{activeSession.gameIds.length} games
+              </span>
+              {typeof activeSession.runningAverageAccuracy === 'number' && (
+                <span className="font-semibold text-ink">
+                  {AccuracyService.formatAccuracy(activeSession.runningAverageAccuracy, '—')}
+                </span>
+              )}
+            </div>
+          </Link>
+        )}
+
+        {/* Quick Start Form (Preserves Chess.com / Lichess / Direct PGN Review) */}
+        <form onSubmit={handleQuickAction} className="space-y-3 pt-1">
+          <div className="flex bg-app p-1 rounded-xl border border-edge">
+            <button
+              type="button"
+              onClick={() => {
+                setSource('chesscom');
+                setError(null);
+              }}
+              className={`flex-1 py-2 min-h-[44px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                source === 'chesscom'
+                  ? 'bg-accent text-accent-fg'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              Chess.com
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSource('lichess');
+                setError(null);
+              }}
+              className={`flex-1 py-2 min-h-[44px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                source === 'lichess'
+                  ? 'bg-accent text-accent-fg'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              Lichess
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSource('pgn');
+                setError(null);
+              }}
+              className={`flex-1 py-2 min-h-[44px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                source === 'pgn'
+                  ? 'bg-accent text-accent-fg'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              PGN Upload
+            </button>
           </div>
-        </section>
-      )}
+
+          {source === 'pgn' ? (
+            <div className="space-y-2.5">
+              <textarea
+                value={pgnInput}
+                onChange={(e) => setPgnInput(e.target.value)}
+                rows={4}
+                placeholder="Paste PGN notation to open and analyse immediately..."
+                aria-label="Paste PGN notation"
+                className="w-full p-3 rounded-xl bg-app border border-edge text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent font-mono"
+              />
+              <button
+                type="submit"
+                disabled={isLoading || !pgnInput.trim()}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 min-h-[44px] rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-sm font-semibold transition-colors"
+              >
+                <Play className="w-4 h-4" />
+                <span>{isLoading ? 'Loading PGN...' : 'Parse PGN Games'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={`Enter ${source === 'chesscom' ? 'Chess.com' : 'Lichess'} username...`}
+                  aria-label={`${source === 'chesscom' ? 'Chess.com' : 'Lichess'} username`}
+                  className="w-full pl-9 pr-3 py-2.5 min-h-[44px] rounded-xl bg-app border border-edge text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isLoading || !username.trim()}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-sm font-semibold transition-colors shrink-0"
+              >
+                <span>{isLoading ? 'Fetching...' : 'Get Games'}</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <div className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-xs sm:text-sm text-danger flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+        </form>
+      </section>
+
+      {/* Concise Recent Games List (up to 5 rows) */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-sm font-semibold text-ink flex items-center gap-2">
+            <Clock className="w-4 h-4 text-ink-muted" />
+            <span>Recent Games</span>
+          </h2>
+          <Link
+            to="/library"
+            className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline min-h-[36px] px-1"
+          >
+            <Library className="w-3.5 h-3.5" />
+            <span>Open Library</span>
+          </Link>
+        </div>
+
+        {recentGames.length === 0 ? (
+          <div className="p-6 rounded-2xl bg-surface border border-edge text-center space-y-2">
+            <Swords className="w-6 h-6 text-ink-muted mx-auto" />
+            <p className="text-sm text-ink-secondary">
+              No saved games yet. Fetch from Chess.com/Lichess above or paste a PGN.
+            </p>
+          </div>
+        ) : (
+          <div className="bg-surface border border-edge rounded-2xl divide-y divide-edge overflow-hidden">
+            {recentGames.map((g) => {
+              const res = resultsMap.get(g.id);
+              return (
+                <Link
+                  key={g.id}
+                  to={buildReviewRoute(g.id)}
+                  className="flex items-center justify-between gap-3 px-4 py-3 min-h-[56px] hover:bg-surface-hover transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-ink truncate">
+                      {g.white} vs {g.black}
+                    </div>
+                    <div className="text-xs text-ink-muted flex items-center gap-2">
+                      <span className="tabular-nums">{g.date}</span>
+                      <span>·</span>
+                      <span>{g.result}</span>
+                      {g.openingName && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate max-w-[160px]">{g.openingName}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {res ? (
+                      <span className="px-2 py-1 rounded-md bg-surface-selected text-accent text-xs font-semibold tabular-nums">
+                        {AccuracyService.formatAccuracy(res.whiteAccuracy, '—')} /{' '}
+                        {AccuracyService.formatAccuracy(res.blackAccuracy, '—')}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-ink-muted">Open</span>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-ink-muted" />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 };

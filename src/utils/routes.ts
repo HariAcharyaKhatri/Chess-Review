@@ -1,6 +1,8 @@
 /**
  * Centralized typed route-building helpers to prevent route mismatches and unencoded IDs.
  */
+import { ChessPlatform } from '../types/chess';
+import { createSelectionRef, readSelectionRef } from './selectionStore';
 
 export interface AnalysisRouteOptions {
   gameIds?: string[];
@@ -197,6 +199,87 @@ export function buildBatchSubRoute(
     return `${suffix}?opponent=${encodeURIComponent(options.opponentKey)}`;
   }
   return suffix;
+}
+
+export interface BatchSelectionNavOptions {
+  player?: string;
+  playerId?: string;
+  platform?: ChessPlatform | 'local' | 'mixed';
+  sourceLabel?: string;
+}
+
+export function buildBatchAnalysisRoute(
+  gameIds: string[],
+  options?: BatchSelectionNavOptions
+): string {
+  const uniqueIds = Array.from(new Set(gameIds.map((g) => g.trim()).filter(Boolean)));
+  const params = new URLSearchParams();
+  if (uniqueIds.length > 20) {
+    const selRef = createSelectionRef({
+      gameIds: uniqueIds,
+      requestedPlayer: options?.player,
+      requestedPlayerId: options?.playerId,
+      requestedPlatform: options?.platform,
+      sourceLabel: options?.sourceLabel,
+    });
+    params.set('selRef', selRef);
+  } else if (uniqueIds.length > 0) {
+    params.set('gameIds', uniqueIds.join(','));
+  }
+  if (options?.player?.trim()) params.set('player', options.player.trim());
+  if (options?.playerId?.trim()) params.set('playerId', options.playerId.trim());
+  if (options?.platform) params.set('platform', options.platform);
+  const qs = params.toString();
+  return qs ? `/analysis?${qs}` : '/analysis';
+}
+
+export function resolveAnalysisSelection(searchParams: URLSearchParams): {
+  gameIds: string[];
+  selRef: string | null;
+  selRefExpired: boolean;
+  requestedPlayer?: string;
+  requestedPlayerId?: string;
+  requestedPlatform?: ChessPlatform | 'local' | 'mixed';
+} {
+  const selRef = searchParams.get('selRef')?.trim() || null;
+  const paramPlayer = searchParams.get('player')?.trim() || undefined;
+  const paramPlayerId = searchParams.get('playerId')?.trim() || undefined;
+  const paramPlatform = (searchParams.get('platform')?.trim() || undefined) as
+    | ChessPlatform
+    | 'local'
+    | 'mixed'
+    | undefined;
+
+  if (selRef) {
+    const stored = readSelectionRef(selRef);
+    if (!stored) {
+      return {
+        gameIds: [],
+        selRef,
+        selRefExpired: true,
+        requestedPlayer: paramPlayer,
+        requestedPlayerId: paramPlayerId,
+        requestedPlatform: paramPlatform,
+      };
+    }
+    return {
+      gameIds: stored.gameIds,
+      selRef,
+      selRefExpired: false,
+      requestedPlayer: stored.requestedPlayer || paramPlayer,
+      requestedPlayerId: stored.requestedPlayerId || paramPlayerId,
+      requestedPlatform: stored.requestedPlatform || paramPlatform,
+    };
+  }
+
+  return {
+    gameIds: parseGameIdsParam(searchParams),
+    selRef: null,
+    selRefExpired: false,
+    requestedPlayer: paramPlayer,
+    requestedPlayerId: paramPlayerId,
+    requestedPlatform: paramPlatform,
+  };
 }
 
 export function parseGameIdsParam(searchParams: URLSearchParams): string[] {

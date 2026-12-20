@@ -500,6 +500,30 @@ export class SessionManager {
     this.notify(sessionId);
     this.startSession(sessionId);
   }
+
+  /**
+   * Resets and restarts an entire batch analysis session cleanly.
+   */
+  public async restartSession(sessionId: string): Promise<void> {
+    const session = await this.getSession(sessionId);
+    if (!session) return;
+
+    session.completedGameIds = [];
+    session.failedGameIds = [];
+    session.completedResults = {};
+    session.gameAccuracies = {};
+    session.runningAverageAccuracy = undefined;
+    session.currentGameIndex = 0;
+    session.currentPly = 0;
+    session.stopAfterCurrent = false;
+    session.error = undefined;
+    session.status = 'pending';
+    session.updatedAt = new Date().toISOString();
+
+    await storageService.saveSession(session);
+    this.notify(sessionId);
+    this.startSession(sessionId);
+  }
 }
 
 export const sessionManager = new SessionManager();

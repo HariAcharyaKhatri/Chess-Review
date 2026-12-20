@@ -26,6 +26,7 @@ import {
   Flame,
   Swords,
   Shuffle,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 const ACTIVE_PUZZLE_STORAGE_KEY = 'chess_review_active_puzzle_id';
@@ -111,6 +112,7 @@ export const DrillsPage: React.FC = () => {
   const [streak, setStreak] = useState(initialStreak.streak);
   const [maxStreak, setMaxStreak] = useState(initialStreak.maxStreak);
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>('green');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const snapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const opponentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -508,33 +510,11 @@ export const DrillsPage: React.FC = () => {
         </div>
 
         <div className="w-full max-w-full min-w-0 flex flex-wrap items-center gap-2 text-xs">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 shrink-0">
+          <div className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-surface border border-edge shrink-0">
             <Flame className="h-4 w-4 text-amber-500" />
-            <span className="text-slate-400">Streak:</span>
-            <strong className="text-white font-mono">{streak}</strong>
+            <span className="text-ink-muted">Streak:</span>
+            <strong className="text-ink tabular-nums">{streak}</strong>
           </div>
-
-          <select
-            value={selectedGameId}
-            onChange={(e) => {
-              setPinnedSolvedId(null);
-              setSelectedGameId(e.target.value);
-              setCurrentIndex(0);
-            }}
-            aria-label="Filter by source game"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full sm:max-w-[200px] min-w-0"
-          >
-            <option value="all">All Games ({allPuzzles.length})</option>
-            {games.map((g) => {
-              const count = allPuzzles.filter((p) => p.sourceGameId === g.id).length;
-              if (count === 0) return null;
-              return (
-                <option key={g.id} value={g.id}>
-                  {g.white} vs {g.black} ({count})
-                </option>
-              );
-            })}
-          </select>
 
           <select
             value={statusFilter}
@@ -544,7 +524,7 @@ export const DrillsPage: React.FC = () => {
               setCurrentIndex(0);
             }}
             aria-label="Filter by puzzle status"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
+            className="px-3 py-2 min-h-[44px] rounded-xl bg-surface border border-edge text-ink max-w-full min-w-0"
           >
             <option value="all">All Statuses</option>
             <option value="unsolved">Unsolved</option>
@@ -553,55 +533,113 @@ export const DrillsPage: React.FC = () => {
             <option value="due">Due for Review</option>
           </select>
 
-          <select
-            value={difficultyFilter}
-            onChange={(e) => {
-              setPinnedSolvedId(null);
-              setDifficultyFilter(e.target.value as any);
-              setCurrentIndex(0);
-            }}
-            aria-label="Filter by difficulty"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((v) => !v)}
+            aria-expanded={filtersOpen}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl border font-medium transition-colors cursor-pointer ${
+              filtersOpen ||
+              selectedGameId !== 'all' ||
+              difficultyFilter !== 'all' ||
+              sideFilter !== 'all' ||
+              themeFilter !== 'all'
+                ? 'bg-surface-selected border-accent text-accent'
+                : 'bg-surface border-edge text-ink hover:bg-surface-hover'
+            }`}
           >
-            <option value="all">All Difficulties</option>
-            <option value="easy">Easy (300+ cp)</option>
-            <option value="medium">Medium (180+ cp)</option>
-            <option value="hard">Hard (100+ cp)</option>
-          </select>
-
-          <select
-            value={sideFilter}
-            onChange={(e) => {
-              setPinnedSolvedId(null);
-              setSideFilter(e.target.value as any);
-              setCurrentIndex(0);
-            }}
-            aria-label="Filter by side to move"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full min-w-0"
-          >
-            <option value="all">White &amp; Black</option>
-            <option value="w">White to Move</option>
-            <option value="b">Black to Move</option>
-          </select>
-
-          <select
-            value={themeFilter}
-            onChange={(e) => {
-              setPinnedSolvedId(null);
-              setThemeFilter(e.target.value);
-              setCurrentIndex(0);
-            }}
-            aria-label="Filter by tactical theme"
-            className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 max-w-full sm:max-w-[160px] min-w-0"
-          >
-            <option value="all">All Themes</option>
-            {availableThemes.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>
+              Filters
+              {(selectedGameId !== 'all' ? 1 : 0) +
+                (difficultyFilter !== 'all' ? 1 : 0) +
+                (sideFilter !== 'all' ? 1 : 0) +
+                (themeFilter !== 'all' ? 1 : 0) >
+              0
+                ? ` (${
+                    (selectedGameId !== 'all' ? 1 : 0) +
+                    (difficultyFilter !== 'all' ? 1 : 0) +
+                    (sideFilter !== 'all' ? 1 : 0) +
+                    (themeFilter !== 'all' ? 1 : 0)
+                  })`
+                : ''}
+            </span>
+          </button>
         </div>
+
+        {filtersOpen && (
+          <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs p-3 rounded-xl bg-surface border border-edge">
+            <select
+              value={selectedGameId}
+              onChange={(e) => {
+                setPinnedSolvedId(null);
+                setSelectedGameId(e.target.value);
+                setCurrentIndex(0);
+              }}
+              aria-label="Filter by source game"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg bg-app border border-edge text-ink min-w-0"
+            >
+              <option value="all">All Games ({allPuzzles.length})</option>
+              {games.map((g) => {
+                const count = allPuzzles.filter((p) => p.sourceGameId === g.id).length;
+                if (count === 0) return null;
+                return (
+                  <option key={g.id} value={g.id}>
+                    {g.white} vs {g.black} ({count})
+                  </option>
+                );
+              })}
+            </select>
+
+            <select
+              value={difficultyFilter}
+              onChange={(e) => {
+                setPinnedSolvedId(null);
+                setDifficultyFilter(e.target.value as any);
+                setCurrentIndex(0);
+              }}
+              aria-label="Filter by difficulty"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg bg-app border border-edge text-ink min-w-0"
+            >
+              <option value="all">All Difficulties</option>
+              <option value="easy">Easy (300+ cp)</option>
+              <option value="medium">Medium (180+ cp)</option>
+              <option value="hard">Hard (100+ cp)</option>
+            </select>
+
+            <select
+              value={sideFilter}
+              onChange={(e) => {
+                setPinnedSolvedId(null);
+                setSideFilter(e.target.value as any);
+                setCurrentIndex(0);
+              }}
+              aria-label="Filter by side to move"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg bg-app border border-edge text-ink min-w-0"
+            >
+              <option value="all">White &amp; Black</option>
+              <option value="w">White to Move</option>
+              <option value="b">Black to Move</option>
+            </select>
+
+            <select
+              value={themeFilter}
+              onChange={(e) => {
+                setPinnedSolvedId(null);
+                setThemeFilter(e.target.value);
+                setCurrentIndex(0);
+              }}
+              aria-label="Filter by tactical theme"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg bg-app border border-edge text-ink min-w-0"
+            >
+              <option value="all">All Themes</option>
+              {availableThemes.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {filteredPuzzles.length === 0 ? (

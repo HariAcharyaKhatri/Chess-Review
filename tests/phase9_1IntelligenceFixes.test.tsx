@@ -115,22 +115,26 @@ describe('Phase 9.1: Responsive Nav, 12-Axis Radar, Unified Player Stats, Duplic
     vi.restoreAllMocks();
   });
 
-  it('keeps Live and Stats always accessible in Navbar and exposes overflow routes via More menu', () => {
+  it('keeps single compact mobile header without duplicated Live/Stats or More menu while retaining full desktop sidebar navigation', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <Navbar />
       </MemoryRouter>
     );
 
-    const liveLinks = screen.getAllByRole('link', { name: /^Live$/i });
-    const statsLinks = screen.getAllByRole('link', { name: /^Stats$/i });
-    expect(liveLinks.length).toBeGreaterThanOrEqual(2); // desktop + laptop/tablet bars
-    expect(statsLinks.length).toBeGreaterThanOrEqual(2);
+    // Desktop sidebar holds organized links (including Live, Stats, Compare, Tools, Settings)
+    expect(screen.getByRole('navigation', { name: 'Primary Navigation' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Live$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Stats$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Compare$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Settings$/i })).toBeInTheDocument();
 
-    const moreBtn = screen.getByRole('button', { name: /More navigation pages/i });
-    fireEvent.click(moreBtn);
-    expect(screen.getAllByRole('menuitem').some((el) => el.textContent?.includes('Settings'))).toBe(true);
-    expect(screen.getAllByRole('menuitem').some((el) => el.textContent?.includes('Compare'))).toBe(true);
+    // Mobile top header stays compact with at most one secondary utility link (Tools), never duplicating Live/Stats/More
+    const mobileHeader = screen.getByTestId('mobile-top-header');
+    expect(mobileHeader).not.toHaveTextContent(/\bLive\b/);
+    expect(mobileHeader).not.toHaveTextContent(/\bStats\b/);
+    expect(screen.queryByRole('button', { name: /More navigation pages/i })).not.toBeInTheDocument();
+    expect(mobileHeader.querySelector('a[href="/tools"]')).toBeTruthy();
   });
 
   it('computes 12-axis radar dimensions, supports 6/8/10/12-axis presets, and shows unavailable state when sparse', () => {

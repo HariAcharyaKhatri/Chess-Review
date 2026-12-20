@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Star,
   UserPlus,
   Users,
@@ -108,6 +109,7 @@ export const PlayerDirectoryView: React.FC<PlayerDirectoryViewProps> = ({
   const [filter, setFilter] = useState<DirectoryFilter>(initialSaved.filter || 'all');
   const [sort, setSort] = useState<DirectorySort>(initialSaved.sort || 'analysed');
   const [page, setPage] = useState(1);
+  const [showFilters, setShowFilters] = useState(false);
   const [recentMap, setRecentMap] = useState<Record<string, number>>(() => getRecentlyViewedPlayerMap());
 
   // Add Player modal state
@@ -308,46 +310,65 @@ export const PlayerDirectoryView: React.FC<PlayerDirectoryViewProps> = ({
             />
           </div>
 
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as DirectorySort)}
-            aria-label="Sort players"
-            className="px-3.5 py-2.5 rounded-xl bg-surface border border-edge text-sm text-ink focus:outline-none focus:border-accent cursor-pointer"
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl border text-sm font-medium transition-colors cursor-pointer shrink-0 ${
+              showFilters || filter !== 'all' || sort !== 'analysed'
+                ? 'bg-surface-selected border-accent text-accent'
+                : 'bg-surface border-edge text-ink hover:bg-surface-hover'
+            }`}
           >
-            <option value="analysed">Sort: Most Analysed</option>
-            <option value="recent">Sort: Recently Viewed</option>
-            <option value="updated">Sort: Recently Updated</option>
-            <option value="username">Sort: Username (A–Z)</option>
-          </select>
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>
+              Filters{filter !== 'all' || sort !== 'analysed' ? ' •' : ''}
+            </span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ['all', 'All Players'],
-              ['my_accounts', 'Online Accounts'],
-              ['followed', 'Followed'],
-              ['bookmarked', 'Bookmarked'],
-              ['recent', 'Recently Viewed'],
-              ['chesscom', 'Chess.com'],
-              ['lichess', 'Lichess'],
-              ['pgn', 'PGN / FIDE'],
-            ] as Array<[DirectoryFilter, string]>
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                filter === key
-                  ? 'bg-surface-selected border-accent text-ink'
-                  : 'bg-surface border-edge text-ink-secondary hover:bg-surface-hover hover:text-ink'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {showFilters && (
+          <div className="p-3 rounded-xl bg-surface border border-edge space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-ink-muted mb-1">
+                  Player Filter
+                </label>
+                <select
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value as DirectoryFilter)}
+                  aria-label="Filter players"
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl bg-app border border-edge text-sm text-ink focus:outline-none focus:border-accent cursor-pointer"
+                >
+                  <option value="all">All Players</option>
+                  <option value="my_accounts">Online Accounts</option>
+                  <option value="followed">Followed</option>
+                  <option value="bookmarked">Bookmarked</option>
+                  <option value="recent">Recently Viewed</option>
+                  <option value="chesscom">Chess.com</option>
+                  <option value="lichess">Lichess</option>
+                  <option value="pgn">PGN / FIDE</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-muted mb-1">
+                  Sort Directory
+                </label>
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as DirectorySort)}
+                  aria-label="Sort players"
+                  className="w-full px-3 py-2 min-h-[44px] rounded-xl bg-app border border-edge text-sm text-ink focus:outline-none focus:border-accent cursor-pointer"
+                >
+                  <option value="analysed">Sort: Most Analysed</option>
+                  <option value="recent">Sort: Recently Viewed</option>
+                  <option value="updated">Sort: Recently Updated</option>
+                  <option value="username">Sort: Username (A–Z)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Minimal Username List */}

@@ -46,6 +46,10 @@ import { CareerAnalyticsPanel } from './CareerAnalyticsPanel';
 import { PlayerGameHistory } from './PlayerGameHistory';
 import { PlayerManagementSection } from './PlayerManagementSection';
 import { RadarChart } from '../RadarChart/RadarChart';
+import { RadarDimensionKey } from '../../types/playerIntelligence';
+import { buildBatchAbilityOverview } from '../../services/abilityDetailService';
+import { AbilityDimensionDetailPanel } from '../BatchIntelligence/BatchDetailViews';
+import { ChevronRight } from 'lucide-react';
 import {
   buildAnalysisRoute,
   buildDrillsRoute,
@@ -133,6 +137,7 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
   const [scopeDateFrom, setScopeDateFrom] = useState('');
   const [scopeDateTo, setScopeDateTo] = useState('');
   const [trainingMinutes, setTrainingMinutes] = useState<5 | 10 | 15 | 30 | 60>(15);
+  const [selectedAbilityKey, setSelectedAbilityKey] = useState<RadarDimensionKey | null>(null);
 
   const prevParamSessionRef = useRef(searchParams.get('sessionId') || '');
 
@@ -1055,6 +1060,30 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
 
       {/* ABILITIES TAB */}
       {activeTab === 'abilities' && (() => {
+        const abilityOverview = buildBatchAbilityOverview({
+          games: activeScopeRawGames,
+          resultsMap,
+          summariesMap: new Map(activeScopeSummaries.map((s) => [s.gameId, s])),
+          scope: {
+            playerId: resolvedIdentity.playerId,
+            username: resolvedIdentity.username,
+            platform: resolvedIdentity.platform === 'fide' ? 'local' : resolvedIdentity.platform,
+            aliases: activeLinkedUsernames,
+            linkedPlayerIds: resolvedIdentity.linkedPlayerIds,
+            strictPlatform: false,
+          },
+        });
+        const activeDetail = selectedAbilityKey ? abilityOverview.detailsByKey[selectedAbilityKey] : null;
+        if (activeDetail) {
+          return (
+            <AbilityDimensionDetailPanel
+              detail={activeDetail}
+              backTo={`/player/${encodeURIComponent(resolvedIdentity.playerId)}?tab=abilities`}
+              backLabel={`Back to ${resolvedIdentity.username} Abilities`}
+              onBack={() => setSelectedAbilityKey(null)}
+            />
+          );
+        }
         const profile = SkillAssessmentService.assessPlayer(
           activeScopeRawGames,
           Array.from(resultsMap.values()),
@@ -1068,6 +1097,43 @@ export const PlayerProfileView: React.FC<PlayerProfileViewProps> = ({
         );
         return (
           <div className="space-y-6">
+            <div className="bg-surface border border-edge rounded-2xl divide-y divide-edge overflow-hidden">
+              <div className="px-4 py-3 border-b border-edge bg-surface-subtle">
+                <h3 className="text-sm font-bold text-ink">12-Dimension Ability Breakdown</h3>
+                <p className="text-xs text-ink-muted">
+                  Tap any ability to inspect White/Black splits, chronological trend, and concrete pre-move examples.
+                </p>
+              </div>
+              {abilityOverview.radarDimensions.map((dim) => {
+                const detail = abilityOverview.detailsByKey[dim.key];
+                return (
+                  <button
+                    key={dim.key}
+                    type="button"
+                    onClick={() => setSelectedAbilityKey(dim.key)}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 min-h-[56px] text-left hover:bg-surface-hover transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-sm font-semibold text-ink flex items-center gap-2">
+                        <span>{dim.label}</span>
+                        <span className="text-[11px] font-normal text-ink-muted tabular-nums">
+                          ({dim.sampleSize} samples)
+                        </span>
+                      </div>
+                      <div className="text-xs text-ink-secondary line-clamp-1">
+                        {detail.shortObservation}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-sm font-bold text-ink tabular-nums">
+                        {dim.score !== null ? dim.score.toFixed(1) : '—'}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-ink-muted" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
             <RadarChart
               title={`${careerAggregate.playerName} — 12-Axis Ability Profile`}
               scopeLabel={scopeLabelText}
