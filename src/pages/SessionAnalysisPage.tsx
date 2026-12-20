@@ -292,19 +292,21 @@ export const SessionAnalysisPage: React.FC<{ activeView?: SessionViewMode }> = (
         : 'PGN';
 
   const statusBadgeText =
-    session.status === 'running'
-      ? 'Running'
-      : session.status === 'paused'
-        ? 'Paused'
-        : session.status === 'stopped'
-          ? 'Finishing Active'
-          : session.status === 'completed'
-            ? 'Completed'
-            : session.status === 'cancelled'
-              ? 'Cancelled'
-              : session.status === 'error'
-                ? 'Interrupted'
-                : 'Ready';
+    session.status === 'running' && session.stopAfterCurrent
+      ? 'Finishing Active'
+      : session.status === 'running'
+        ? 'Running'
+        : session.status === 'paused'
+          ? 'Paused'
+          : session.status === 'stopped'
+            ? 'Finishing Active'
+            : session.status === 'completed'
+              ? 'Completed'
+              : session.status === 'cancelled'
+                ? 'Cancelled'
+                : session.status === 'error'
+                  ? 'Interrupted'
+                  : 'Ready';
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">

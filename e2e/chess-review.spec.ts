@@ -783,4 +783,194 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('9. Phase 11 Responsive Navigation (6 viewports, Dark & Light), Tools/Library, Samay Personal Batch Pages & Black-to-move FEN Review', async ({ page }) => {
+    const errors = attachErrorListeners(page);
+    await page.goto('#/');
+
+    // Seed deterministic Samay batch + Black-to-move custom FEN game in disposable IndexedDB
+    await page.evaluate(async () => {
+      const req = indexedDB.open('chess_player_analytics_db', 3);
+      await new Promise<void>((resolve, reject) => {
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          const stores = [
+            ['games', 'id'], ['analysisResults', 'gameId'], ['playerProfiles', 'username'],
+            ['settings', null], ['sessions', 'id'], ['benchmarks', 'date'],
+            ['playerIdentities', 'playerId'], ['ratingSnapshots', 'id'],
+            ['gameSummaries', 'gameId'], ['profileSnapshots', 'id'],
+            ['syncCheckpoints', 'playerId'], ['liveBroadcasts', 'id'],
+          ] as const;
+          for (const [name, key] of stores) {
+            if (!db.objectStoreNames.contains(name)) {
+              db.createObjectStore(name, key ? { keyPath: key } : undefined);
+            }
+          }
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['games', 'analysisResults', 'sessions', 'playerIdentities'], 'readwrite');
+          const g1 = {
+            id: 'p11_e2e_1', platform: 'chesscom', white: 'Samay', black: 'OppOne', result: '1-0',
+            date: '2026.12.18', timeClass: 'rapid',
+            pgn: '[White "Samay"]\n[Black "OppOne"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0',
+            plyCount: 7,
+          };
+          const g2 = {
+            id: 'p11_e2e_2', platform: 'chesscom', white: 'Samay', black: 'OppOne', result: '1-0',
+            date: '2026.12.18', timeClass: 'rapid',
+            pgn: '[White "Samay"]\n[Black "OppOne"]\n[Result "1-0"]\n\n1. d4 d5 2. c4 e6 1-0',
+            plyCount: 4,
+          };
+          const g3 = {
+            id: 'p11_e2e_3', platform: 'chesscom', white: 'OppTwo', black: 'Samay', result: '0-1',
+            date: '2026.12.18', timeClass: 'rapid',
+            initialFen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+            pgn: '[White "OppTwo"]\n[Black "Samay"]\n[Result "0-1"]\n[SetUp "1"]\n[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"]\n\n1... e5 2. Nf3 Nc6 0-1',
+            plyCount: 3,
+          };
+          const g4 = {
+            id: 'p11_e2e_4', platform: 'chesscom', white: 'OtherA', black: 'OtherB', result: '1/2-1/2',
+            date: '2026.12.18', timeClass: 'rapid',
+            pgn: '[White "OtherA"]\n[Black "OtherB"]\n[Result "1/2-1/2"]\n\n1. c4 c5 1/2-1/2',
+            plyCount: 2,
+          };
+          for (const g of [g1, g2, g3, g4]) tx.objectStore('games').put(g);
+
+          const cls = (b: number, m = 0) => ({
+            brilliant: b, great: 0, best: 3, excellent: 1, good: 0, book: 0,
+            inaccuracy: 0, mistake: m, blunder: 0, missed_win: 0, forced: 0, unevaluated: 0,
+          });
+          const mkRes = (gid: string, wA: number, bA: number, wBr: number, bBr: number) => ({
+            gameId: gid, analyzedAt: '2026-12-18T12:00:00Z', engineVersion: 'Stockfish 19 Lite',
+            targetDepth: 10, whiteAccuracy: wA, blackAccuracy: bA, whiteAcpl: 14, blackAcpl: 42,
+            whiteClassifications: cls(wBr), blackClassifications: cls(bBr), totalPlies: 4, moves: [],
+          });
+          const r1 = mkRes('p11_e2e_1', 90, 40, 4, 5);
+          const r2 = mkRes('p11_e2e_2', 80, 50, 3, 4);
+          const r3 = mkRes('p11_e2e_3', 60, 70, 3, 3);
+          for (const r of [r1, r2, r3]) tx.objectStore('analysisResults').put(r);
+
+          tx.objectStore('sessions').put({
+            id: 'p11_e2e_session', title: 'Samay Personal Batch', player: 'Samay',
+            focusPlayerId: 'chesscom:samay', focusPlatform: 'chesscom', platform: 'chesscom',
+            createdAt: '2026-12-18T12:00:00Z', updatedAt: '2026-12-18T12:00:00Z', status: 'paused',
+            settings: { preset: 'fast', depth: 10, threads: 1, hashMb: 32, sessionTimeLimitMinutes: 0, boardTheme: 'green', soundEnabled: false },
+            gameIds: ['p11_e2e_1', 'p11_e2e_2', 'p11_e2e_3', 'p11_e2e_4'],
+            games: [g1, g2, g3, g4],
+            completedGameIds: ['p11_e2e_1', 'p11_e2e_2', 'p11_e2e_3'],
+            currentGameIndex: 3, currentPly: 0, totalPliesInCurrentGame: 2,
+            completedResults: { p11_e2e_1: r1, p11_e2e_2: r2, p11_e2e_3: r3 },
+            gameAccuracies: { p11_e2e_1: 90, p11_e2e_2: 80, p11_e2e_3: 70 },
+            runningAverageAccuracy: 80,
+          });
+          tx.objectStore('playerIdentities').put({
+            playerId: 'chesscom:samay', canonicalKey: 'chesscom:samay', platform: 'chesscom',
+            username: 'Samay', usernameHistory: [], firstRecordedAt: '2026-12-18',
+            importedGameCount: 3, analysedGameCount: 3, currentRatings: {},
+          });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    const viewports = [
+      { width: 360, height: 800, isMobile: true },
+      { width: 390, height: 844, isMobile: true },
+      { width: 412, height: 915, isMobile: true },
+      { width: 768, height: 1024, isMobile: false },
+      { width: 1366, height: 768, isMobile: false },
+      { width: 1920, height: 1080, isMobile: false },
+    ];
+
+    for (const theme of ['dark', 'light'] as const) {
+      await page.goto('#/settings');
+      await page.getByRole('button', { name: theme === 'light' ? /Light Day/i : /Dark Charcoal/i }).click();
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.goto('#/analysis/session/p11_e2e_session');
+        await expect(page.getByTestId('personal-accuracy-headline')).toHaveText('80%');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+
+        if (vp.isMobile) {
+          await expect(page.getByTestId('mobile-bottom-nav')).toBeVisible();
+          await expect(page.getByTestId('mobile-top-header')).toBeVisible();
+          await expect(page.getByTestId('mobile-top-header')).not.toContainText(/\bLive\b/);
+          await expect(page.getByTestId('mobile-top-header')).not.toContainText(/\bStats\b/);
+        } else {
+          await expect(page.getByTestId('mobile-bottom-nav')).toBeHidden();
+          await expect(page.getByRole('navigation', { name: 'Primary Navigation' })).toBeVisible();
+        }
+      }
+    }
+
+    // Verify 360x800 first-viewport fits Focus, Progress, Headline, White/Black & Pause/Resume
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto('#/analysis/session/p11_e2e_session');
+    const headlineBox = await page.getByTestId('personal-accuracy-headline').boundingBox();
+    expect(headlineBox).toBeTruthy();
+    expect(headlineBox!.y + headlineBox!.height).toBeLessThanOrEqual(730);
+
+    // Check child batch subpages & Black-to-move custom FEN Review deep link
+    await page.goto('#/analysis/session/p11_e2e_session/moves');
+    await expect(page.getByRole('heading', { name: 'Move Statistics' })).toBeVisible();
+    await expect(page.locator('body')).toContainText('10');
+
+    await page.goto('#/analysis/session/p11_e2e_session/diagnostics');
+    await expect(page.getByRole('heading', { name: 'Engine & Worker Diagnostics' })).toBeVisible();
+    await expect(page.getByText(/Busy Workers/i).locator('..')).toContainText('0');
+
+    await page.goto('#/analysis/session/p11_e2e_session/games');
+    await expect(page.getByRole('heading', { name: 'Analysed Games' })).toBeVisible();
+    await page.locator('a[href*="p11_e2e_3"]').first().click();
+    await expect(page).toHaveURL(/#\/review\?gameId=p11_e2e_3/);
+    await expect(page.locator('[data-square]').first()).toBeVisible();
+
+    // Tools -> Library navigation + Settings dark restore
+    await page.goto('#/tools');
+    await expect(page.getByRole('link', { name: /Saved Library/i })).toBeVisible();
+    await page.goto('#/settings');
+    await page.getByRole('button', { name: /Dark Charcoal/i }).click();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('10. Phase 11 Real Parallel Stockfish Batch Execution & Reload Safety', async ({ page }) => {
+    const errors = attachErrorListeners(page);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('#/import');
+
+    const realBatchPgns = [
+      '[Event "Parallel 1"]\n[White "ParUser"]\n[Black "ParOpp1"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 1-0',
+      '[Event "Parallel 2"]\n[White "ParOpp2"]\n[Black "ParUser"]\n[Result "0-1"]\n\n1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 0-1',
+      '[Event "Parallel 3"]\n[White "ParUser"]\n[Black "ParOpp1"]\n[Result "1/2-1/2"]\n\n1. c4 e5 2. Nc3 Nf6 1/2-1/2',
+    ].join('\n\n');
+
+    await page.locator('textarea').fill(realBatchPgns);
+    await page.getByRole('button', { name: /Parse & Preview PGN/i }).click();
+    await expect(page.getByTestId('pending-pgn-preview')).toBeVisible();
+    await page.getByRole('button', { name: /Import & Analyse Selected \(3\)/i }).click();
+    await expect(page).toHaveURL(/#\/analysis/);
+
+    await expect(page.getByText('ParUser')).toBeVisible();
+    await page.getByRole('button', { name: /Advanced/i }).click();
+    await page.getByRole('button', { name: /Fast \(d10\)/i }).click();
+    await page.getByRole('button', { name: /Start Analysis/i }).click();
+    await expect(page).toHaveURL(/#\/analysis\/session\//);
+
+    await page.waitForFunction(
+      () => /\b3\s*\/\s*3\s*Completed\b/i.test(document.body.innerText),
+      { timeout: 120_000 }
+    );
+    await expect(page.getByTestId('session-status-badge')).toContainText(/Completed/i);
+
+    // Reloading completed session must stay completed and never re-launch Stockfish workers
+    await page.reload();
+    await expect(page.getByTestId('session-status-badge')).toContainText(/Completed/i);
+    await expect(page.getByTestId('personal-accuracy-headline')).not.toHaveText('—');
+
+    expect(errors).toEqual([]);
+  });
 });

@@ -9,7 +9,7 @@ import {
 } from '../types/chess';
 import { PgnParser } from '../chess/pgnParser';
 import { PositionService } from '../chess/positionService';
-import { engineClient } from '../engine/engineClient';
+import { EngineClient, engineClient as defaultEngineClient } from '../engine/engineClient';
 import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
 import { isOpeningBookMove } from '../chess/openings';
@@ -22,6 +22,8 @@ export interface AnalysisPipelineOptions {
   accuracyMode?: AccuracyMode;
   multipv?: number;
   existingAnalysis?: GameAnalysisResult;
+  engineClient?: EngineClient;
+  resetEngineBeforeStart?: boolean;
   onProgress?: (ply: number, totalPlies: number) => void;
   onPositionStart?: (ply: number, totalPlies: number, san: string, turn: 'w' | 'b', fen: string) => void;
   onTelemetry?: (telemetry: EngineTelemetry) => void;
@@ -45,16 +47,22 @@ export class ReviewPipeline {
       accuracyMode = 'standard',
       multipv = 1,
       existingAnalysis,
+      engineClient: injectedEngineClient,
+      resetEngineBeforeStart = false,
       onProgress,
       onPositionStart,
       onTelemetry,
       signal,
     } = options;
 
-    await engineClient.init();
-    const currentEngineId = engineClient.getEngineId() || 'stockfish-19-lite-single';
-    const engineBuild = engineClient.getVersion();
-    const nnueNetwork = engineClient.getNnueNetwork();
+    const activeEngine = injectedEngineClient || defaultEngineClient;
+    await activeEngine.init();
+    if (resetEngineBeforeStart) {
+      await activeEngine.resetGameSearchState(signal);
+    }
+    const currentEngineId = activeEngine.getEngineId() || 'stockfish-19-lite-single';
+    const engineBuild = activeEngine.getVersion();
+    const nnueNetwork = activeEngine.getNnueNetwork();
 
     const parsed = PgnParser.parseGame(game.pgn, game.id);
     const moves = parsed.moves;
@@ -129,7 +137,7 @@ export class ReviewPipeline {
 
     const getEval = async (fen: string): Promise<PositionEvaluation> => {
       if (evalCache.has(fen)) return evalCache.get(fen)!;
-      const res = await engineClient.evaluatePosition(fen, {
+      const res = await activeEngine.evaluatePosition(fen, {
         depth,
         timeLimitMs: depthPriority ? 0 : movetimeMs,
         depthPriority,
@@ -217,7 +225,7 @@ export class ReviewPipeline {
             (prelimCpl >= 15 || prelimDeltaWp >= 2 || isMateTransition)
           ) {
             try {
-              const rootPlayed = await engineClient.evaluatePosition(move.fenBefore, {
+              const rootPlayed = await activeEngine.evaluatePosition(move.fenBefore, {
                 depth,
                 timeLimitMs: depthPriority ? 0 : movetimeMs,
                 depthPriority,

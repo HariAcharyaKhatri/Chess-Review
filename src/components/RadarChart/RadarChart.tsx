@@ -630,7 +630,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
       {/* Quick Inline Notices */}
       <div className="space-y-1.5">
         {incompatibleAxesWarning && (
-          <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+          <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-[11px] text-ink">
             <strong>Axis Compatibility Notice:</strong> Compared datasets contain slightly different dimension sets; alignment is applied by shared axis key.
           </div>
         )}
@@ -717,7 +717,7 @@ export const RadarChart: React.FC<RadarChartProps> = ({
       </div>
 
       {!hasEnoughAxesForPolygon && (
-        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+        <div className="p-4 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-ink">
           {visibleSeries.length === 0
             ? 'All player series are currently hidden. Click a player name in the legend above to display their polygon.'
             : 'Insufficient evaluated dimensions (requires at least 3 valid dimensions) to render a radar polygon. Full sample details appear in the table.'}

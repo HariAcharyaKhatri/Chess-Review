@@ -167,6 +167,20 @@ export const Navbar: React.FC = () => {
     return subscribeThemeChange(({ mode }) => setThemeMode(mode));
   }, []);
 
+  useEffect(() => {
+    const onResize = () => {
+      try {
+        const pinned = localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
+        if (pinned === '0' || pinned === '1') return;
+        setSidebarCollapsed(window.innerWidth >= 768 && window.innerWidth < 1024);
+      } catch {
+        // Ignore storage restrictions
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const cycleTheme = () => {
     const next: ThemeMode = themeMode === 'dark' ? 'light' : themeMode === 'light' ? 'system' : 'dark';
     setThemeMode(next);

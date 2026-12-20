@@ -1,16 +1,20 @@
 import {
   ChessPlatform,
+  DeviceCapabilities,
   GameMetadata,
   GameAnalysisResult,
   EngineSettings,
   AnalysisSession,
-  EngineTelemetry,
 } from '../types/chess';
 import { PlayerIdentity } from '../types/playerIntelligence';
-import { ReviewPipeline } from './reviewPipeline';
-import { storageService, DEFAULT_SETTINGS, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
+import { storageService, DEFAULT_SETTINGS } from '../storage/indexedDb';
 import { engineClient } from '../engine/engineClient';
 import { PlayerIdentityService } from '../services/playerIdentityService';
+import { DeviceMonitor } from '../services/deviceMonitor';
+import {
+  CoordinatorWorkerEngine,
+  runAdaptiveBatchCoordinator,
+} from './workerPoolCoordinator';
 import {
   deriveBatchRoster,
   resolvePlayerSideInGame,
@@ -19,12 +23,24 @@ import {
 
 export type SessionListener = (session: AnalysisSession) => void;
 
+export interface SessionManagerOptions {
+  createEngineClient?: () => CoordinatorWorkerEngine;
+  getDeviceCapabilities?: () => Promise<DeviceCapabilities>;
+}
+
 export class SessionManager {
   private activeSessions = new Map<string, AnalysisSession>();
   private listeners = new Map<string, Set<SessionListener>>();
   private abortControllers = new Map<string, AbortController>();
+  private skipCallbacks = new Map<string, () => void>();
+  private runTokens = new Map<string, number>();
+  private snapshotEmittedSessions = new Set<string>();
+  private nextTokenSeq = 0;
+  private options?: SessionManagerOptions;
 
-  constructor() {}
+  constructor(options?: SessionManagerOptions) {
+    this.options = options;
+  }
 
   public subscribe(sessionId: string, listener: SessionListener): () => void {
     if (!this.listeners.has(sessionId)) {
@@ -52,9 +68,12 @@ export class SessionManager {
     };
   }
 
-  private notify(sessionId: string): void {
+  private notify(sessionId: string, persist = false): void {
     const session = this.activeSessions.get(sessionId);
     if (!session) return;
+    if (persist) {
+      storageService.saveSession(session).catch(() => {});
+    }
     const set = this.listeners.get(sessionId);
     if (set) {
       const cloned: AnalysisSession = {
@@ -62,6 +81,12 @@ export class SessionManager {
         completedGameIds: [...session.completedGameIds],
         completedResults: { ...session.completedResults },
         gameAccuracies: { ...session.gameAccuracies },
+        workerStats: session.workerStats
+          ? {
+              ...session.workerStats,
+              activeWorkers: [...session.workerStats.activeWorkers],
+            }
+          : undefined,
       };
       set.forEach((l) => l(cloned));
     }
@@ -171,193 +196,123 @@ export class SessionManager {
   }
 
   /**
-   * Starts or resumes processing games in the session.
+   * Starts or resumes processing games in the session using isolated adaptive workers.
    */
   public async startSession(sessionId: string): Promise<void> {
     let session = await this.getSession(sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
 
-    if (session.status === 'running') return;
-
-    if (engineClient.getStatus() === 'error') {
-      engineClient.destroy();
+    if (session.status === 'running' && this.abortControllers.has(sessionId)) {
+      return;
     }
 
-    const desiredVariant = session.settings?.engineVariant || session.engineVariant || 'auto';
-    await engineClient.configureVariant(desiredVariant, {
-      isBatch: session.games.length > 1,
-      targetDepth: session.settings?.depth || 12,
-    });
-
-    await engineClient.init();
-    if (session.settings) {
-      engineClient.applySettings(session.settings.threads, session.settings.hashMb);
-      await engineClient.waitUntilReady(3000);
-    }
-
-    session.status = 'running';
-    session.error = undefined;
-    session.updatedAt = new Date().toISOString();
-    this.notify(sessionId);
-    await storageService.saveSession(session);
+    const runToken = ++this.nextTokenSeq;
+    this.runTokens.set(sessionId, runToken);
 
     const abortController = new AbortController();
     this.abortControllers.set(sessionId, abortController);
 
+    session.status = 'running';
+    session.error = undefined;
+    session.stopAfterCurrent = false;
+    session.failedGameIds = [];
+    session.updatedAt = new Date().toISOString();
+    this.notify(sessionId, true);
+
+    const capabilities: DeviceCapabilities = await (
+      this.options?.getDeviceCapabilities
+        ? this.options.getDeviceCapabilities()
+        : DeviceMonitor.getDeviceCapabilities()
+    ).catch(() => ({
+      hardwareConcurrency: 2,
+      isWasmSupported: true,
+      recommendedPreset: 'balanced' as const,
+      recommendedDepth: 12,
+    }));
+
     try {
-      const sessionStartTime = Date.now();
+      await runAdaptiveBatchCoordinator({
+        session,
+        runToken,
+        capabilities,
+        signal: abortController.signal,
+        isCurrentRun: () => this.runTokens.get(sessionId) === runToken,
+        createEngineClient: this.options?.createEngineClient,
+        onRecordCompletion: (s, g, r) => this.recordGameCompletion(s, g, r),
+        onNotify: (id, persist) => this.notify(id, persist),
+        onRegisterSkipActive: (skipFn) => {
+          this.skipCallbacks.set(sessionId, skipFn);
+        },
+      });
 
-      for (let i = 0; i < session.games.length; i++) {
-        // Reload fresh reference
-        session = this.activeSessions.get(sessionId)!;
-        if (!session || session.status !== 'running') break;
-
-        const game = session.games[i];
-        session.currentGameIndex = i;
-        session.totalPliesInCurrentGame = game.plyCount || 60;
-        session.currentPly = 0;
-        this.notify(sessionId);
-
-        // Check if already completed
-        if (session.completedGameIds.includes(game.id) && session.completedResults[game.id]) {
-          continue;
-        }
-
-        // Check IndexedDB cache (skip outdated Stockfish 10 legacy results or shorter ongoing captures)
-        const cachedResult = await storageService.getAnalysisResult(game.id);
-        const canReuseCache =
-          cachedResult &&
-          !isLegacyOrOutdatedAnalysis(cachedResult) &&
-          cachedResult.targetDepth >= session.settings.depth &&
-          !cachedResult.isPartialGame &&
-          (!game.plyCount || cachedResult.totalPlies >= game.plyCount);
-
-        if (canReuseCache) {
-          this.recordGameCompletion(session, game, cachedResult);
-          await storageService.saveSession(session);
-          this.notify(sessionId);
-          continue;
-        }
-
-        // Check session time limit
-        if (session.settings.sessionTimeLimitMinutes > 0) {
-          const elapsedMin = (Date.now() - sessionStartTime) / (1000 * 60);
-          if (elapsedMin >= session.settings.sessionTimeLimitMinutes) {
-            session.status = 'paused';
-            session.updatedAt = new Date().toISOString();
-            await storageService.saveSession(session);
-            this.notify(sessionId);
-            break;
-          }
-        }
-
-        // Run real review pipeline for this game
-        const result = await ReviewPipeline.analyzeGame(game, {
-          depth: session.settings.depth,
-          movetimeMs: session.settings.movetimeMs,
-          depthPriority: true,
-          accuracyMode: session.settings.accuracyMode || session.accuracyMode || 'standard',
-          multipv: session.settings.multipv || 1,
-          existingAnalysis: cachedResult,
-          signal: abortController.signal,
-          onPositionStart: (ply, total, san, turn, fen) => {
-            session!.currentPly = ply;
-            session!.totalPliesInCurrentGame = total;
-            session!.currentMoveSan = san;
-            session!.currentTurn = turn;
-            session!.currentPositionFen = fen;
-            this.notify(sessionId);
-          },
-          onTelemetry: (telemetry: EngineTelemetry) => {
-            session!.telemetry = telemetry;
-            this.notify(sessionId);
-          },
-          onProgress: (ply, total) => {
-            session!.currentPly = ply;
-            session!.totalPliesInCurrentGame = total;
-            this.notify(sessionId);
-          },
-        });
-
-        // Save result cleanly preserving any prior legacy/earlier version in previousAnalysis
-        const savedResult = await storageService.saveAnalysisResultWithHistory(result, true);
-        this.recordGameCompletion(session, game, savedResult);
-        await storageService.saveSession(session);
-        this.notify(sessionId);
-
-        // Check if user requested "Stop After Current Game"
-        if (session.stopAfterCurrent) {
-          session.status = 'stopped';
-          session.stopAfterCurrent = false;
-          session.updatedAt = new Date().toISOString();
-          await storageService.saveSession(session);
-          this.notify(sessionId);
-          break;
-        }
-      }
-
+      if (this.runTokens.get(sessionId) !== runToken) return;
       session = this.activeSessions.get(sessionId)!;
-      if (session && session.status === 'running') {
-        session.status = 'completed';
-        session.updatedAt = new Date().toISOString();
+      if (session && session.status === 'completed') {
         await storageService.saveSession(session);
         this.notify(sessionId);
         storageService.emitChange?.('batch_completed');
 
-        // Persist immutable profile checkpoints for top participants in completed batches
-        try {
-          const participantCounts = new Map<string, number>();
-          for (const g of session.games) {
-            for (const n of [g.white, g.black]) {
-              const clean = (n || '').trim();
-              if (!clean || clean === '?') continue;
-              participantCounts.set(clean, (participantCounts.get(clean) || 0) + 1);
-            }
-          }
-          const identities = await storageService.getAllPlayerIdentities?.();
-          if (identities && identities.length > 0) {
-            const topParticipants = Array.from(participantCounts.entries())
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 2);
-            for (const [name] of topParticipants) {
-              const lower = name.toLowerCase();
-              const match = identities.find(
-                (p) =>
-                  p.username.toLowerCase() === lower ||
-                  p.usernameHistory.some((h) => h.toLowerCase() === lower)
-              );
-              if (match) {
-                await PlayerIdentityService.createProfileSnapshot(
-                  match.playerId,
-                  `${session.title} (${session.completedGameIds.length}g)`,
-                  'analysis_session',
-                  [match.username, ...match.usernameHistory]
-                );
+        // Persist immutable profile checkpoints at most once per completed session
+        if (!this.snapshotEmittedSessions.has(sessionId)) {
+          this.snapshotEmittedSessions.add(sessionId);
+          try {
+            const participantCounts = new Map<string, number>();
+            for (const g of session.games) {
+              for (const n of [g.white, g.black]) {
+                const clean = (n || '').trim();
+                if (!clean || clean === '?') continue;
+                participantCounts.set(clean, (participantCounts.get(clean) || 0) + 1);
               }
             }
+            const identities = await storageService.getAllPlayerIdentities?.();
+            if (identities && identities.length > 0) {
+              const topParticipants = Array.from(participantCounts.entries())
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 2);
+              for (const [name] of topParticipants) {
+                const lower = name.toLowerCase();
+                const match = identities.find(
+                  (p) =>
+                    p.username.toLowerCase() === lower ||
+                    p.usernameHistory.some((h) => h.toLowerCase() === lower)
+                );
+                if (match) {
+                  await PlayerIdentityService.createProfileSnapshot(
+                    match.playerId,
+                    `${session.title} (${session.completedGameIds.length}g)`,
+                    'analysis_session',
+                    [match.username, ...match.usernameHistory]
+                  );
+                }
+              }
+            }
+          } catch {
+            // Non-fatal in minimal storage mocks
           }
-        } catch {
-          // Non-fatal in minimal storage mocks
         }
       }
     } catch (err: any) {
+      if (this.runTokens.get(sessionId) !== runToken) return;
       session = this.activeSessions.get(sessionId)!;
       if (!session) return;
 
-      if (err.name === 'AbortError') {
+      if (err?.name === 'AbortError') {
         if (session.status !== 'cancelled' && session.status !== 'stopped') {
           session.status = 'paused';
         }
       } else {
         console.error(`Session ${sessionId} error:`, err);
         session.status = 'error';
-        session.error = err.message || 'An error occurred during analysis';
+        session.error = err?.message || 'An error occurred during analysis';
       }
       session.updatedAt = new Date().toISOString();
       await storageService.saveSession(session);
       this.notify(sessionId);
     } finally {
-      this.abortControllers.delete(sessionId);
+      if (this.runTokens.get(sessionId) === runToken) {
+        this.abortControllers.delete(sessionId);
+        this.skipCallbacks.delete(sessionId);
+      }
     }
   }
 
@@ -420,37 +375,52 @@ export class SessionManager {
   }
 
   /**
-   * Pauses the active analysis session after current position.
+   * Pauses the active analysis session cleanly, preserving completed results.
    */
   public pauseSession(sessionId: string): void {
     const session = this.activeSessions.get(sessionId);
     if (!session) return;
+    this.runTokens.set(sessionId, ++this.nextTokenSeq);
     session.status = 'paused';
+    session.stopAfterCurrent = false;
     session.updatedAt = new Date().toISOString();
+    if (session.workerStats) {
+      session.workerStats = {
+        ...session.workerStats,
+        busyWorkers: 0,
+        readyWorkers: 0,
+        activeWorkers: [],
+        workerReason: 'Paused (all workers stopped cleanly)',
+      };
+    }
     const controller = this.abortControllers.get(sessionId);
     if (controller) {
       controller.abort();
+      this.abortControllers.delete(sessionId);
     }
-    engineClient.stop();
-    this.notify(sessionId);
-    storageService.saveSession(session);
+    this.notify(sessionId, true);
   }
 
   /**
-   * Stops the session gracefully after the current game finishes.
+   * Stops dispatching new games immediately and finishes active in-flight games cleanly.
    */
   public stopAfterCurrentGame(sessionId: string): void {
     const session = this.activeSessions.get(sessionId);
     if (!session) return;
     session.stopAfterCurrent = true;
-    this.notify(sessionId);
-    storageService.saveSession(session);
+    session.updatedAt = new Date().toISOString();
+    this.notify(sessionId, true);
   }
 
   /**
-   * Cancels the active position search immediately.
+   * Skips active in-flight search(es) without cancelling remaining queue items.
    */
   public cancelCurrentSearch(sessionId: string): void {
+    const skipFn = this.skipCallbacks.get(sessionId);
+    if (skipFn) {
+      skipFn();
+      return;
+    }
     const controller = this.abortControllers.get(sessionId);
     if (controller) {
       controller.abort();
@@ -459,20 +429,30 @@ export class SessionManager {
   }
 
   /**
-   * Cancels the entire session.
+   * Cancels the entire session explicitly while preserving completed results.
    */
   public cancelSession(sessionId: string): void {
     const session = this.activeSessions.get(sessionId);
     if (!session) return;
+    this.runTokens.set(sessionId, ++this.nextTokenSeq);
     session.status = 'cancelled';
+    session.stopAfterCurrent = false;
     session.updatedAt = new Date().toISOString();
+    if (session.workerStats) {
+      session.workerStats = {
+        ...session.workerStats,
+        busyWorkers: 0,
+        readyWorkers: 0,
+        activeWorkers: [],
+        workerReason: 'Cancelled (completed results preserved)',
+      };
+    }
     const controller = this.abortControllers.get(sessionId);
     if (controller) {
       controller.abort();
+      this.abortControllers.delete(sessionId);
     }
-    engineClient.stop();
-    this.notify(sessionId);
-    storageService.saveSession(session);
+    this.notify(sessionId, true);
   }
 
   /**
