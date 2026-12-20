@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import type { OpeningMetadataCache } from '../types/chess';
 
 export interface OpeningInfo {
   eco: string;
@@ -122,6 +123,22 @@ export interface OpeningAnalysisResult {
 
 export const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 export const STANDARD_START_KEY = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+export const OPENING_DATABASE_VERSION = 'phase11_2-12724';
+export const MOVE_SEQUENCE_VERSION = 'v2-fen4-uci';
+
+export function splitOpeningName(fullName: string): { family: string; variation?: string } {
+  const clean = (fullName || '').trim();
+  if (!clean) return { family: 'Unclassified' };
+  const idx = clean.indexOf(':');
+  if (idx === -1) return { family: clean };
+  const family = clean.slice(0, idx).trim();
+  const variation = clean.slice(idx + 1).trim();
+  return variation ? { family, variation } : { family };
+}
+
+export function formatPlayedMoveNotation(moveNumber: number, turn: 'w' | 'b', san: string): string {
+  return turn === 'w' ? `${moveNumber}. ${san}` : `${moveNumber}... ${san}`;
+}
 
 /**
  * Strips move counters from a canonical FEN string while preserving placement,
@@ -654,6 +671,220 @@ export function traceOpeningLine(
     finalPositionInGraph,
     finalPositionUnnamed,
     membershipByPly,
+  };
+}
+
+/**
+ * O(N) opening graph trace directly from ALREADY PARSED moves (`fenBefore`, `fenAfter`, `uci`, `san`, `turn`, `ply`).
+ * Performs ZERO `new Chess()` instantiations and ZERO quadratic prefix replays!
+ */
+export function traceOpeningFromParsedMoves(
+  moves: Array<{
+    ply: number;
+    san: string;
+    uci: string;
+    turn: 'w' | 'b';
+    fenBefore: string;
+    fenAfter: string;
+  }>,
+  options?: { startFen?: string }
+): OpeningLineTrace {
+  const startFen =
+    options?.startFen?.trim() ||
+    (moves.length > 0 ? moves[0].fenBefore : STANDARD_START_FEN);
+  const startKey = normalizeOpeningFenKey(startFen);
+  const isStandardStart = startKey === STANDARD_START_KEY;
+
+  if (!isOpeningDatabaseReady()) {
+    return {
+      available: false,
+      startKind: isStandardStart ? 'standard' : 'custom',
+      matchedPlies: 0,
+      whiteMatchedPlies: 0,
+      blackMatchedPlies: 0,
+      totalPliesPlayed: moves.length,
+      inCoverageAtEnd: false,
+      stopReason: 'unavailable',
+      lastReachedOpening: null,
+      firstOutside: null,
+      reentryAtPly: null,
+      terminalNodeEdges: [],
+      finalPositionInGraph: false,
+      finalPositionUnnamed: false,
+      membershipByPly: moves.map(() => false),
+    };
+  }
+
+  if (!isStandardStart) {
+    const startNode = getNodeByKey(startKey);
+    return {
+      available: true,
+      startKind: 'custom',
+      matchedPlies: 0,
+      whiteMatchedPlies: 0,
+      blackMatchedPlies: 0,
+      totalPliesPlayed: moves.length,
+      inCoverageAtEnd: false,
+      stopReason: 'custom-start',
+      lastReachedOpening: null,
+      firstOutside: null,
+      reentryAtPly: null,
+      terminalNodeEdges: [],
+      finalPositionInGraph: Boolean(startNode),
+      finalPositionUnnamed: Boolean(startNode && startNode.node[1].length === 0),
+      membershipByPly: moves.map(() => false),
+    };
+  }
+
+  let currentNodeIdx: number | undefined = positionIndex.get(STANDARD_START_KEY) ?? 0;
+  let exited = false;
+  let matchedPlies = 0;
+  let whiteMatchedPlies = 0;
+  let blackMatchedPlies = 0;
+  let firstOutside: OpeningLineTrace['firstOutside'] = null;
+  let reentryAtPly: number | null = null;
+  let lastReachedOpening: OpeningLineTrace['lastReachedOpening'] = null;
+  let stopReason: OpeningLineTrace['stopReason'] = 'game-ended';
+  const membershipByPly: boolean[] = new Array(moves.length);
+
+  for (let i = 0; i < moves.length; i++) {
+    const move = moves[i];
+    const preMoveNode: OpeningGraphNode | undefined =
+      currentNodeIdx !== undefined ? graphStore[currentNodeIdx] : undefined;
+    const preMoveEdges: OpeningGraphEdge[] = preMoveNode ? preMoveNode[2] : [];
+    const matchedEdge = preMoveEdges.find((e) => e[0] === move.uci);
+
+    membershipByPly[i] = Boolean(matchedEdge);
+
+    const postKey = normalizeOpeningFenKey(move.fenAfter);
+    const postNodeIdx = positionIndex.get(postKey);
+    const ply = i + 1;
+    const moveNumber = Math.floor(i / 2) + 1;
+
+    if (!exited) {
+      if (matchedEdge) {
+        matchedPlies = ply;
+        if (move.turn === 'w') whiteMatchedPlies++;
+        else blackMatchedPlies++;
+
+        const nextIdx = matchedEdge[2];
+        const nextNode = graphStore[nextIdx];
+        if (nextNode) {
+          const resolved = getOpeningFromTerminalIds(nextNode[1]);
+          if (resolved) {
+            lastReachedOpening = {
+              ...resolved.primary,
+              ply,
+              alternateNames: resolved.alternateNames,
+            };
+          }
+        }
+        currentNodeIdx = nextIdx;
+      } else {
+        exited = true;
+        stopReason = preMoveEdges.length === 0 ? 'coverage-ended' : 'unlisted-move';
+        firstOutside = {
+          ply,
+          moveNumber,
+          side: move.turn,
+          san: move.san,
+          uci: move.uci,
+          preMoveFen: move.fenBefore,
+          recordedAlternatives: mapEdgesToOptions(preMoveEdges),
+        };
+        currentNodeIdx = postNodeIdx;
+        if (postNodeIdx !== undefined) {
+          reentryAtPly = ply;
+          const postNode = graphStore[postNodeIdx];
+          if (postNode) {
+            const resolved = getOpeningFromTerminalIds(postNode[1]);
+            if (resolved) {
+              lastReachedOpening = {
+                ...resolved.primary,
+                ply,
+                alternateNames: resolved.alternateNames,
+              };
+            }
+          }
+        }
+      }
+    } else {
+      currentNodeIdx = postNodeIdx;
+      if (reentryAtPly === null && postNodeIdx !== undefined) {
+        reentryAtPly = ply;
+      }
+      if (postNodeIdx !== undefined) {
+        const postNode = graphStore[postNodeIdx];
+        if (postNode) {
+          const resolved = getOpeningFromTerminalIds(postNode[1]);
+          if (resolved) {
+            lastReachedOpening = {
+              ...resolved.primary,
+              ply,
+              alternateNames: resolved.alternateNames,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const finalNode = currentNodeIdx !== undefined ? graphStore[currentNodeIdx] : undefined;
+  return {
+    available: true,
+    startKind: 'standard',
+    matchedPlies,
+    whiteMatchedPlies,
+    blackMatchedPlies,
+    totalPliesPlayed: moves.length,
+    inCoverageAtEnd: !exited,
+    stopReason,
+    lastReachedOpening,
+    firstOutside,
+    reentryAtPly,
+    terminalNodeEdges: finalNode ? mapEdgesToOptions(finalNode[2]) : [],
+    finalPositionInGraph: currentNodeIdx !== undefined,
+    finalPositionUnnamed: Boolean(finalNode && finalNode[1].length === 0),
+    membershipByPly,
+  };
+}
+
+/**
+ * Builds a persistent, versioned OpeningMetadataCache record from a completed trace.
+ * Never returns fabricated names when the database was not yet ready.
+ */
+export function buildOpeningMetadataCache(
+  trace: OpeningLineTrace,
+  initialFen: string
+): OpeningMetadataCache | null {
+  if (!trace.available) return null;
+  const fullName = trace.lastReachedOpening?.name || '';
+  const { family, variation } = splitOpeningName(fullName);
+  return {
+    openingName: fullName,
+    openingFamily: fullName ? family : '',
+    variation,
+    eco: trace.lastReachedOpening?.eco || '',
+    matchedPlies: trace.matchedPlies,
+    whiteBookMoves: trace.whiteMatchedPlies,
+    blackBookMoves: trace.blackMatchedPlies,
+    firstOutsidePly: trace.firstOutside?.ply ?? null,
+    firstOutsideMove: trace.firstOutside
+      ? formatPlayedMoveNotation(
+          trace.firstOutside.moveNumber,
+          trace.firstOutside.side,
+          trace.firstOutside.san
+        )
+      : null,
+    firstOutsideSide: trace.firstOutside?.side ?? null,
+    reentryAtPly: trace.reentryAtPly,
+    coverageEndReason: trace.stopReason,
+    membershipByPly: trace.membershipByPly,
+    openingDatabaseVersion: OPENING_DATABASE_VERSION,
+    moveSequenceVersion: MOVE_SEQUENCE_VERSION,
+    initialFenKey: normalizeOpeningFenKey(initialFen || STANDARD_START_FEN),
+    plyCount: trace.totalPliesPlayed,
+    updatedAt: new Date().toISOString(),
   };
 }
 

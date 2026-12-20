@@ -76,11 +76,12 @@ export class SessionManager {
     }
     const set = this.listeners.get(sessionId);
     if (set) {
+      // Lightweight live progress notification: avoid cloning large completedResults/gameAccuracies maps on every tick!
       const cloned: AnalysisSession = {
         ...session,
-        completedGameIds: [...session.completedGameIds],
-        completedResults: { ...session.completedResults },
-        gameAccuracies: { ...session.gameAccuracies },
+        completedGameIds: persist ? [...session.completedGameIds] : session.completedGameIds,
+        completedResults: persist ? { ...session.completedResults } : session.completedResults,
+        gameAccuracies: persist ? { ...session.gameAccuracies } : session.gameAccuracies,
         workerStats: session.workerStats
           ? {
               ...session.workerStats,

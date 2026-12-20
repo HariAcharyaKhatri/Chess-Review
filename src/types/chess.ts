@@ -11,6 +11,27 @@ export type TimeClass =
 
 export type GameResult = '1-0' | '0-1' | '1/2-1/2' | '*';
 
+export interface OpeningMetadataCache {
+  openingName: string;
+  openingFamily: string;
+  variation?: string;
+  eco: string;
+  matchedPlies: number;
+  whiteBookMoves: number;
+  blackBookMoves: number;
+  firstOutsidePly: number | null;
+  firstOutsideMove: string | null;
+  firstOutsideSide: 'w' | 'b' | null;
+  reentryAtPly: number | null;
+  coverageEndReason: 'unlisted-move' | 'coverage-ended' | 'game-ended' | 'custom-start' | 'unavailable';
+  membershipByPly: boolean[];
+  openingDatabaseVersion: string;
+  moveSequenceVersion: string;
+  initialFenKey: string;
+  plyCount: number;
+  updatedAt: string;
+}
+
 export interface GameMetadata {
   id: string;
   platform: ChessPlatform;
@@ -43,6 +64,7 @@ export interface GameMetadata {
   sourceGameId?: string;
   eco?: string;
   openingName?: string;
+  openingMetadata?: OpeningMetadataCache;
   initialFen?: string;
   pgn: string;
   plyCount: number;
@@ -443,6 +465,7 @@ export interface ActiveWorkerSnapshot {
   totalPlies: number;
   positionFen?: string;
   moveSan?: string;
+  moveNumber?: number;
   turn?: 'w' | 'b';
   nps?: number;
   depth?: number;
@@ -459,6 +482,8 @@ export interface BatchWorkerStats {
   gamesPerMinute: number | null;
   avgPliesPerSec: number | null;
   observedSamples?: number;
+  cacheHits?: number;
+  cacheMisses?: number;
   activeWorkers: ActiveWorkerSnapshot[];
 }
 

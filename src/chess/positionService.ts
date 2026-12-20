@@ -15,6 +15,8 @@ export interface BoardSquare {
   piece: 'p' | 'n' | 'b' | 'r' | 'q' | 'k' | null;
 }
 
+export const PHASE_MODEL_VERSION = 'v2-phase11_2';
+
 export class PositionService {
   /**
    * Converts a UCI move string (e.g. "e2e4", "e7e8q") to SAN notation for a given FEN.
@@ -356,7 +358,9 @@ export class PositionService {
   }
 
   /**
-   * Determines game phase (opening, middlegame, endgame) based on ply count and piece density.
+   * Determines game phase (opening, middlegame, endgame) using material density,
+   * queen availability, minor-piece development, king safety, and fullmove number.
+   * Keeps opening recognition strictly independent from phase classification.
    */
   static getGamePhase(fen: string, ply: number): 'opening' | 'middlegame' | 'endgame' {
     try {
@@ -364,6 +368,7 @@ export class PositionService {
       const board = chess.board();
       let nonPawnPieces = 0;
       let queens = 0;
+      let minorsOnHome = 0;
 
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
@@ -371,21 +376,60 @@ export class PositionService {
           if (p && p.type !== 'p' && p.type !== 'k') {
             nonPawnPieces++;
             if (p.type === 'q') queens++;
+            if (p.type === 'n' || p.type === 'b') {
+              const homeRank = p.color === 'w' ? 7 : 0;
+              if (r === homeRank && (c === 1 || c === 2 || c === 5 || c === 6)) {
+                minorsOnHome++;
+              }
+            }
           }
         }
       }
 
-      // An imported position can be an endgame even on its first recorded ply.
+      // Genuine early endgames even on ply 1 of a custom FEN
       if ((queens === 0 && nonPawnPieces <= 6) || nonPawnPieces <= 3) return 'endgame';
 
       const { fullmoveNumber, turn } = parseFullmoveAndTurnFromFen(fen);
       const boardPly = (fullmoveNumber - 1) * 2 + (turn === 'w' ? 1 : 2);
-      return Math.max(ply, boardPly) <= 16 ? 'opening' : 'middlegame';
+      const effectivePly = Math.max(ply, boardPly);
+
+      // Major simplification transitions early into middlegame even if pieces sit on back rank
+      if (nonPawnPieces <= 10 && queens === 0) return 'middlegame';
+      if (effectivePly <= 16) return 'opening';
+      // Dynamic extension up to ply 24 ONLY while substantial pieces & undeveloped minors remain
+      if (effectivePly <= 24 && nonPawnPieces >= 12 && minorsOnHome >= 3 && queens >= 2) {
+        return 'opening';
+      }
+      return 'middlegame';
     } catch {
-      if (ply <= 20) return 'opening';
+      if (ply <= 18) return 'opening';
       if (ply > 60) return 'endgame';
       return 'middlegame';
     }
+  }
+
+  /**
+   * Computes monotonic, non-oscillating phase assignments across an entire parsed game
+   * (never bouncing back from endgame -> middlegame or middlegame -> opening).
+   */
+  static classifyGamePhases(
+    moves: Array<{ fenBefore: string; ply: number }>
+  ): Array<'opening' | 'middlegame' | 'endgame'> {
+    const order: Record<'opening' | 'middlegame' | 'endgame', number> = {
+      opening: 0,
+      middlegame: 1,
+      endgame: 2,
+    };
+    let highest: 'opening' | 'middlegame' | 'endgame' = 'opening';
+    const result: Array<'opening' | 'middlegame' | 'endgame'> = new Array(moves.length);
+    for (let i = 0; i < moves.length; i++) {
+      const detected = PositionService.getGamePhase(moves[i].fenBefore, moves[i].ply);
+      if (order[detected] > order[highest]) {
+        highest = detected;
+      }
+      result[i] = highest;
+    }
+    return result;
   }
 
   /**

@@ -12,7 +12,8 @@ import { PositionService } from '../chess/positionService';
 import { EngineClient, engineClient as defaultEngineClient } from '../engine/engineClient';
 import { AccuracyService } from '../chess/accuracy';
 import { ClassificationService } from '../chess/classification';
-import { isOpeningBookMove } from '../chess/openings';
+import { traceOpeningFromParsedMoves } from '../chess/openings';
+import { SharedEvalCache } from './sharedEvalCache';
 import { isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 
 export interface AnalysisPipelineOptions {
@@ -24,6 +25,7 @@ export interface AnalysisPipelineOptions {
   existingAnalysis?: GameAnalysisResult;
   engineClient?: EngineClient;
   resetEngineBeforeStart?: boolean;
+  sharedEvalCache?: SharedEvalCache;
   onProgress?: (ply: number, totalPlies: number) => void;
   onPositionStart?: (ply: number, totalPlies: number, san: string, turn: 'w' | 'b', fen: string) => void;
   onTelemetry?: (telemetry: EngineTelemetry) => void;
@@ -49,6 +51,7 @@ export class ReviewPipeline {
       existingAnalysis,
       engineClient: injectedEngineClient,
       resetEngineBeforeStart = false,
+      sharedEvalCache,
       onProgress,
       onPositionStart,
       onTelemetry,
@@ -67,6 +70,12 @@ export class ReviewPipeline {
     const parsed = PgnParser.parseGame(game.pgn, game.id);
     const moves = parsed.moves;
     const analyzedMoves: MoveAnalysis[] = [];
+
+    // Compute opening trace and monotonic phase sequence ONCE per game (O(N), zero quadratic prefix replays!)
+    const openingTrace = traceOpeningFromParsedMoves(moves, {
+      startFen: game.initialFen || parsed.metadata.initialFen,
+    });
+    const phaseSequence = PositionService.classifyGamePhases(moves);
 
     const whiteAccuracies: Array<number | null> = [];
     const blackAccuracies: Array<number | null> = [];
@@ -137,6 +146,25 @@ export class ReviewPipeline {
 
     const getEval = async (fen: string): Promise<PositionEvaluation> => {
       if (evalCache.has(fen)) return evalCache.get(fen)!;
+      const cacheKey = sharedEvalCache
+        ? {
+            fen,
+            engineId: currentEngineId,
+            engineBuild,
+            nnueNetwork,
+            depth,
+            multipv,
+            depthPriority,
+            timeLimitMs: depthPriority ? 0 : movetimeMs,
+          }
+        : null;
+      if (sharedEvalCache && cacheKey) {
+        const sharedHit = sharedEvalCache.get(cacheKey);
+        if (sharedHit) {
+          evalCache.set(fen, sharedHit);
+          return sharedHit;
+        }
+      }
       const res = await activeEngine.evaluatePosition(fen, {
         depth,
         timeLimitMs: depthPriority ? 0 : movetimeMs,
@@ -146,6 +174,9 @@ export class ReviewPipeline {
         signal,
       });
       evalCache.set(fen, res);
+      if (sharedEvalCache && cacheKey && !signal?.aborted) {
+        sharedEvalCache.set(cacheKey, res);
+      }
       return res;
     };
 
@@ -259,9 +290,8 @@ export class ReviewPipeline {
         ? AccuracyService.calculateCentipawnLoss(evalBefore.score, playedMoveScore!, move.turn)
         : 0;
 
-      const currentSanPrefix = moves.slice(0, i + 1).map((m) => m.san);
-      // Track recorded opening catalogue membership independently from engine quality (no ply < 20 cutoff).
-      const isBook = isOpeningBookMove(currentSanPrefix);
+      // O(1) lookup from precomputed per-game opening trace (ZERO quadratic prefix replay!)
+      const isBook = Boolean(openingTrace.membershipByPly[i]);
 
       let moveAccuracy: number | null = null;
 
@@ -288,7 +318,7 @@ export class ReviewPipeline {
 
       const isCapture = move.san.includes('x');
       const pieceType = move.san.match(/^[NBRQK]/)?.[0]?.toLowerCase() || 'p';
-      const phase = PositionService.getGamePhase(move.fenBefore, move.ply);
+      const phase = phaseSequence[i];
       const isSacrifice =
         (isBestMove || cpl <= 10) && PositionService.isMaterialSacrifice(move.fenBefore, move.fenAfter, move.uci);
 

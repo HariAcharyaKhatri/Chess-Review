@@ -17,6 +17,7 @@ interface InFlightWorkerSlot {
   totalPlies: number;
   positionFen?: string;
   moveSan?: string;
+  moveNumber?: number;
   turn?: 'w' | 'b';
   nps?: number;
   depth?: number;
@@ -26,6 +27,8 @@ interface InFlightWorkerSlot {
 }
 import { EngineClient } from '../engine/engineClient';
 import { ReviewPipeline } from './reviewPipeline';
+import { SharedEvalCache } from './sharedEvalCache';
+import { parseFullmoveAndTurnFromFen } from '../chess/fenUtils';
 import { storageService, isLegacyOrOutdatedAnalysis } from '../storage/indexedDb';
 
 function hasCompleteCachedCoverage(
@@ -85,6 +88,7 @@ export interface WorkerPoolRunOptions {
       existingAnalysis?: GameAnalysisResult;
       engineClient?: EngineClient;
       resetEngineBeforeStart?: boolean;
+      sharedEvalCache?: SharedEvalCache;
       onProgress?: (ply: number, totalPlies: number) => void;
       onPositionStart?: (
         ply: number,
@@ -273,6 +277,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
   const idlePool: Array<{ workerIndex: number; engine: CoordinatorWorkerEngine }> = [];
   const attemptCounterByGame = new Map<string, number>();
   const persistedThisRun = new Set<string>();
+  const sharedEvalCache = new SharedEvalCache(5000);
 
   let nextWorkerIdx = 0;
   let totalCompletedPliesThisRun = 0;
@@ -320,6 +325,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
         totalPlies: slot.totalPlies,
         positionFen: slot.positionFen,
         moveSan: slot.moveSan,
+        moveNumber: slot.moveNumber,
         turn: slot.turn,
         nps: slot.nps,
         depth: slot.depth,
@@ -328,6 +334,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       })
     );
 
+    const cacheStats = sharedEvalCache.getStats();
     session.workerStats = {
       busyWorkers: inFlight.size,
       readyWorkers: inFlight.size + idlePool.length,
@@ -337,6 +344,8 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       gamesPerMinute,
       avgPliesPerSec,
       observedSamples: completedThisRun,
+      cacheHits: cacheStats.hits,
+      cacheMisses: cacheStats.misses,
       activeWorkers,
     };
 
@@ -359,7 +368,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
     }
 
     const now = Date.now();
-    if (forcePersist || now - lastUiNotifyMs >= 150) {
+    if (forcePersist || now - lastUiNotifyMs >= 200) {
       lastUiNotifyMs = now;
       onNotify(session.id, forcePersist);
     }
@@ -499,6 +508,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               existingAnalysis: cached || undefined,
               engineClient: engine as unknown as EngineClient,
               resetEngineBeforeStart: isReused,
+              sharedEvalCache,
               onPositionStart: (ply, totalPlies, san, turn, fen) => {
                 if (
                   !isCurrentRun() ||
@@ -514,6 +524,11 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
                 slotRecord.moveSan = san;
                 slotRecord.turn = turn;
                 slotRecord.positionFen = fen;
+                try {
+                  slotRecord.moveNumber = parseFullmoveAndTurnFromFen(fen).fullmoveNumber;
+                } catch {
+                  slotRecord.moveNumber = Math.floor(Math.max(0, ply - 1) / 2) + 1;
+                }
                 syncWorkerStats(false);
               },
               onProgress: (ply, totalPlies) => {
@@ -690,6 +705,7 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       session.currentMoveSan = undefined;
       session.currentTurn = undefined;
       session.telemetry = undefined;
+      const finalCacheStats = sharedEvalCache.getStats();
       session.workerStats = {
         busyWorkers: 0,
         readyWorkers: 0,
@@ -702,6 +718,8 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
         gamesPerMinute: session.workerStats?.gamesPerMinute ?? null,
         avgPliesPerSec: session.workerStats?.avgPliesPerSec ?? null,
         observedSamples: completedThisRun,
+        cacheHits: finalCacheStats.hits,
+        cacheMisses: finalCacheStats.misses,
         activeWorkers: [],
       };
       session.updatedAt = new Date().toISOString();
