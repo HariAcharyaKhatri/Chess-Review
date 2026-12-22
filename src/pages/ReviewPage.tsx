@@ -1,3 +1,4 @@
+import { CoachCard } from "../coach/CoachCard";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { Square } from 'chess.js';
@@ -360,7 +361,7 @@ export const ReviewPage: React.FC = () => {
       }
 
       setSelectedTurningPointPly(resolvedTpPly);
-      setComparisonMode('before');
+      setComparisonMode(hasExplicitTarget ? 'played' : 'before');
       setIsTurningPointBranch(false);
       setCurrentPly(resolvedPly);
 
@@ -1591,6 +1592,7 @@ export const ReviewPage: React.FC = () => {
       : totalMainlinePlies;
 
   const handleControlSelectPly = (targetPly: number) => {
+    setComparisonMode('played');
     if (branchBasePly !== null && variationMoves.length > 0) {
       if (targetPly > branchBasePly) {
         const varIdx = Math.min(variationMoves.length - 1, targetPly - branchBasePly - 1);
@@ -2758,6 +2760,12 @@ export const ReviewPage: React.FC = () => {
 
           {/* Tab Content Panes */}
           <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+            {activeAnalysisResult && !isExploring && !isTheoryMode && !activeDrill && !isRunningFullReview &&
+              (activeTab === 'insight' || activeTab === 'moves') && (
+              <CoachCard result={activeAnalysisResult}
+                ply={isViewingTpPreMove && comparisonMode==='before' && selectedTurningPoint ? selectedTurningPoint.ply : Math.max(1,currentPly)}
+                before={(isViewingTpPreMove && comparisonMode==='before') || currentPly===0} />
+            )}
             {/* TAB 1: REVIEW — TURNING POINTS WORKSPACE */}
             {activeTab === 'insight' && (
               <div className="space-y-3">

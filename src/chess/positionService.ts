@@ -283,7 +283,12 @@ export class PositionService {
 
       // Check opponent replies targeting move.to on fenAfter
       const chessAfter = new Chess(fenAfter);
-      const replies = chessAfter.moves({ verbose: true }).filter((m) => m.to === move.to && m.captured);
+      // Most destinations have no attackers. Avoid materialising SAN and a
+      // before/after FEN for every legal reply. Still reject pinned attackers.
+      const sources = chessAfter.attackers(move.to, chessAfter.turn());
+      if (!sources.length) return false;
+      const replies = sources.flatMap(square => chessAfter.moves({ square, verbose: true }))
+        .filter(m => m.to === move.to && m.captured);
       if (replies.length === 0) return false;
 
       const cheapestAttackerVal = Math.min(...replies.map((r) => pieceValues[r.piece] || 99));

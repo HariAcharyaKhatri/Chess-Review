@@ -11,6 +11,7 @@ const SessionAnalysisPage = lazy(() =>
 );
 const ReviewPage = lazy(() => import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage })));
 const GameReportPage = lazy(() => import('./pages/GameReportPage').then((m) => ({ default: m.GameReportPage })));
+const CoachPage = lazy(() => import('./pages/CoachPage').then((m) => ({ default: m.CoachPage })));
 const DrillsPage = lazy(() => import('./pages/DrillsPage').then((m) => ({ default: m.DrillsPage })));
 const OpeningsPage = lazy(() => import('./pages/OpeningsPage').then((m) => ({ default: m.OpeningsPage })));
 const LiveChessPage = lazy(() => import('./pages/LiveChessPage').then((m) => ({ default: m.LiveChessPage })));
@@ -91,6 +92,7 @@ export const App: React.FC = () => {
                   <Route path="/review" element={<ReviewPage />} />
                   <Route path="/report" element={<GameReportPage />} />
                   <Route path="/report/:gameId" element={<GameReportPage />} />
+                  <Route path="/coach" element={<CoachPage />} />
                   <Route path="/drills" element={<DrillsPage />} />
                   <Route path="/openings" element={<OpeningsPage />} />
                   <Route path="/live" element={<LiveChessPage />} />

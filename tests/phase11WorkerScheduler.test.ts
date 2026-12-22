@@ -258,6 +258,28 @@ describe('Phase 11 (3/3): Adaptive Parallel Stockfish Scheduler & Coordinator', 
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('recovers results saved after the most recent snapshot only for matching IDs and versions', async () => {
+    vi.spyOn(storageService, 'saveSession').mockResolvedValue();
+    const s = await new SessionManager().createSession(makeGames(12), DEFAULT_SETTINGS, 'Reload', undefined, { identities: [] });
+    s.status = 'running';
+    const [first, second, third] = s.gameIds;
+    s.completedGameIds = [first];
+    s.completedResults[first] = makeResult(first);
+    const recent = makeResult(second);
+    vi.spyOn(storageService, 'getSession').mockResolvedValue(structuredClone(s));
+    vi.spyOn(storageService, 'getAnalysisResult').mockImplementation(async id => id === second ? recent : makeResult(id));
+    const key = 'chess-review:completed:' + s.id;
+    sessionStorage.setItem(key, JSON.stringify([[second, recent.analyzedAt], [third, 'stale'], ['outside', recent.analyzedAt]]));
+    try {
+      const resumed = await new SessionManager().getSession(s.id);
+      expect(resumed?.status).toBe('paused');
+      expect(resumed?.completedGameIds).toEqual([first, second]);
+      expect(resumed?.completedResults[second]).toEqual(recent);
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
   it('uses isolated per-worker engines cleanly, completes out of order without touches to global singleton, and zeroes workers on exit', async () => {
     const games = makeGames(5);
     const savedOrder: string[] = [];

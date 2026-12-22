@@ -17,8 +17,8 @@ export interface SharedEvalCacheKeyParams {
 interface CacheEntry {
   eval: PositionEvaluation;
   depth: number;
+  requestedDepth: number;
   multipv: number;
-  createdAt: number;
 }
 
 export interface SharedEvalCacheStats {
@@ -36,6 +36,7 @@ export interface SharedEvalCacheStats {
  * engine build, NNUE network, depthPriority, timeLimitMs, and multipv compatibility.
  */
 export class SharedEvalCache {
+  private pending = new Map<string, Promise<PositionEvaluation>>();
   private map = new Map<string, CacheEntry>();
   private maxEntries: number;
   private hits = 0;
@@ -73,7 +74,11 @@ export class SharedEvalCache {
       return undefined;
     }
     // Compatibility guard: cached depth & multipv must satisfy requested minimums
-    if (entry.depth < params.depth || entry.multipv < params.multipv) {
+    // Node-limited searches often finish below the ceiling. Reuse only a fully
+    // spent, identical budget. Never pass off achieved depth as target depth.
+    const spent = !!params.nodeLimit && (entry.eval.nodes ?? 0) >= params.nodeLimit &&
+      entry.requestedDepth === params.depth && entry.multipv === params.multipv;
+    if ((!spent && entry.depth < params.depth) || entry.multipv < params.multipv) {
       this.misses++;
       return undefined;
     }
@@ -87,7 +92,7 @@ export class SharedEvalCache {
   public set(params: SharedEvalCacheKeyParams, evaluation: PositionEvaluation): void {
     const key = this.buildKey(params);
     if (!key || !evaluation || evaluation.depth <= 0 || !evaluation.score) return;
-    if (!Number.isFinite(evaluation.score.value)) return;
+    if (evaluation.evalUnavailable || !Number.isFinite(evaluation.score.value)) return;
 
     const existing = this.map.get(key);
     if (
@@ -112,9 +117,44 @@ export class SharedEvalCache {
       eval: evaluation,
       depth: evaluation.depth,
       multipv: params.multipv,
-      createdAt: Date.now(),
+      requestedDepth: params.depth,
     });
     this.stores++;
+  }
+
+  // Only identical unrestricted work can share an in-flight search. A failed
+  // owner cannot abort a different game. Waiters fall back to their own engine.
+  async evaluate(params: SharedEvalCacheKeyParams, search: () => Promise<PositionEvaluation>, signal?: AbortSignal) {
+    if (signal?.aborted) throw new DOMException('Analysis aborted', 'AbortError');
+    const key = this.buildKey(params);
+    if (!key) return search();
+    const ready = this.get(params);
+    if (ready) return ready;
+    const id = [key, params.depth, params.multipv].join('|');
+    const owner = this.pending.get(id);
+    if (owner) {
+      // A skipped game detaches immediately, without stopping the owner's engine.
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          signal?.removeEventListener('abort', finish);
+          resolve();
+        };
+        signal?.addEventListener('abort', finish, { once: true });
+        owner.then(finish, finish);
+      });
+      if (signal?.aborted) throw new DOMException('Analysis aborted', 'AbortError');
+      const reused = this.get(params);
+      if (reused) return reused;
+    }
+    const task = search();
+    this.pending.set(id, task);
+    try {
+      const value = await task;
+      if (!signal?.aborted && this.pending.get(id) === task) this.set(params, value);
+      return value;
+    } finally {
+      if (this.pending.get(id) === task) this.pending.delete(id);
+    }
   }
 
   public getStats(): SharedEvalCacheStats {
@@ -129,6 +169,7 @@ export class SharedEvalCache {
   }
 
   public clear(): void {
+    this.pending.clear();
     this.map.clear();
   }
 }

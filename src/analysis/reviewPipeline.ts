@@ -164,14 +164,7 @@ export class ReviewPipeline {
             nodeLimit,
           }
         : null;
-      if (sharedEvalCache && cacheKey) {
-        const sharedHit = sharedEvalCache.get(cacheKey);
-        if (sharedHit) {
-          evalCache.set(fen, sharedHit);
-          return sharedHit;
-        }
-      }
-      const res = await activeEngine.evaluatePosition(fen, {
+      const search = () => activeEngine.evaluatePosition(fen, {
         depth,
         timeLimitMs: depthPriority ? 0 : movetimeMs,
         depthPriority,
@@ -180,10 +173,10 @@ export class ReviewPipeline {
         onTelemetry,
         signal,
       });
+      const res = sharedEvalCache && cacheKey
+        ? await sharedEvalCache.evaluate(cacheKey, search, signal)
+        : await search();
       evalCache.set(fen, res);
-      if (sharedEvalCache && cacheKey && !signal?.aborted) {
-        sharedEvalCache.set(cacheKey, res);
-      }
       return res;
     };
 
@@ -343,7 +336,8 @@ export class ReviewPipeline {
       const pieceType = move.san.match(/^[NBRQK]/)?.[0]?.toLowerCase() || 'p';
       const phase = phaseSequence[i];
       const isSacrifice =
-        (isBestMove || cpl <= 10) && PositionService.isMaterialSacrifice(move.fenBefore, move.fenAfter, move.uci);
+        (isBestMove || cpl <= 10) && pieceType !== 'p' && pieceType !== 'k' &&
+        PositionService.isMaterialSacrifice(move.fenBefore, move.fenAfter, move.uci);
 
       const classificationResult = ClassificationService.classifyMove({
         san: move.san,

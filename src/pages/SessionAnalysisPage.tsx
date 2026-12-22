@@ -495,6 +495,19 @@ export const SessionAnalysisPage: React.FC<{ activeView?: SessionViewMode }> = (
           </div>
         </div>
 
+        {focusScope && completedCount>0 && (
+          <Link className="text-xs font-semibold text-accent hover:underline"
+            to={'/coach?' + new URLSearchParams({
+              player: focusScope.username,
+              platform: (focusScope.platform === 'local' || focusScope.platform === 'mixed'
+                ? undefined : focusScope.platform) || session.games.find(g =>
+                  [g.white, g.black].some(n => n.trim().toLowerCase() === focusScope.username.trim().toLowerCase())
+                )?.platform || session.platform || 'pgn_upload',
+            })}>
+            Acharya Hari · Personal training →
+          </Link>
+        )}
+
         {/* 3. Single Progress Bar, Completed / Total, Percentage & Reliable Measured ETA */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs tabular-nums">

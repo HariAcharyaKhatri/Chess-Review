@@ -329,6 +329,20 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
     wakeCoordinator?.();
   }, 250);
 
+  // Each game has already been durably committed before it enters completedResults.
+  // Coalesce only the redundant full session snapshots during fast bursts. Flush
+  // the latest snapshot on page hide, and always publish final state on exit.
+  let lastCheckpoint = 0;
+  let checkpoint: ReturnType<typeof setTimeout> | undefined;
+  const flushCheckpoint = () => {
+    if (checkpoint !== undefined) clearTimeout(checkpoint);
+    checkpoint = undefined;
+    if (signal.aborted || !isCurrentRun()) return;
+    lastCheckpoint = Date.now();
+    onNotify(session.id, true);
+  };
+  const onHide = () => { if (checkpoint !== undefined) flushCheckpoint(); };
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', onHide);
   const syncWorkerStats = (forcePersist = false, slotsChanged = false) => {
     const now = Date.now();
     // Avoid rebuilding snapshots and scanning the game list on every Stockfish info line.
@@ -402,11 +416,21 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
       session.telemetry = undefined;
     }
 
-    onNotify(session.id, forcePersist);
+    if (!forcePersist) {
+      onNotify(session.id, false);
+    } else if (session.completedGameIds.length < 2 || session.status !== 'running' ||
+               session.games.length < 10 || now - lastCheckpoint >= 1500) {
+      flushCheckpoint();
+    } else {
+      onNotify(session.id, false);
+      checkpoint ??= setTimeout(flushCheckpoint, 1500 - (now - lastCheckpoint));
+    }
   };
 
   const cleanupAllWorkers = () => {
     clearInterval(lagTimer);
+    if (checkpoint !== undefined) clearTimeout(checkpoint);
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onHide);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', resetProbe);
     for (const slot of inFlight.values()) {
       try {
@@ -536,7 +560,9 @@ export async function runAdaptiveBatchCoordinator(options: WorkerPoolRunOptions)
               await engine.init();
             }
             if (!isCurrentRun() || signal.aborted) return;
-            engine.applySettings(1, settings.hashMb);
+            // Reapplying Threads and Hash resets expensive engine resources.
+            // Each pool belongs to one session. ucinewgame still clears per-game state.
+            if (!isReused) engine.applySettings(1, settings.hashMb);
             searchStartedMs ??= Date.now();
 
             const isBatchRun = session.games.length > 1;

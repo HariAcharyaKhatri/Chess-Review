@@ -28,6 +28,25 @@ export interface SessionManagerOptions {
   getDeviceCapabilities?: () => Promise<DeviceCapabilities>;
 }
 
+// A page reload can interrupt an asynchronous session snapshot. Keep only
+// IDs and analysis versions here. Actual results always come from IndexedDB.
+const receiptKey = (id: string) => 'chess-review:completed:' + id;
+
+function rememberCompletions(session: AnalysisSession) {
+  try {
+    sessionStorage.setItem(receiptKey(session.id), JSON.stringify(
+      session.completedGameIds.map(id => [id, session.completedResults[id]?.analyzedAt])
+    ));
+  } catch {
+    // Storage may be unavailable in a private context. Persist immediately.
+    storageService.saveSession(session).catch(() => {});
+  }
+}
+
+function forgetCompletions(id: string) {
+  try { sessionStorage.removeItem(receiptKey(id)); } catch { /* unavailable */ }
+}
+
 export class SessionManager {
   private activeSessions = new Map<string, AnalysisSession>();
   private listeners = new Map<string, Set<SessionListener>>();
@@ -68,7 +87,10 @@ export class SessionManager {
     const session = this.activeSessions.get(sessionId);
     if (!session) return;
     if (persist) {
-      storageService.saveSession(session).catch(() => {});
+      const stopped = session.status !== 'running';
+      storageService.saveSession(session).then(() => {
+        if (stopped && session.status !== 'running') forgetCompletions(session.id);
+      }).catch(() => {});
     }
     const set = this.listeners.get(sessionId);
     if (set) {
@@ -192,6 +214,9 @@ export class SessionManager {
       // Reloading destroys the page's workers. Expose Resume instead of displaying
       // stale running slots forever. Do not start work or rewrite storage on read.
       if (fromDb.status === 'running') {
+        await this.recoverCompletions(fromDb);
+        const concurrent = this.activeSessions.get(sessionId);
+        if (concurrent) return concurrent;
         fromDb.status = fromDb.completedGameIds.length === fromDb.gameIds.length ? 'completed' : 'paused';
         fromDb.stopAfterCurrent = false;
         fromDb.currentPositionFen = undefined;
@@ -250,7 +275,10 @@ export class SessionManager {
         signal: abortController.signal,
         isCurrentRun: () => this.runTokens.get(sessionId) === runToken,
         createEngineClient: this.options?.createEngineClient,
-        onRecordCompletion: (s, g, r) => this.recordGameCompletion(s, g, r),
+        onRecordCompletion: (s, g, r) => {
+          this.recordGameCompletion(s, g, r);
+          if (s.games.length >= 10) rememberCompletions(s);
+        },
         onNotify: (id, persist) => this.notify(id, persist),
         onRegisterSkipActive: (skipFn) => {
           this.skipCallbacks.set(sessionId, skipFn);
@@ -325,6 +353,28 @@ export class SessionManager {
         this.abortControllers.delete(sessionId);
         this.skipCallbacks.delete(sessionId);
       }
+    }
+  }
+
+  private async recoverCompletions(session: AnalysisSession) {
+    try {
+      const saved = sessionStorage.getItem(receiptKey(session.id));
+      if (!saved) return;
+      const versions = new Map<string, string>(JSON.parse(saved));
+      const missing = session.games.filter(g =>
+        versions.get(g.id) && !session.completedGameIds.includes(g.id)
+      );
+      const results = await Promise.all(missing.map(g =>
+        storageService.getAnalysisResult(g.id).catch(() => undefined)
+      ));
+      results.forEach((result, i) => {
+        const game = missing[i];
+        if (result && result.gameId === game.id && result.analyzedAt === versions.get(game.id)) {
+          this.recordGameCompletion(session, game, result);
+        }
+      });
+    } catch {
+      // A missing or malformed receipt leaves the durable session intact.
     }
   }
 

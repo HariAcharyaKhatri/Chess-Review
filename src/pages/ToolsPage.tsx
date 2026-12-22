@@ -4,6 +4,7 @@ import {
   Upload,
   Library,
   Scale,
+  GraduationCap,
   Target,
   BookOpen,
   FileBarChart2,
@@ -73,6 +74,12 @@ export const ToolsPage: React.FC = () => {
     {
       title: 'Training & Study',
       items: [
+        {
+          to: '/coach',
+          title: 'Acharya Hari',
+          subtitle: 'Personal lessons, practice and chess ideas',
+          icon: GraduationCap,
+        },
         {
           to: '/drills',
           title: 'Drills & Puzzles',

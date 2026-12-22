@@ -9,6 +9,7 @@ import {
   Sun,
   Moon,
   Monitor,
+  GraduationCap,
   Target,
   BookOpen,
   Award,
@@ -57,6 +58,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
   {
     label: 'Learn',
     items: [
+      { path: '/coach', label: 'Coach', icon: GraduationCap, matchPrefix: ['/coach'] },
       { path: '/drills', label: 'Drills', icon: Target, matchPrefix: ['/drills'] },
       { path: '/openings', label: 'Openings', icon: BookOpen, matchPrefix: ['/openings'] },
     ],
@@ -119,6 +121,9 @@ function resolveMobileScreenMeta(pathname: string, search: string): {
   }
   if (pathname.startsWith('/import')) {
     return { isDetail: true, title: 'Import Games', fallbackBack: '/tools' };
+  }
+  if (pathname.startsWith('/coach')) {
+    return { isDetail: true, title: 'Acharya Hari', fallbackBack: '/tools' };
   }
   if (pathname.startsWith('/drills')) {
     return { isDetail: true, title: 'Drills', fallbackBack: '/tools' };
