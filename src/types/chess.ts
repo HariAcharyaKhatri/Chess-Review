@@ -339,7 +339,7 @@ export interface EngineSettings {
   threads: number;
   hashMb: number;
   sessionTimeLimitMinutes: number; // 0 = unlimited
-  boardTheme: 'green' | 'blue' | 'brown' | 'slate' | 'tournament';
+  boardTheme: 'green' | 'blue' | 'brown' | 'slate' | 'tournament' | 'minimal';
   pieceStyle?: 'chessnut' | 'cburnett' | 'merida' | 'fantasy';
   themeMode?: 'dark' | 'light' | 'system';
   showCoordinates?: boolean;

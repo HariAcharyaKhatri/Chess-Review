@@ -164,7 +164,8 @@ describe('Phase 11 (2/3): Mobile-First Nav, Flow Simplification & Scoped Batch P
     const bottomLinks = Array.from(bottomNav.querySelectorAll('a')).map((a) =>
       a.textContent?.trim()
     );
-    expect(bottomLinks).toEqual(['Home', 'Review', 'Analyse', 'Live', 'Stats']);
+    expect(bottomLinks).toEqual(['Home', 'Play', 'Review', 'Coach']);
+    expect(bottomNav).toHaveTextContent('More');
   });
 
   it('exposes secondary rooms on ToolsPage within one tap', async () => {

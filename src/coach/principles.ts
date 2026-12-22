@@ -1,4 +1,5 @@
 import type { Facts } from './position';
+import { extendedPrinciples } from './extendedPrinciples';
 export interface Principle {
   topic: string;
   title: string;
@@ -1127,6 +1128,7 @@ export const principles: Principle[] = [
     'There was only one legal move. Focus on the decision that led to this position.',
     'यही एक कानूनी चाल थी। उस फैसले पर ध्यान दो जिससे यह स्थिति बनी।',
   ),
+  ...extendedPrinciples,
 ];
 
 function midpoint(c: Facts) {

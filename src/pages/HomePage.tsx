@@ -10,7 +10,16 @@ import {
   Clock,
   Swords,
   AlertCircle,
+  Gamepad2,
+  GraduationCap,
 } from 'lucide-react';
+import { OnboardingModal } from '../components/Onboarding/OnboardingModal';
+import {
+  getPrimaryProfile,
+  hasCompletedOnboarding,
+  subscribePrimaryProfile,
+  PrimaryProfile,
+} from '../services/primaryProfileService';
 import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
@@ -36,6 +45,18 @@ export const HomePage: React.FC = () => {
   const [recentGames, setRecentGames] = useState<GameMetadata[]>([]);
   const [resultsMap, setResultsMap] = useState<Map<string, GameAnalysisResult>>(new Map());
   const [activeSession, setActiveSession] = useState<AnalysisSession | null>(null);
+  const [primaryProfile, setPrimaryProfile] = useState<PrimaryProfile | null>(() =>
+    getPrimaryProfile()
+  );
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
+
+  useEffect(() => {
+    const unsub = subscribePrimaryProfile((p) => {
+      setPrimaryProfile(p);
+      if (p) setShowOnboarding(false);
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -124,28 +145,57 @@ export const HomePage: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-5 space-y-5">
+      {showOnboarding && (
+        <OnboardingModal
+          onComplete={(prof) => {
+            setPrimaryProfile(prof);
+            setShowOnboarding(false);
+            if (prof && prof.platform !== 'guest') {
+              setSource(prof.platform);
+              setUsername(prof.username);
+            }
+          }}
+        />
+      )}
+
       {/* Focused Workspace Header & Primary Actions */}
       <section className="bg-surface border border-edge rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-ink tracking-tight">
-              Chess Review
+              {primaryProfile && primaryProfile.platform !== 'guest'
+                ? `Welcome back, ${primaryProfile.username}`
+                : 'Chess Review'}
             </h1>
             <p className="text-sm text-ink-secondary">
-              Local Stockfish 19 NNUE &amp; Maia-3 analysis directly in your browser.
+              Play chess, learn with Acharya Hari, and analyse with Stockfish 19 NNUE.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              to="/analysis"
+              to="/play"
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold transition-colors"
             >
-              <Cpu className="w-4 h-4" />
+              <Gamepad2 className="w-4 h-4" />
+              <span>Play Chess</span>
+            </Link>
+            <Link
+              to="/coach"
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-ink text-sm font-medium transition-colors"
+            >
+              <GraduationCap className="w-4 h-4 text-accent" />
+              <span>Acharya Hari</span>
+            </Link>
+            <Link
+              to="/analysis"
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-ink text-sm font-medium transition-colors"
+            >
+              <Cpu className="w-4 h-4 text-ink-muted" />
               <span>Analyse</span>
             </Link>
             <Link
               to="/import"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-ink text-sm font-medium transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-surface-subtle border border-edge hover:bg-surface-hover text-ink text-sm font-medium transition-colors"
             >
               <Upload className="w-4 h-4 text-ink-muted" />
               <span>Import</span>

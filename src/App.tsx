@@ -17,6 +17,10 @@ const OpeningsPage = lazy(() => import('./pages/OpeningsPage').then((m) => ({ de
 const LiveChessPage = lazy(() => import('./pages/LiveChessPage').then((m) => ({ default: m.LiveChessPage })));
 const PlayerPage = lazy(() => import('./pages/PlayerPage').then((m) => ({ default: m.PlayerPage })));
 const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const CompareFormatsPage = lazy(() =>
+  import('./pages/CompareFormatsPage').then((m) => ({ default: m.CompareFormatsPage }))
+);
+const PlayPage = lazy(() => import('./pages/PlayPage').then((m) => ({ default: m.PlayPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 const ToolsPage = lazy(() => import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })));
@@ -93,6 +97,7 @@ export const App: React.FC = () => {
                   <Route path="/report" element={<GameReportPage />} />
                   <Route path="/report/:gameId" element={<GameReportPage />} />
                   <Route path="/coach" element={<CoachPage />} />
+                  <Route path="/play" element={<PlayPage />} />
                   <Route path="/drills" element={<DrillsPage />} />
                   <Route path="/openings" element={<OpeningsPage />} />
                   <Route path="/live" element={<LiveChessPage />} />
@@ -101,6 +106,7 @@ export const App: React.FC = () => {
                   <Route path="/player/:playerId" element={<PlayerPage />} />
                   <Route path="/players/:playerId" element={<PlayerPage />} />
                   <Route path="/compare" element={<ComparePage />} />
+                  <Route path="/compare-formats" element={<CompareFormatsPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/about" element={<AboutPage />} />
                   <Route path="/guide" element={<AboutPage />} />

@@ -1,7 +1,7 @@
 import { EngineSettings } from '../types/chess';
 
 export type PieceStyleId = 'chessnut' | 'cburnett' | 'merida' | 'fantasy';
-export type BoardThemeId = 'green' | 'brown' | 'blue' | 'slate' | 'tournament';
+export type BoardThemeId = 'green' | 'brown' | 'blue' | 'slate' | 'tournament' | 'minimal';
 export type AnimationSpeed = 'fast' | 'normal' | 'none';
 
 export interface AppearancePreferences {
@@ -119,6 +119,16 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardThemeDefinition> = {
     coordOnLightClass: 'text-[#3a5c30]',
     coordOnDarkClass: 'text-[#e8e8e2]',
   },
+  minimal: {
+    id: 'minimal',
+    name: 'Minimal Grey',
+    lightHex: '#F3F4F6',
+    darkHex: '#9CA3AF',
+    lightBgClass: 'bg-[#f3f4f6]',
+    darkBgClass: 'bg-[#9ca3af]',
+    coordOnLightClass: 'text-[#4b5563]',
+    coordOnDarkClass: 'text-[#f9fafb]',
+  },
 };
 
 export const DEFAULT_APPEARANCE_PREFS: AppearancePreferences = {
@@ -139,7 +149,14 @@ export function isValidPieceStyle(val: unknown): val is PieceStyleId {
 }
 
 export function isValidBoardTheme(val: unknown): val is BoardThemeId {
-  return val === 'green' || val === 'brown' || val === 'blue' || val === 'slate' || val === 'tournament';
+  return (
+    val === 'green' ||
+    val === 'brown' ||
+    val === 'blue' ||
+    val === 'slate' ||
+    val === 'tournament' ||
+    val === 'minimal'
+  );
 }
 
 export function loadAppearancePreferences(): AppearancePreferences {

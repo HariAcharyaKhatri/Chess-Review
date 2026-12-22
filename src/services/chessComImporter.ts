@@ -101,7 +101,8 @@ export class ChessComImporter {
   static async fetchGamesDetailed(
     username: string,
     maxGames: number = 50,
-    maxMonths?: number
+    maxMonths?: number,
+    options?: { timeClasses?: TimeClass[] }
   ): Promise<PlatformImportResult> {
     const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
     if (!cleanUsername) {
@@ -150,6 +151,11 @@ export class ChessComImporter {
     const gameErrors: { index: number; reason: string; preview: string }[] = [];
     let retrievedCount = 0;
     let unsupportedCount = 0;
+
+    const allowedClasses =
+      options?.timeClasses && options.timeClasses.length > 0
+        ? new Set(options.timeClasses.map((t) => t.toLowerCase()))
+        : null;
 
     for (const archiveUrl of recentArchives) {
       if (allGames.length >= maxGames) break;
@@ -227,6 +233,11 @@ export class ChessComImporter {
             }
             if (!parsed.metadata.timeControl && g.time_control) {
               parsed.metadata.timeControl = g.time_control;
+            }
+
+            // IMPORTANT: Apply time-control filter BEFORE enforcing the requested game limit!
+            if (allowedClasses && !allowedClasses.has(parsed.metadata.timeClass.toLowerCase())) {
+              continue;
             }
 
             allGames.push(parsed.metadata);

@@ -22,6 +22,8 @@ import {
   ArrowLeft,
   Wrench,
   Library,
+  Gamepad2,
+  Clock,
 } from 'lucide-react';
 import { analysisQueue } from '../analysis/analysisQueue';
 import {
@@ -48,6 +50,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
     label: 'Analyse',
     items: [
       { path: '/', label: 'Home', icon: Home },
+      { path: '/play', label: 'Play', icon: Gamepad2, matchPrefix: ['/play'] },
       { path: '/analysis', label: 'Analyse', icon: Cpu, matchPrefix: ['/analysis'] },
       { path: '/review', label: 'Review', icon: Swords, matchPrefix: ['/review'] },
       { path: '/report', label: 'Report', icon: Award, matchPrefix: ['/report'] },
@@ -69,6 +72,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
       { path: '/live', label: 'Live', icon: Radio, matchPrefix: ['/live'] },
       { path: '/player', label: 'Stats', icon: BarChart3, matchPrefix: ['/player', '/players'] },
       { path: '/compare', label: 'Compare', icon: Scale, matchPrefix: ['/compare'] },
+      { path: '/compare-formats', label: 'Formats', icon: Clock, matchPrefix: ['/compare-formats'] },
     ],
   },
   {
