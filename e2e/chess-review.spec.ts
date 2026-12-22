@@ -570,6 +570,9 @@ test.describe('Chess Review End-to-End Critical Workflows', () => {
 
     // B. Home direct PGN analysis still works cleanly (Checklist #03)
     await page.goto('#/');
+    await expect(page.getByTestId('onboarding-modal')).toBeVisible();
+    await page.getByRole('button', { name: /Continue as Guest/i }).click();
+    await expect(page.getByTestId('onboarding-modal')).not.toBeVisible();
     await page.getByRole('button', { name: 'PGN Upload' }).click();
     await page.locator('textarea').fill('[Event "Home Direct"]\n[White "HomeDirectW"]\n[Black "HomeDirectB"]\n[Result "*"]\n\n1. e4 e5 *');
     await page.getByRole('button', { name: 'Parse PGN Games' }).click();

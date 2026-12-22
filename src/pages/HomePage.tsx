@@ -48,7 +48,7 @@ export const HomePage: React.FC = () => {
   const [primaryProfile, setPrimaryProfile] = useState<PrimaryProfile | null>(() =>
     getPrimaryProfile()
   );
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !hasCompletedOnboarding());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
 
   useEffect(() => {
     const unsub = subscribePrimaryProfile((p) => {
@@ -71,6 +71,7 @@ export const HomePage: React.FC = () => {
           .sort((a, b) => (b.endTime || 0) - (a.endTime || 0) || b.date.localeCompare(a.date))
           .slice(0, 5);
         setRecentGames(sortedGames);
+        setShowOnboarding(!hasCompletedOnboarding() && games.length === 0);
         setResultsMap(new Map(results.map((r) => [r.gameId, r])));
 
         const sortedSessions = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

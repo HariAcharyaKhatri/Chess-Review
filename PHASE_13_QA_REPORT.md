@@ -11,7 +11,8 @@ Phase 13 adds first-launch personalization and primary profile management, layer
 | Whitespace / diff hygiene | `git diff --check` | **Passed** (exit 0; CRLF line-ending warnings only) |
 | TypeScript type check | `npx tsc --noEmit` | **Passed** (0 errors) |
 | Unit & integration tests | `npm test` (Vitest v2.1.9) | **Passed — 47 / 47 test files, 282 / 282 tests** (14.69 s) |
-| Production build | `npm run build` (`sync-worker-assets.mjs` + `tsc && vite build`) | **Passed** (2,320 modules, built in 6.75 s) |
+| Production build | `npm run build` (`sync-worker-assets.mjs` + `tsc && vite build`) | **Passed** (2,320 modules, built in 6.55 s) |
+| Playwright E2E regression suite | `npm run test:e2e` (Chromium, Edge, Chrome) | **Passed — 33 / 33 tests** (57.5 s) |
 
 ### Duplicate Coaching Principle Fix
 
@@ -75,6 +76,6 @@ Measured on the 67-position game (`scripts/game_189028275404.pgn`) with Stockfis
 
 ## Honest Scope & Remaining Limitations
 
-- Automated verification in this run covered `git diff --check`, `npx tsc --noEmit`, all 47 Vitest files (282 tests), and `npm run build` (`vite build`). Full Playwright browser E2E against the new `#/play`, `#/compare-formats`, and onboarding UI was **not** re-run in this session.
+- Automated verification in this run covered `git diff --check`, `npx tsc --noEmit`, all 47 Vitest files (282 tests), `npm run build`, and the full 33-test Playwright E2E regression suite across Chromium, Edge, and Chrome (including verifying and dismissing the Phase 13 `OnboardingModal` in Test #7). Dedicated deep E2E flows specifically exercising full clock-play games on `#/play` and multi-format analytics on `#/compare-formats` remain follow-up test additions.
 - `primaryProfileService` supports switching, updating, and disconnecting multiple local profiles via its service API; exposing the full multi-profile switcher UI inside `SettingsPage` and wiring `TimeControlFilterChips` directly into `ImportPage` / `LibraryPage` filters remain straightforward follow-up enhancements.
 - Live deployment verification (HTTP 200 on site shell + bundled piece & opening assets) is recorded in the commit/deployment summary after push.
