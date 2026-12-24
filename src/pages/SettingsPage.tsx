@@ -46,9 +46,23 @@ import {
   Moon,
   Monitor,
   ExternalLink,
+  UserCheck,
+  UserPlus,
 } from 'lucide-react';
+import {
+  PrimaryProfile,
+  PreferredLanguage,
+  getPrimaryProfile,
+  loadSavedProfiles,
+  switchPrimaryProfile,
+  disconnectPrimaryProfile,
+  removeProfile,
+  updatePrimaryProfileMeta,
+  upsertPrimaryProfile,
+  subscribePrimaryProfile,
+} from '../services/primaryProfileService';
 
-type SettingsSectionId = 'appearance' | 'engine' | 'human' | 'training' | 'storage' | 'advanced';
+type SettingsSectionId = 'profiles' | 'appearance' | 'engine' | 'human' | 'training' | 'storage' | 'advanced';
 
 const PREVIEW_TYPES: PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
 
@@ -78,13 +92,23 @@ export const SettingsPage: React.FC = () => {
   const pendingBackupRestoreRef = useRef(pendingBackupRestore);
   pendingBackupRestoreRef.current = pendingBackupRestore;
 
+  const [primaryProfile, setPrimaryProfile] = useState<PrimaryProfile | null>(() => getPrimaryProfile());
+  const [savedProfiles, setSavedProfiles] = useState<PrimaryProfile[]>(() => loadSavedProfiles());
+  const [newProfilePlatform, setNewProfilePlatform] = useState<'chesscom' | 'lichess'>('chesscom');
+  const [newProfileUsername, setNewProfileUsername] = useState('');
+
   useEffect(() => {
     void loadSettingsAndStats();
     const unsubMaia = maiaHumanService.onProgress((p) => setMaiaStatusMsg(p.message));
     const unsubTheme = subscribeThemeChange(({ mode }) => setThemeMode(mode));
+    const unsubProfile = subscribePrimaryProfile((p) => {
+      setPrimaryProfile(p);
+      setSavedProfiles(loadSavedProfiles());
+    });
     return () => {
       unsubMaia();
       unsubTheme();
+      unsubProfile();
     };
   }, []);
 
@@ -327,6 +351,7 @@ export const SettingsPage: React.FC = () => {
           {(
             [
               ['all', 'All Categories'],
+              ['profiles', 'Profiles'],
               ['appearance', 'Appearance'],
               ['engine', 'Analysis Engine'],
               ['human', 'Human Analysis'],
@@ -352,6 +377,157 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
+        {/* 0. PLAYER PROFILES SECTION */}
+        {showSection('profiles') && (
+          <section
+            aria-labelledby="settings-profiles-heading"
+            data-testid="settings-profiles-section"
+            className="bg-surface border border-edge rounded-2xl p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-edge pb-3">
+              <div className="flex items-center gap-2.5">
+                <UserCheck className="h-5 w-5 text-accent" />
+                <div>
+                  <h2 id="settings-profiles-heading" className="text-lg font-bold text-ink">
+                    Primary Profile &amp; Accounts
+                  </h2>
+                  <p className="text-xs text-ink-secondary">
+                    Switch between locally saved profiles, change coach language, or disconnect.
+                  </p>
+                </div>
+              </div>
+              {primaryProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    disconnectPrimaryProfile();
+                    setActionBanner({ type: 'success', text: 'Disconnected primary profile.' });
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-edge bg-surface-subtle hover:bg-surface-hover text-xs font-semibold text-ink-secondary cursor-pointer"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+
+            {primaryProfile ? (
+              <div className="p-3.5 rounded-xl bg-surface-selected border border-accent/30 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-ink">
+                    {primaryProfile.username}{' '}
+                    <span className="ml-1.5 px-2 py-0.5 rounded bg-surface text-xs font-medium text-ink-secondary uppercase">
+                      {primaryProfile.platform}
+                    </span>
+                  </div>
+                  <div className="text-xs text-ink-muted mt-0.5">
+                    Active primary profile · Language: {primaryProfile.language === 'hi' ? 'हिन्दी' : 'English'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(['en', 'hi'] as PreferredLanguage[]).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => updatePrimaryProfileMeta({ language: lang })}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        primaryProfile.language === lang
+                          ? 'bg-accent border-accent text-accent-fg'
+                          : 'bg-surface border-edge text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      {lang === 'en' ? 'English' : 'हिन्दी'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-muted">
+                No active primary profile. Connect an account below or switch to a saved profile.
+              </p>
+            )}
+
+            {savedProfiles.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-ink-secondary uppercase tracking-wider">
+                  Saved Profiles ({savedProfiles.length})
+                </div>
+                <div className="divide-y divide-edge rounded-xl border border-edge bg-surface-subtle overflow-hidden">
+                  {savedProfiles.map((prof) => (
+                    <div key={prof.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-ink truncate">
+                          {prof.username}
+                          <span className="ml-2 text-xs font-normal text-ink-muted uppercase">{prof.platform}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!prof.isPrimary && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              switchPrimaryProfile(prof.id);
+                              setActionBanner({ type: 'success', text: `Switched primary profile to ${prof.username}.` });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-accent text-accent-fg text-xs font-semibold cursor-pointer"
+                          >
+                            Switch
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeProfile(prof.id)}
+                          aria-label={`Remove ${prof.username}`}
+                          className="p-1.5 rounded-lg text-ink-muted hover:text-rose-400 hover:bg-surface-hover cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <select
+                aria-label="New profile platform"
+                value={newProfilePlatform}
+                onChange={(e) => setNewProfilePlatform(e.target.value as 'chesscom' | 'lichess')}
+                className="px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-sm text-ink"
+              >
+                <option value="chesscom">Chess.com</option>
+                <option value="lichess">Lichess</option>
+              </select>
+              <input
+                type="text"
+                value={newProfileUsername}
+                onChange={(e) => setNewProfileUsername(e.target.value)}
+                placeholder="Username..."
+                aria-label="New profile username"
+                className="flex-1 min-w-[160px] px-3 py-2 rounded-xl bg-surface-subtle border border-edge text-sm text-ink"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = newProfileUsername.trim();
+                  if (!clean) return;
+                  upsertPrimaryProfile({
+                    platform: newProfilePlatform,
+                    username: clean,
+                    language: primaryProfile?.language || 'en',
+                  });
+                  setNewProfileUsername('');
+                  setActionBanner({ type: 'success', text: `Connected ${clean} (${newProfilePlatform}).` });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-accent-fg text-xs font-semibold cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Add &amp; Set Primary</span>
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* 1. APPEARANCE SECTION */}
         {showSection('appearance') && (
           <section

@@ -19,7 +19,8 @@ import { ChessComImporter } from '../services/chessComImporter';
 import { LichessImporter } from '../services/lichessImporter';
 import { PgnParser } from '../chess/pgnParser';
 import { storageService } from '../storage/indexedDb';
-import { ChessPlatform, GameAnalysisResult, GameMetadata } from '../types/chess';
+import { ChessPlatform, GameAnalysisResult, GameMetadata, TimeClass } from '../types/chess';
+import { TimeControlChipOption, TimeControlFilterChips } from '../components/TimeControlFilterChips';
 import { AccuracyService } from '../chess/accuracy';
 import {
   buildBatchAnalysisRoute,
@@ -73,6 +74,7 @@ export const ImportPage: React.FC = () => {
   });
   const [username, setUsername] = useState(() => searchParams.get('username') || '');
   const [gameLimit, setGameLimit] = useState<number>(25);
+  const [selectedTimeClasses, setSelectedTimeClasses] = useState<TimeControlChipOption[]>([]);
   const [pgnInput, setPgnInput] = useState('');
   const [fenInput, setFenInput] = useState('');
 
@@ -234,10 +236,17 @@ export const ImportPage: React.FC = () => {
 
     setIsLoading(true);
     try {
+      const activeClasses = selectedTimeClasses.filter((c): c is TimeClass => c !== 'all');
       const res =
         targetPlatform === 'chesscom'
-          ? await ChessComImporter.fetchGamesDetailed(cleanUser, gameLimit)
-          : await LichessImporter.fetchGamesDetailed(cleanUser, gameLimit);
+          ? await ChessComImporter.fetchGamesDetailed(cleanUser, gameLimit, undefined, {
+              timeClasses: activeClasses,
+            })
+          : await LichessImporter.fetchGamesDetailed(
+              cleanUser,
+              gameLimit,
+              activeClasses.length > 0 ? activeClasses.join(',') : undefined
+            );
 
       if (res.games.length === 0) {
         throw new Error(
@@ -538,6 +547,15 @@ export const ImportPage: React.FC = () => {
                   <option value={500}>Last 500</option>
                 </select>
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-ink-muted">
+                Time Control Filter (optional)
+              </span>
+              <TimeControlFilterChips
+                selected={selectedTimeClasses}
+                onChange={setSelectedTimeClasses}
+              />
             </div>
             <button
               type="submit"

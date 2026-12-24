@@ -19,7 +19,8 @@ import {
   FileBarChart2,
 } from 'lucide-react';
 import { storageService } from '../storage/indexedDb';
-import { GameAnalysisResult, GameMetadata } from '../types/chess';
+import { GameAnalysisResult, GameMetadata, TimeClass } from '../types/chess';
+import { TimeControlChipOption, TimeControlFilterChips } from '../components/TimeControlFilterChips';
 import { AccuracyService } from '../chess/accuracy';
 import { buildBatchAnalysisRoute, buildReportRoute, buildReviewRoute } from '../utils/routes';
 import { PgnParser } from '../chess/pgnParser';
@@ -36,6 +37,7 @@ export const LibraryPage: React.FC = () => {
   const [search, setSearch] = useState(() => searchParams.get('q') || '');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'analysed' | 'unanalysed'>('all');
+  const [timeClassFilter, setTimeClassFilter] = useState<TimeControlChipOption[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [showManage, setShowManage] = useState(false);
   const [page, setPage] = useState(1);
@@ -85,12 +87,22 @@ export const LibraryPage: React.FC = () => {
     setSearchParams(next, { replace: true });
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, platformFilter, statusFilter]);
+  }, [search, platformFilter, statusFilter, timeClassFilter]);
+
+  const timeClassCounts = useMemo(() => {
+    const counts: Partial<Record<TimeClass | 'all', number>> = { all: games.length };
+    for (const g of games) {
+      counts[g.timeClass] = (counts[g.timeClass] || 0) + 1;
+    }
+    return counts;
+  }, [games]);
 
   const filteredGames = useMemo(() => {
     const q = search.trim().toLowerCase();
     return games.filter((g) => {
       if (platformFilter !== 'all' && g.platform !== platformFilter) return false;
+      const activeClasses = timeClassFilter.filter((c): c is TimeClass => c !== 'all');
+      if (activeClasses.length > 0 && !activeClasses.includes(g.timeClass)) return false;
       const isAnalysed = resultsMap.has(g.id);
       if (statusFilter === 'analysed' && !isAnalysed) return false;
       if (statusFilter === 'unanalysed' && isAnalysed) return false;
@@ -103,7 +115,7 @@ export const LibraryPage: React.FC = () => {
         (g.eco || '').toLowerCase().includes(q)
       );
     });
-  }, [games, resultsMap, search, platformFilter, statusFilter]);
+  }, [games, resultsMap, search, platformFilter, statusFilter, timeClassFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredGames.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -339,6 +351,11 @@ export const LibraryPage: React.FC = () => {
 
       {/* Search & Compressed Filters */}
       <div className="bg-surface border border-edge rounded-xl p-3 space-y-3">
+        <TimeControlFilterChips
+          selected={timeClassFilter}
+          onChange={setTimeClassFilter}
+          counts={timeClassCounts}
+        />
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
